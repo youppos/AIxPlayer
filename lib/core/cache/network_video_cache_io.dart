@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import '../browser/download_foreground_bridge.dart';
 import '../browser/local_video_downloader_io.dart';
 import '../models/media_item.dart';
+import '../sources/native/local_media_bridge.dart';
 import 'network_cache_policy.dart';
 
 /// Disk cache for streamed network (SMB) videos, isolated with `.nomedia`
@@ -162,6 +163,7 @@ class NetworkVideoCache {
         isHls: persisted.isHls,
         headers: persisted.headers,
         existingTaskId: itemId,
+        saveToPhotos: persisted.saveToPhotos,
       );
       return;
     }
@@ -422,6 +424,7 @@ class NetworkVideoCache {
     required bool isHls,
     Map<String, String> headers = const {},
     String? existingTaskId,
+    bool saveToPhotos = true,
   }) async {
     final taskId = existingTaskId ??
         'local_dl_${url.hashCode}_${DateTime.now().millisecondsSinceEpoch}';
@@ -436,6 +439,7 @@ class NetworkVideoCache {
       title: title,
       isHls: isHls,
       headers: headers,
+      saveToPhotos: saveToPhotos,
     );
 
     final prev = _tasks[taskId];
@@ -464,6 +468,7 @@ class NetworkVideoCache {
         isHls: isHls,
         taskId: taskId,
         headers: headers,
+        saveToPhotos: saveToPhotos,
         isCancelled: () => isExternalTaskCancelled(taskId),
         isPaused: () => isExternalTaskPaused(taskId),
         onDetailedProgress: (snapshot) {
@@ -641,12 +646,26 @@ class NetworkVideoCache {
   }
 
   /// Returns the local `file://` or `content://` URI if [originItemId] has
-  /// already been permanently downloaded to `Movies/AIxPlayer`.
+  /// already been permanently downloaded.
   Future<Uri?> getDownloadedFileUri(String originItemId) async {
     final raw = _downloadedLocalUriByOriginId[originItemId];
     if (raw == null || raw.isEmpty) return null;
     if (raw.startsWith('content://')) {
       return Uri.tryParse(raw);
+    }
+    if (raw.startsWith('phasset://')) {
+      final resolved = await LocalMediaBridge.resolvePhotoAssetPath(raw);
+      if (resolved != null && resolved.isNotEmpty) {
+        final file = File(resolved);
+        if (await file.exists() && (await file.length()) > 0) {
+          return Uri.file(resolved);
+        }
+      }
+      final status = await LocalMediaBridge.checkPhotoAssetStatus(raw);
+      if (status == 'missing') {
+        _downloadedLocalUriByOriginId.remove(originItemId);
+      }
+      return null;
     }
     final file = File(raw);
     if (await file.exists() && (await file.length()) > 0) {
@@ -657,12 +676,13 @@ class NetworkVideoCache {
   }
 
   /// Promotes an already-cached temporary video in `network_video_cache/` to a
-  /// permanent download in `Movies/AIxPlayer` without re-downloading, then
-  /// removes the temporary cache copy to avoid duplicate storage.
+  /// permanent download without re-downloading, then removes the temporary cache
+  /// copy to avoid duplicate storage.
   Future<({String uri, String fileName, int sizeBytes})?>
       promoteCacheToDownload(
     String itemId, {
     String? title,
+    bool saveToPhotos = true,
   }) async {
     final cachedPath = await getCachedFilePath(itemId);
     if (cachedPath == null) return null;
@@ -673,6 +693,7 @@ class NetworkVideoCache {
       sourceFile: File(cachedPath),
       title: displayTitle,
       extensionHint: p.extension(cachedPath),
+      saveToPhotos: saveToPhotos,
     );
     final taskId =
         'dl_cache_${_cacheKey(itemId).substring(0, 12)}_${DateTime.now().millisecondsSinceEpoch}';
@@ -719,6 +740,7 @@ class NetworkVideoCache {
       enqueueNetworkItemDownload({
     required MediaItem item,
     Future<Stream<List<int>>?> Function()? openStream,
+    bool saveToPhotos = true,
   }) async {
     final existingUri = await getDownloadedFileUri(item.id);
     if (existingUri != null || _activeDownloadOriginIds.contains(item.id)) {
@@ -729,7 +751,11 @@ class NetworkVideoCache {
       );
     }
 
-    final promoted = await promoteCacheToDownload(item.id, title: item.title);
+    final promoted = await promoteCacheToDownload(
+      item.id,
+      title: item.title,
+      saveToPhotos: saveToPhotos,
+    );
     if (promoted != null) return promoted;
     if (openStream == null) return null;
 
@@ -840,6 +866,7 @@ class NetworkVideoCache {
         sourceFile: tempFile,
         title: displayTitle,
         extensionHint: ext,
+        saveToPhotos: saveToPhotos,
       );
       await _safeDelete(tempFile);
       tempFile = null;
@@ -870,10 +897,12 @@ class NetworkVideoCache {
       } catch (_) {}
       return res;
     } catch (e) {
+      final streamStillOpen = sink != null;
       try {
         await sink?.close();
       } catch (_) {}
-      if (tempFile != null) {
+      // Only discard partial stream files; keep completed tempFile if saving failed.
+      if (streamStillOpen && tempFile != null) {
         await _safeDelete(tempFile);
       }
       _upsertTask(
@@ -1422,6 +1451,7 @@ class _PersistedDownloadSpec {
     required this.isHls,
     required this.headers,
     this.originItemId,
+    this.saveToPhotos = true,
   });
 
   final String taskId;
@@ -1430,6 +1460,7 @@ class _PersistedDownloadSpec {
   final bool isHls;
   final Map<String, String> headers;
   final String? originItemId;
+  final bool saveToPhotos;
 
   Map<String, dynamic> toJson() => {
         'taskId': taskId,
@@ -1438,6 +1469,7 @@ class _PersistedDownloadSpec {
         'isHls': isHls,
         'headers': headers,
         if (originItemId != null) 'originItemId': originItemId,
+        'saveToPhotos': saveToPhotos,
       };
 
   factory _PersistedDownloadSpec.fromJson(Map<String, dynamic> map) {
@@ -1455,6 +1487,7 @@ class _PersistedDownloadSpec {
       isHls: map['isHls'] == true,
       headers: headers,
       originItemId: map['originItemId']?.toString(),
+      saveToPhotos: map['saveToPhotos'] != false,
     );
   }
 }

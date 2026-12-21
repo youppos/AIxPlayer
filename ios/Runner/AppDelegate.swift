@@ -58,6 +58,20 @@ import UIKit
         let args = call.arguments as? [String: Any]
         let uri = (args?["uri"] as? String) ?? ""
         self.resolvePhotoAssetUrl(uri: uri, result: result)
+      case "checkPhotoAssetStatus":
+        let args = call.arguments as? [String: Any]
+        let uri = (args?["uri"] as? String) ?? ""
+        result(self.checkPhotoAssetStatus(uri: uri))
+      case "saveVideoToPhotos":
+        let args = call.arguments as? [String: Any]
+        let tempPath = (args?["tempPath"] as? String) ?? ""
+        self.saveVideoToPhotos(tempPath: tempPath, result: result)
+      case "setFolderHiddenFromGallery":
+        result([
+          "ok": false,
+          "errorCode": "IOS_GALLERY_LOCK_UNSUPPORTED",
+          "message": "iOS 暂不支持通过 .nomedia 隐藏系统相册，请在「设置」开启应用隐私锁 (Face ID)",
+        ])
       case "extractLocalThumbnail":
         let args = call.arguments as? [String: Any]
         let videoPath = (args?["videoPath"] as? String) ?? ""
@@ -199,6 +213,119 @@ import UIKit
           result(nil)
         }
       }
+    }
+  }
+
+  private func checkPhotoAssetStatus(uri: String) -> String {
+    let prefix = "phasset://"
+    guard uri.hasPrefix(prefix) else { return "unknown" }
+    let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    guard status == .authorized else {
+      // Under .limited, .denied, or .notDetermined we cannot conclude deletion.
+      return "unknown"
+    }
+    let localId = String(uri.dropFirst(prefix.count))
+    let assets = PHAsset.fetchAssets(withLocalIdentifiers: [localId], options: nil)
+    return assets.count > 0 ? "exists" : "missing"
+  }
+
+  private func saveVideoToPhotos(tempPath: String, result: @escaping FlutterResult) {
+    guard !tempPath.isEmpty, FileManager.default.fileExists(atPath: tempPath) else {
+      result([
+        "saved": false,
+        "readable": false,
+        "error": "源文件不存在",
+      ])
+      return
+    }
+    let fileUrl = URL(fileURLWithPath: tempPath)
+
+    func performSave(currentStatus: PHAuthorizationStatus) {
+      guard currentStatus == .authorized || currentStatus == .limited || currentStatus == .addOnly else {
+        DispatchQueue.main.async {
+          result([
+            "saved": false,
+            "readable": false,
+            "error": "未授权访问系统相册",
+          ])
+        }
+        return
+      }
+      var placeholderId: String?
+      PHPhotoLibrary.shared().performChanges({
+        let req = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: fileUrl)
+        placeholderId = req?.placeholderForCreatedAsset?.localIdentifier
+      }) { success, error in
+        guard success, let localId = placeholderId, !localId.isEmpty else {
+          DispatchQueue.main.async {
+            result([
+              "saved": false,
+              "readable": false,
+              "error": error?.localizedDescription ?? "写入系统相册失败",
+            ])
+          }
+          return
+        }
+        let fullStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard fullStatus == .authorized || fullStatus == .limited else {
+          DispatchQueue.main.async {
+            result([
+              "saved": true,
+              "readable": false,
+              "uri": "phasset://\(localId)",
+            ])
+          }
+          return
+        }
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [localId], options: nil).firstObject else {
+          DispatchQueue.main.async {
+            result([
+              "saved": true,
+              "readable": false,
+              "uri": "phasset://\(localId)",
+            ])
+          }
+          return
+        }
+        let opts = PHVideoRequestOptions()
+        opts.isNetworkAccessAllowed = false
+        opts.deliveryMode = .fastFormat
+        PHImageManager.default().requestAVAsset(forVideo: asset, options: opts) { avAsset, _, _ in
+          let readable = (avAsset as? AVURLAsset) != nil
+          DispatchQueue.main.async {
+            result([
+              "saved": true,
+              "readable": readable,
+              "uri": "phasset://\(localId)",
+            ])
+          }
+        }
+      }
+    }
+
+    let rwStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    if rwStatus == .notDetermined {
+      PHPhotoLibrary.requestAuthorization(for: .readWrite) { newStatus in
+        if newStatus == .authorized || newStatus == .limited {
+          performSave(currentStatus: newStatus)
+        } else {
+          let addStatus = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+          performSave(currentStatus: addStatus)
+        }
+      }
+      return
+    }
+    if rwStatus == .authorized || rwStatus == .limited {
+      performSave(currentStatus: rwStatus)
+      return
+    }
+    let addStatus = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+    if addStatus == .notDetermined {
+      PHPhotoLibrary.requestAuthorization(for: .addOnly) { newAddStatus in
+        performSave(currentStatus: newAddStatus)
+      }
+    } else {
+      performSave(currentStatus: addStatus)
     }
   }
 

@@ -36,6 +36,7 @@ class NetworkVideoCache {
     required bool isHls,
     Map<String, String> headers = const {},
     String? existingTaskId,
+    bool saveToPhotos = true,
   }) async =>
       null;
 
@@ -51,6 +52,7 @@ class NetworkVideoCache {
       promoteCacheToDownload(
     String itemId, {
     String? title,
+    bool saveToPhotos = true,
   }) async =>
           null;
 
@@ -58,6 +60,7 @@ class NetworkVideoCache {
       enqueueNetworkItemDownload({
     required MediaItem item,
     Future<Stream<List<int>>?> Function()? openStream,
+    bool saveToPhotos = true,
   }) async =>
           null;
 

@@ -327,7 +327,7 @@ ThemeData buildAppTheme(AppThemePreset preset) {
       iconTheme: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
         return IconThemeData(
-          size: 26,
+          size: 27,
           color: selected ? accent : tokens.mutedText,
         );
       }),
@@ -360,22 +360,13 @@ ThemeData buildAppTheme(AppThemePreset preset) {
 
 /// Frosted translucent wrapper for the compact bottom [NavigationBar].
 class FrostedBottomBarShell extends StatelessWidget {
-  const FrostedBottomBarShell({
-    super.key,
-    required this.child,
-    this.selectedIndex,
-    this.tabCount = 4,
-  });
+  const FrostedBottomBarShell({super.key, required this.child});
 
   final Widget child;
-  final int? selectedIndex;
-  final int tabCount;
 
   @override
   Widget build(BuildContext context) {
     final tokens = AppThemeTokens.of(context);
-    final accent = Theme.of(context).colorScheme.primary;
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
     return ClipRect(
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
@@ -389,47 +380,7 @@ class FrostedBottomBarShell extends StatelessWidget {
               ),
             ),
           ),
-          child: Stack(
-            children: [
-              child,
-              if (selectedIndex != null && tabCount > 1)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: bottomInset + 2,
-                  child: IgnorePointer(
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final cellWidth = constraints.maxWidth / tabCount;
-                        final indicatorLeft =
-                            cellWidth * selectedIndex! + (cellWidth - 20) / 2;
-                        return SizedBox(
-                          height: 3,
-                          child: Stack(
-                            children: [
-                              AnimatedPositioned(
-                                duration: const Duration(milliseconds: 220),
-                                curve: Curves.easeOutCubic,
-                                left: indicatorLeft,
-                                top: 0,
-                                child: Container(
-                                  width: 20,
-                                  height: 3,
-                                  decoration: BoxDecoration(
-                                    color: accent,
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-            ],
-          ),
+          child: child,
         ),
       ),
     );

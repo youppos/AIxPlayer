@@ -18,7 +18,9 @@ import '../../core/player/video_engine.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/sources/local_file_probe.dart';
 import '../../core/sources/media_source.dart';
+import '../../core/sources/source_factory.dart';
 import '../../core/sources/system_cast_bridge.dart';
+import '../../core/ui/ios_download_destination_dialog.dart';
 import '../../core/ui/quick_snackbar.dart';
 import 'feed_controller.dart';
 import 'playback_view_tracker.dart';
@@ -309,7 +311,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     final sources = await ref.read(mediaStatsRepositoryProvider).getSources();
     final config = sources.where((s) => s.id == item.sourceId).firstOrNull;
     if (config == null) {
-      return Uri.tryParse(item.uri) ?? Uri.file(item.uri);
+      return resolveStandaloneLocalUri(item.uri);
     }
     final source =
         await ref.read(mediaSourceRegistryProvider).getOrCreate(config);
@@ -338,7 +340,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     final config = sources.where((s) => s.id == item.sourceId).firstOrNull;
     if (config == null) {
       return (
-        uri: Uri.tryParse(item.uri) ?? Uri.file(item.uri),
+        uri: await resolveStandaloneLocalUri(item.uri),
         headers: item.httpHeaders,
       );
     }
@@ -436,27 +438,33 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     required bool currentlyCached,
   }) async {
     if (alreadyDownloaded) {
-      _showFeedback('该视频已永久下载到 Movies/AIxPlayer');
+      _showFeedback('该视频已永久下载到本地');
       return;
     }
+    final saveToPhotos = await resolveIosSaveToPhotos(context, ref);
+    if (saveToPhotos == null || !mounted) return;
     final cache = ref.read(networkVideoCacheProvider);
     if (currentlyCached) {
       _showFeedback('正在将本地缓存转存为永久下载…');
       final res = await cache.promoteCacheToDownload(
         item.id,
         title: item.title,
+        saveToPhotos: saveToPhotos,
       );
       if (!mounted) return;
       _showFeedback(
-        res != null ? '已转存到 Movies/AIxPlayer' : '转存失败，请重试',
+        res != null
+            ? '已转存到 ${formatDownloadDestinationLabel(res.uri)}'
+            : '转存失败，请重试',
       );
       return;
     }
 
-    _showFeedback('已开始永久下载到 Movies/AIxPlayer');
+    _showFeedback('已开始永久下载到 ${formatPendingDownloadTargetLabel(saveToPhotos)}');
     unawaited(
       cache.enqueueNetworkItemDownload(
         item: item,
+        saveToPhotos: saveToPhotos,
         openStream: () async {
           if (item.sourceType == MediaSourceType.smb) {
             final sources =

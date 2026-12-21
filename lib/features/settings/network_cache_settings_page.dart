@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -218,6 +219,62 @@ class _NetworkCacheSettingsPageState
                     .read(networkVideoCacheProvider)
                     .prune(maxBytes: cap.maxBytes);
                 await _refreshStats();
+              },
+            ),
+          const SizedBox(height: 10),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickIosSaveLocation(
+    AppPreferences prefs,
+    AppPreferencesNotifier notifier,
+  ) async {
+    final tokens = AppThemeTokens.of(context);
+    final accent = Theme.of(context).colorScheme.primary;
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      backgroundColor: tokens.cardBackground,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(height: 10),
+          Container(
+            width: 38,
+            height: 4,
+            decoration: BoxDecoration(
+              color: tokens.hairlineSeparator,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 14, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'iOS 下载保存位置',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+          for (final loc in IosDownloadSaveLocation.values)
+            ListTile(
+              title: Text(loc.label),
+              subtitle: Text(
+                loc.subtitle,
+                style: TextStyle(fontSize: 12, color: tokens.mutedText),
+              ),
+              trailing: prefs.iosDownloadSaveLocation == loc
+                  ? Icon(Icons.check_circle_rounded, color: accent)
+                  : null,
+              onTap: () {
+                notifier.setIosDownloadSaveLocation(loc);
+                Navigator.of(sheetCtx).pop();
               },
             ),
           const SizedBox(height: 10),
@@ -466,6 +523,39 @@ class _NetworkCacheSettingsPageState
                   ),
                   onTap: () => _pickMaxSize(prefs, notifier),
                 ),
+                if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) ...[
+                  const Divider(indent: 48),
+                  ListTile(
+                    key: const Key('settings_ios_download_location'),
+                    leading: Icon(
+                      Icons.save_alt_rounded,
+                      size: 20,
+                      color: tokens.mutedText,
+                    ),
+                    title: const Text(
+                      'iOS 下载保存位置',
+                      style:
+                          TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          prefs.iosDownloadSaveLocation.label,
+                          style:
+                              TextStyle(fontSize: 13, color: tokens.mutedText),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 18,
+                          color: tokens.mutedText,
+                        ),
+                      ],
+                    ),
+                    onTap: () => _pickIosSaveLocation(prefs, notifier),
+                  ),
+                ],
               ],
             ),
           ),

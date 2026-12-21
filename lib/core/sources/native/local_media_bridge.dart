@@ -109,6 +109,23 @@ class LocalMediaBridge {
     }
   }
 
+  /// Checks whether an iOS `phasset://` asset still exists in Photos.
+  /// Returns `'exists'`, `'missing'`, or `'unknown'`.
+  static Future<String> checkPhotoAssetStatus(String uri) async {
+    if (!Platform.isIOS || !uri.startsWith('phasset://')) return 'unknown';
+    try {
+      final status = await _channel.invokeMethod<String>(
+        'checkPhotoAssetStatus',
+        {'uri': uri},
+      );
+      return status ?? 'unknown';
+    } on MissingPluginException {
+      return 'unknown';
+    } on PlatformException {
+      return 'unknown';
+    }
+  }
+
   /// Extracts a local video thumbnail using Android's hardware `ThumbnailUtils`
   /// / `MediaMetadataRetriever` into [outputPath].
   static Future<bool> extractLocalThumbnail({

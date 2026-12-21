@@ -3,6 +3,7 @@ import '../models/source_config.dart';
 import '../privacy/credential_vault.dart';
 import 'media_source.dart';
 import 'native/local_folder_source.dart';
+import 'native/local_media_bridge.dart';
 import 'native/random_access_byte_source.dart';
 import 'native/smb_media_source.dart';
 import 'native/smb_stream_proxy.dart';
@@ -117,4 +118,16 @@ class MediaSourceRegistry {
     _instances.clear();
     await _proxy.stop();
   }
+}
+
+/// Resolves a standalone local URI (including iOS `phasset://` identifiers) into
+/// a playable `Uri` without leaking `dart:io` into UI layers.
+Future<Uri> resolveStandaloneLocalUri(String rawUri) async {
+  if (rawUri.startsWith('phasset://')) {
+    final resolved = await LocalMediaBridge.resolvePhotoAssetPath(rawUri);
+    if (resolved != null && resolved.isNotEmpty) {
+      return Uri.file(resolved);
+    }
+  }
+  return Uri.tryParse(rawUri) ?? Uri.file(rawUri);
 }

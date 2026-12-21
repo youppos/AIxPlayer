@@ -223,6 +223,9 @@ class FolderVisibilityService {
   bool get _isAndroid =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
+  bool get _isIos =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
   Future<bool> hasAllFilesAccess() async {
     if (kIsWeb) return false;
     if (!_isAndroid) return true;
@@ -269,11 +272,11 @@ class FolderVisibilityService {
         message: 'Web 预览模式不支持操作本机系统相册可见性',
       );
     }
-    if (!_isAndroid) {
+    if (!_isAndroid && !_isIos) {
       return FolderVisibilityStatus(
         ok: true,
         resolvedPath: normalized,
-        message: hidden ? '已标记为隐藏（非 Android 平台模拟成功）' : '已取消隐藏',
+        message: hidden ? '已标记为隐藏（非移动平台模拟成功）' : '已取消隐藏',
       );
     }
     try {
@@ -298,6 +301,14 @@ class FolderVisibilityService {
         needsPermission: raw['needsPermission'] == true,
       );
     } on MissingPluginException {
+      if (_isIos) {
+        return FolderVisibilityStatus(
+          ok: false,
+          errorCode: 'IOS_GALLERY_LOCK_UNSUPPORTED',
+          resolvedPath: normalized,
+          message: 'iOS 暂不支持通过 .nomedia 隐藏系统相册，请在「设置」开启应用隐私锁 (Face ID)',
+        );
+      }
       return FolderVisibilityStatus(
         ok: true,
         resolvedPath: normalized,
@@ -425,6 +436,18 @@ class NetworkFeedSettings {
   }
 }
 
+/// Where iOS downloads from the built-in browser / NAS should be saved.
+enum IosDownloadSaveLocation {
+  ask('每次下载时询问', '首次下载时选择保存至系统相册或文件 App'),
+  photos('系统相册', '保存后可在 iPhone「照片」App 中直接查看'),
+  files('文件 App · AIxPlayer', '仅保存在应用沙盒目录，不自动添加到系统相册');
+
+  const IosDownloadSaveLocation(this.label, this.subtitle);
+
+  final String label;
+  final String subtitle;
+}
+
 /// Application preferences state managed by [AppPreferencesNotifier].
 class AppPreferences {
   const AppPreferences({
@@ -464,6 +487,7 @@ class AppPreferences {
     this.feedIntroDismissed = false,
     this.dailyDownloadDate = '',
     this.dailyDownloadCount = 0,
+    this.iosDownloadSaveLocation = IosDownloadSaveLocation.ask,
     this.verifiedProLicense,
   });
 
@@ -516,6 +540,7 @@ class AppPreferences {
 
   final String dailyDownloadDate;
   final int dailyDownloadCount;
+  final IosDownloadSaveLocation iosDownloadSaveLocation;
   final VerifiedProLicense? verifiedProLicense;
 
   /// Number of browser/stream downloads already started on [date] (defaults to today).
@@ -576,6 +601,7 @@ class AppPreferences {
     bool? feedIntroDismissed,
     String? dailyDownloadDate,
     int? dailyDownloadCount,
+    IosDownloadSaveLocation? iosDownloadSaveLocation,
     VerifiedProLicense? verifiedProLicense,
     bool clearVerifiedProLicense = false,
   }) {
@@ -626,6 +652,8 @@ class AppPreferences {
       feedIntroDismissed: feedIntroDismissed ?? this.feedIntroDismissed,
       dailyDownloadDate: dailyDownloadDate ?? this.dailyDownloadDate,
       dailyDownloadCount: dailyDownloadCount ?? this.dailyDownloadCount,
+      iosDownloadSaveLocation:
+          iosDownloadSaveLocation ?? this.iosDownloadSaveLocation,
       verifiedProLicense: clearVerifiedProLicense
           ? null
           : (verifiedProLicense ?? this.verifiedProLicense),
@@ -691,6 +719,8 @@ Future<AppPreferences> loadPersistedAppPreferences(
         await vault.readAppPref('daily_download_date');
     final savedDailyDownloadCount =
         await vault.readAppPref('daily_download_count');
+    final savedIosDownloadLocation =
+        await vault.readAppPref('ios_download_save_location');
     final savedLicenseKey = await vault.readAppPref('pro_license_key');
     final verifiedLicense = (savedLicenseKey != null &&
             savedLicenseKey.trim().isNotEmpty)
@@ -795,6 +825,10 @@ Future<AppPreferences> loadPersistedAppPreferences(
               .where((e) => e.name == savedCacheMaxSize)
               .firstOrNull ??
           prefs.networkCacheMaxSize,
+      iosDownloadSaveLocation: IosDownloadSaveLocation.values
+              .where((e) => e.name == savedIosDownloadLocation)
+              .firstOrNull ??
+          prefs.iosDownloadSaveLocation,
       favoriteIconStyle: FavoriteIconStyle.values
               .where((e) => e.name == savedFavStyle)
               .firstOrNull ??
@@ -976,6 +1010,11 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
   void setNetworkCacheMaxSize(NetworkCacheMaxSize maxSize) {
     state = state.copyWith(networkCacheMaxSize: maxSize);
     unawaited(_savePref('network_cache_max_size', maxSize.name));
+  }
+
+  void setIosDownloadSaveLocation(IosDownloadSaveLocation location) {
+    state = state.copyWith(iosDownloadSaveLocation: location);
+    unawaited(_savePref('ios_download_save_location', location.name));
   }
 
   void setFavoriteIconStyle(FavoriteIconStyle style) {

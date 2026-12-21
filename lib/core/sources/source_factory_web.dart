@@ -54,3 +54,8 @@ class MediaSourceRegistry {
     _instances.clear();
   }
 }
+
+/// Web preview fallback for resolving standalone local URIs.
+Future<Uri> resolveStandaloneLocalUri(String rawUri) async {
+  return Uri.tryParse(rawUri) ?? Uri.file(rawUri);
+}

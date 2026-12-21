@@ -8,6 +8,7 @@ import '../../core/models/media_item.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/sources/media_source.dart';
 import '../../core/theme/app_themes.dart';
+import '../../core/ui/ios_download_destination_dialog.dart';
 import '../../core/ui/quick_snackbar.dart';
 import '../feed/standalone_player_page.dart';
 
@@ -53,17 +54,20 @@ class _CacheTasksPageState extends ConsumerState<CacheTasksPage>
   }
 
   Future<void> _promoteToDownload(NetworkCacheTaskInfo task) async {
+    final saveToPhotos = await resolveIosSaveToPhotos(context, ref);
+    if (saveToPhotos == null || !mounted) return;
     final cache = ref.read(networkVideoCacheProvider);
     final messenger = ScaffoldMessenger.of(context);
     final res = await cache.promoteCacheToDownload(
       task.itemId,
       title: task.title,
+      saveToPhotos: saveToPhotos,
     );
     if (!mounted) return;
     showQuickFeedbackSnackBar(
       messenger,
       message: res != null
-          ? '已转存到 Movies/AIxPlayer（永久保存）'
+          ? '已转存到 ${formatDownloadDestinationLabel(res.uri)}（永久保存）'
           : '转存失败，缓存文件可能已失效',
     );
     if (res != null) {

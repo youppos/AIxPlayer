@@ -19,6 +19,7 @@ import '../../core/models/media_item.dart';
 import '../../core/models/source_config.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/sources/media_source.dart';
+import '../../core/ui/ios_download_destination_dialog.dart';
 import '../../core/ui/quick_snackbar.dart';
 import '../feed/standalone_player_page.dart';
 import '../library/cache_tasks_page.dart';
@@ -523,15 +524,19 @@ class _InAppBrowserPageState extends ConsumerState<InAppBrowserPage> {
       return;
     }
 
+    final saveToPhotos = await resolveIosSaveToPhotos(context, ref);
+    if (saveToPhotos == null || !mounted) return;
+
     if (!entitlement.hasUnlimitedDownloads) {
       ref.read(appPreferencesProvider.notifier).recordDailyDownload();
     }
 
     final cache = ref.read(networkVideoCacheProvider);
     final messenger = ScaffoldMessenger.of(context);
+    final targetLabel = formatPendingDownloadTargetLabel(saveToPhotos);
     showQuickFeedbackSnackBar(
       messenger,
-      message: '开始下载到 Movies/AIxPlayer…',
+      message: '开始下载到 $targetLabel…',
       action: SnackBarAction(
         label: '查看进度',
         onPressed: _openDownloadTasksPage,
@@ -544,11 +549,13 @@ class _InAppBrowserPageState extends ConsumerState<InAppBrowserPage> {
         title: video.title,
         isHls: video.isHls,
         headers: video.headers,
+        saveToPhotos: saveToPhotos,
       );
       if (res == null || !mounted) return;
+      final actualLabel = formatDownloadDestinationLabel(res.uri);
       showQuickFeedbackSnackBar(
         ScaffoldMessenger.of(context),
-        message: '已下载到 Movies/AIxPlayer',
+        message: '已下载到 $actualLabel',
         action: SnackBarAction(
           label: '立即播放',
           onPressed: () {

@@ -209,36 +209,49 @@ class _AdaptiveShellState extends ConsumerState<_AdaptiveShell>
         ],
       ),
       bottomNavigationBar: (!useRail && !isImmersiveFeed)
-          ? FrostedBottomBarShell(
-              selectedIndex: selectedIndex,
-              tabCount: 4,
-              child: NavigationBar(
-                height: 56,
-                selectedIndex: selectedIndex,
-                onDestinationSelected: onSelect,
-                destinations: [
-                  NavigationDestination(
-                    icon: const Icon(Icons.play_circle_outline_rounded),
-                    selectedIcon: const Icon(Icons.play_circle_rounded),
-                    label: l10n.tabFeed,
-                  ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.video_library_outlined),
-                    selectedIcon: const Icon(Icons.video_library_rounded),
-                    label: '资源库',
-                  ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.public_outlined),
-                    selectedIcon: const Icon(Icons.public_rounded),
-                    label: '浏览器',
-                  ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.settings_outlined),
-                    selectedIcon: const Icon(Icons.settings_rounded),
-                    label: l10n.tabSettings,
-                  ),
-                ],
-              ),
+          ? Builder(
+              builder: (context) {
+                final screenWidth = MediaQuery.sizeOf(context).width;
+                final iconSize = (screenWidth * 0.07).clamp(25.0, 30.0).toDouble();
+                final navBar = NavigationBar(
+                  height: 56,
+                  selectedIndex: selectedIndex,
+                  onDestinationSelected: onSelect,
+                  destinations: [
+                    NavigationDestination(
+                      icon: Icon(Icons.play_circle_outline_rounded, size: iconSize),
+                      selectedIcon: Icon(Icons.play_circle_rounded, size: iconSize),
+                      label: l10n.tabFeed,
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.video_library_outlined, size: iconSize),
+                      selectedIcon: Icon(Icons.video_library_rounded, size: iconSize),
+                      label: '资源库',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.public_outlined, size: iconSize),
+                      selectedIcon: Icon(Icons.public_rounded, size: iconSize),
+                      label: '浏览器',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.settings_outlined, size: iconSize),
+                      selectedIcon: Icon(Icons.settings_rounded, size: iconSize),
+                      label: l10n.tabSettings,
+                    ),
+                  ],
+                );
+                return FrostedBottomBarShell(
+                  child: screenWidth >= 390
+                      ? Center(
+                          heightFactor: 1,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 380),
+                            child: navBar,
+                          ),
+                        )
+                      : navBar,
+                );
+              },
             )
           : null,
     );

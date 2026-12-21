@@ -82,6 +82,7 @@ class LocalVideoDownloader {
     bool Function()? isPaused,
     int concurrency = defaultConcurrency,
     int multiThreadMinBytes = defaultMultiThreadMinBytes,
+    bool saveToPhotos = true,
     Directory? workDirOverride,
     http.Client? httpClient,
     Future<({String uri, String fileName, int sizeBytes})> Function(
@@ -125,18 +126,16 @@ class LocalVideoDownloader {
       File sourceFile,
       String ext,
     ) async {
-      try {
-        if (onSaveFileOverride != null) {
-          return await onSaveFileOverride(sourceFile, title, ext);
-        }
-        return await saveLocalFileToMovies(
-          sourceFile: sourceFile,
-          title: title,
-          extensionHint: ext,
-        );
-      } finally {
-        await cleanupTaskArtifacts(key, workDirOverride: workDirOverride);
-      }
+      final res = onSaveFileOverride != null
+          ? await onSaveFileOverride(sourceFile, title, ext)
+          : await saveLocalFileToMovies(
+              sourceFile: sourceFile,
+              title: title,
+              extensionHint: ext,
+              saveToPhotos: saveToPhotos,
+            );
+      await cleanupTaskArtifacts(key, workDirOverride: workDirOverride);
+      return res;
     }
 
     if (isHls) {
@@ -1012,6 +1011,7 @@ class LocalVideoDownloader {
     required File sourceFile,
     required String title,
     String? extensionHint,
+    bool saveToPhotos = true,
   }) async {
     final sizeBytes = await sourceFile.length();
     if (sizeBytes <= 0) {
@@ -1076,6 +1076,34 @@ class LocalVideoDownloader {
           throw StateError('写入系统 Movies/AIxPlayer 目录失败');
         }
         return (uri: savedPath, fileName: fileName, sizeBytes: finalSizeBytes);
+      }
+
+      if (Platform.isIOS) {
+        const photosCompatibleExts = {'.mp4', '.mov', '.m4v'};
+        if (saveToPhotos && photosCompatibleExts.contains(ext)) {
+          try {
+            final raw = await _localMediaChannel
+                .invokeMapMethod<String, dynamic>(
+              'saveVideoToPhotos',
+              {'tempPath': effectiveSource.path},
+            );
+            if (raw != null && raw['saved'] == true) {
+              final readable = raw['readable'] == true;
+              final phUri = (raw['uri'] ?? '').toString();
+              if (readable && phUri.isNotEmpty) {
+                return (
+                  uri: phUri,
+                  fileName: fileName,
+                  sizeBytes: finalSizeBytes,
+                );
+              }
+              // Saved to Photos under addOnly/limited: keep a playable sandbox
+              // copy so AIxPlayer can still play it without re-saving to Photos.
+            }
+          } catch (_) {
+            // Fall back safely to sandbox Documents/AIxPlayer below.
+          }
+        }
       }
 
       final baseDir = Platform.isIOS
