@@ -22,6 +22,7 @@ import '../feed/feed_controller.dart';
 import '../feed/standalone_player_page.dart';
 import 'ai_search_sheet.dart';
 import 'cache_tasks_page.dart';
+import 'private_vault_page.dart';
 import 'tag_category_manager_page.dart';
 import 'widgets/add_source_dialog.dart';
 import 'widgets/cold_cleanup_sheet.dart';
@@ -175,6 +176,21 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     );
     if (widget.scope == LibraryScope.local && _selectedSourceId == null) {
       items = deduplicateLocalMediaItems(items);
+    }
+    if (widget.scope == LibraryScope.local) {
+      final prefs = ref.read(appPreferencesProvider);
+      if (prefs.appHiddenFolderKeys.isNotEmpty) {
+        items = items.where((item) {
+          if (!item.uri.startsWith('phasset://')) return true;
+          final parts = item.relativePath
+              .replaceAll('\\', '/')
+              .split('/')
+              .where((e) => e.isNotEmpty)
+              .toList();
+          if (parts.isEmpty) return true;
+          return !prefs.isAppHiddenFolder('phasset-album://${parts.first}');
+        }).toList(growable: false);
+      }
     }
     if (widget.scope == LibraryScope.network) {
       items = items
@@ -793,11 +809,159 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     return granted;
   }
 
+  Future<void> _openPrivateVault() async {
+    final entitlement = ref.read(proEntitlementProvider);
+    if (!entitlement.canUseFolderLock) {
+      await showProFeatureDialog(
+        context,
+        featureName: '私密保险箱与隐藏管理',
+        description:
+            '独立私有目录存储与隐藏相册管理支持 Face ID / PIN 解锁保护。激活 Pro 即可解锁使用。',
+      );
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const PrivateVaultPage(),
+      ),
+    );
+    if (!mounted) return;
+    await _loadData(silent: true);
+  }
+
+  Future<void> _handleIosPhotoAlbumHide(
+    FolderNodeEntry folder,
+    String folderAbsPath,
+    bool currentlyHidden,
+  ) async {
+    final service = ref.read(folderVisibilityServiceProvider);
+    if (currentlyHidden) {
+      final prefNotifier = ref.read(appPreferencesProvider.notifier);
+      prefNotifier.setFolderHidden(folderAbsPath, hidden: false);
+      prefNotifier.setAppHiddenFolderKey(folderAbsPath, hidden: false);
+      prefNotifier.setFolderHidden('/storage/emulated/0/相册', hidden: false);
+      _showSnack('已取消「${folder.name}」的隐藏状态');
+      await _loadData(silent: true);
+      return;
+    }
+
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '隐藏「${folder.name}」',
+                style:
+                    const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                leading: const Icon(Icons.lock_outline_rounded),
+                title: const Text('仅在 AIxPlayer 内隐藏'),
+                subtitle: const Text('不影响系统相册，可在「私密保险箱 → 隐藏管理」恢复'),
+                onTap: () => Navigator.of(sheetCtx).pop('app_only'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.visibility_off_outlined),
+                title: const Text('移至系统「已隐藏」'),
+                subtitle: const Text('使用 iOS 原生隐藏功能，零拷贝不删除原视频'),
+                onTap: () => Navigator.of(sheetCtx).pop('system_hidden'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.shield_outlined),
+                title: const Text('移入私密保险箱'),
+                subtitle: const Text('独立存储，支持 Face ID / PIN 解锁与导入导出'),
+                onTap: () => Navigator.of(sheetCtx).pop('vault'),
+              ),
+              const SizedBox(height: 6),
+              TextButton(
+                onPressed: () => Navigator.of(sheetCtx).pop(),
+                child: const Text('取消'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+
+    if (choice == 'app_only') {
+      ref
+          .read(appPreferencesProvider.notifier)
+          .setAppHiddenFolderKey(folderAbsPath, hidden: true);
+      _showSnack('已仅在 AIxPlayer 内隐藏「${folder.name}」，可在「⋯ → 私密保险箱」查看恢复');
+      await _loadData(silent: true);
+      return;
+    }
+    if (choice == 'vault') {
+      await _openPrivateVault();
+      return;
+    }
+    if (choice == 'system_hidden') {
+      final phUris = folder.recursiveItems
+          .map((e) => e.uri)
+          .where((u) => u.startsWith('phasset://'))
+          .toList(growable: false);
+      if (phUris.isEmpty) {
+        _showSnack('没有可隐藏的系统相册视频');
+        return;
+      }
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('移至系统「已隐藏」？'),
+          content: Text(
+            '将把「${folder.name}」中的 ${phUris.length} 个视频移至 iOS 系统「已隐藏」相簿，不会删除原片，可在「私密保险箱 → 隐藏管理」随时取消隐藏。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('确定移入'),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true || !mounted) return;
+      final res = await service.setIosPhotoAssetsHidden(
+        uris: phUris,
+        hidden: true,
+      );
+      if (!mounted) return;
+      _showSnack(res.message);
+      if (res.ok) {
+        final sourceId = folder.recursiveItems.firstOrNull?.sourceId ??
+            kDefaultDeviceMediaSourceId;
+        final cfg = _sources.where((s) => s.id == sourceId).firstOrNull;
+        if (cfg != null) {
+          await _scanSource(cfg);
+        }
+        await _loadData(silent: true);
+      }
+    }
+  }
+
   Future<void> _toggleFolderHideFromGallery(
     FolderNodeEntry folder,
     String folderAbsPath,
     bool currentlyHidden,
   ) async {
+    if (!kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.iOS &&
+        folderAbsPath.startsWith('phasset-album://')) {
+      await _handleIosPhotoAlbumHide(folder, folderAbsPath, currentlyHidden);
+      return;
+    }
+
     final service = ref.read(folderVisibilityServiceProvider);
     final nextHidden = !currentlyHidden;
 
@@ -2100,6 +2264,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                               case 'cold_cleanup':
                                 await _openColdCleanupAssistant();
                                 break;
+                              case 'private_vault':
+                                await _openPrivateVault();
+                                break;
                             }
                           },
                           itemBuilder: (_) => [
@@ -2138,6 +2305,19 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                   contentPadding: EdgeInsets.zero,
                                   leading: Icon(Icons.cloud_download_outlined),
                                   title: Text('缓存任务与进度'),
+                                ),
+                              ),
+                            if (widget.scope == LibraryScope.local)
+                              PopupMenuItem(
+                                value: 'private_vault',
+                                child: ListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: const Icon(Icons.shield_outlined),
+                                  title: const Text('私密保险箱与隐藏'),
+                                  trailing: !canUseFolderLock
+                                      ? const ProBadge()
+                                      : null,
                                 ),
                               ),
                             const PopupMenuItem(
