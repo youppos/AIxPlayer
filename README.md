@@ -16,6 +16,8 @@
 
 <p><a href="README_EN.md">English</a> · 简体中文</p>
 
+<p><strong>AIxPlayer</strong> 是一款免费、开源、无广告、离线优先的<strong>本地短视频播放器（私人版抖音 / NAS 短视频播放器）</strong>。无需搭建额外媒体服务器，即可通过<strong>上下滑动切换视频</strong>的方式流畅浏览手机相册、自定义本地文件夹、局域网 <strong>SMB / WebDAV</strong> NAS 及 M3U 订阅源，内置隐私保护、视频嗅探下载、重复视频查重与本地 AI 识片搜片功能。</p>
+
 <br />
 
 <table>

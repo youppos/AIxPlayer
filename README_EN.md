@@ -16,6 +16,8 @@
 
 <p>English · <a href="README.md">简体中文</a></p>
 
+<p><strong>AIxPlayer</strong> is a free, open-source, ad-free, offline-first <strong>TikTok-style local video player</strong> for Android, iOS, and desktop. No media server setup required — browse your device gallery, custom local folders, LAN <strong>SMB / WebDAV</strong> NAS shares, and M3U feeds with instant <strong>vertical swipe playback</strong>, privacy lock, built-in sniffing downloads, duplicate cleanup, and local AI tagging &amp; semantic search.</p>
+
 <br />
 
 <table>
