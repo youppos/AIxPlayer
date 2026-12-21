@@ -125,9 +125,14 @@ String resolveLocalFolderAbsolutePath(
   List<SourceConfig> sources,
 ) {
   final folderRel = _normalizeFolderPath(folder.path);
+  var hasPhasset = false;
   for (final item in folder.recursiveItems) {
     final rawUri = item.uri.trim();
     if (rawUri.isEmpty || rawUri.startsWith('content://')) continue;
+    if (rawUri.startsWith('phasset://')) {
+      hasPhasset = true;
+      continue;
+    }
     var fsPath = rawUri;
     if (rawUri.startsWith('file://')) {
       final parsed = Uri.tryParse(rawUri);
@@ -136,6 +141,24 @@ String resolveLocalFolderAbsolutePath(
       }
     }
     fsPath = fsPath.replaceAll('\\', '/');
+    const privateMarker = '/PrivateMedia/';
+    final privateIdx = fsPath.indexOf(privateMarker);
+    if (privateIdx != -1) {
+      final afterMarker = fsPath.substring(privateIdx + privateMarker.length);
+      final slashIdx = afterMarker.indexOf('/');
+      if (slashIdx > 0) {
+        final privateRoot = fsPath.substring(
+          0,
+          privateIdx + privateMarker.length + slashIdx,
+        );
+        final folderParts =
+            folderRel.split('/').where((e) => e.isNotEmpty).toList();
+        if (folderParts.length <= 1) {
+          return privateRoot;
+        }
+        return '$privateRoot/${folderParts.sublist(1).join('/')}';
+      }
+    }
     final itemRel = _normalizeFolderPath(item.relativePath);
     if (itemRel.isNotEmpty) {
       if (fsPath.endsWith('/$itemRel')) {
@@ -149,6 +172,10 @@ String resolveLocalFolderAbsolutePath(
         return rootPrefix.isEmpty ? '/$folderRel' : '$rootPrefix/$folderRel';
       }
     }
+  }
+
+  if (hasPhasset) {
+    return 'phasset-album://$folderRel';
   }
 
   final firstSourceId = folder.recursiveItems.firstOrNull?.sourceId;

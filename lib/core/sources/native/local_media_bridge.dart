@@ -333,7 +333,7 @@ class LocalMediaBridge {
     final trimmed = folderPath.trim();
     if (trimmed.isEmpty) return const [];
 
-    if (Platform.isAndroid) {
+    if (Platform.isAndroid || Platform.isIOS) {
       try {
         final rawList = await _channel.invokeListMethod<Map<dynamic, dynamic>>(
           'scanHiddenFolderVideos',
@@ -350,6 +350,52 @@ class LocalMediaBridge {
     }
 
     return _walkHiddenFolderDirect(sourceId: sourceId, folderPath: trimmed);
+  }
+
+  /// Sets iOS native `PHAssetChangeRequest.isHidden` on the given `phasset://` URIs.
+  static Future<({bool ok, int count, String message})> setPhotoAssetsHidden({
+    required List<String> uris,
+    required bool hidden,
+  }) async {
+    if (!Platform.isIOS) {
+      return (ok: false, count: 0, message: '仅 iOS 支持系统相册原生隐藏');
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'setPhotoAssetsHidden',
+        {'uris': uris, 'hidden': hidden},
+      );
+      if (raw == null) {
+        return (ok: false, count: 0, message: '原生相册未返回结果');
+      }
+      return (
+        ok: raw['ok'] == true,
+        count: (raw['count'] as num?)?.toInt() ?? 0,
+        message: (raw['message'] ?? '').toString(),
+      );
+    } on MissingPluginException {
+      return (ok: false, count: 0, message: '未找到 iOS 相册隐藏通道');
+    } on PlatformException catch (e) {
+      return (ok: false, count: 0, message: e.message ?? '相册隐藏操作失败');
+    }
+  }
+
+  /// Queries videos currently inside the iOS system "Hidden" album.
+  static Future<List<MediaItem>> queryHiddenPhotoVideos({
+    required String sourceId,
+  }) async {
+    if (!Platform.isIOS) return const [];
+    try {
+      final rawList = await _channel.invokeListMethod<Map<dynamic, dynamic>>(
+        'queryHiddenPhotoVideos',
+      );
+      if (rawList == null) return const [];
+      return _parseNativeItems(sourceId, rawList);
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException {
+      return const [];
+    }
   }
 
   static List<MediaItem> _parseNativeItems(

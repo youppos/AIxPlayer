@@ -67,11 +67,36 @@ import UIKit
         let tempPath = (args?["tempPath"] as? String) ?? ""
         self.saveVideoToPhotos(tempPath: tempPath, result: result)
       case "setFolderHiddenFromGallery":
-        result([
-          "ok": false,
-          "errorCode": "IOS_GALLERY_LOCK_UNSUPPORTED",
-          "message": "iOS 暂不支持通过 .nomedia 隐藏系统相册，请在「设置」开启应用隐私锁 (Face ID)",
-        ])
+        let args = call.arguments as? [String: Any]
+        let folderPath = (args?["folderPath"] as? String) ?? ""
+        let hidden = (args?["hidden"] as? Bool) ?? false
+        DispatchQueue.global(qos: .userInitiated).async {
+          let response = self.setSandboxFolderHidden(folderPath: folderPath, hidden: hidden)
+          DispatchQueue.main.async {
+            result(response)
+          }
+        }
+      case "scanHiddenFolderVideos":
+        let args = call.arguments as? [String: Any]
+        let folderPath = (args?["folderPath"] as? String) ?? ""
+        DispatchQueue.global(qos: .userInitiated).async {
+          let items = self.scanHiddenSandboxFolderVideos(folderPath: folderPath)
+          DispatchQueue.main.async {
+            result(items)
+          }
+        }
+      case "setPhotoAssetsHidden":
+        let args = call.arguments as? [String: Any]
+        let uris = (args?["uris"] as? [String]) ?? []
+        let hidden = (args?["hidden"] as? Bool) ?? true
+        self.setPhotoAssetsHidden(uris: uris, hidden: hidden, result: result)
+      case "queryHiddenPhotoVideos":
+        DispatchQueue.global(qos: .userInitiated).async {
+          let items = self.queryPhotoLibraryVideos(onlyHidden: true)
+          DispatchQueue.main.async {
+            result(items)
+          }
+        }
       case "extractLocalThumbnail":
         let args = call.arguments as? [String: Any]
         let videoPath = (args?["videoPath"] as? String) ?? ""
@@ -156,12 +181,16 @@ import UIKit
     }
   }
 
-  private func queryPhotoLibraryVideos() -> [[String: Any]] {
+  private func queryPhotoLibraryVideos(onlyHidden: Bool = false) -> [[String: Any]] {
     let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     guard status == .authorized || status == .limited else {
       return []
     }
     let options = PHFetchOptions()
+    options.includeHiddenAssets = onlyHidden
+    if onlyHidden {
+      options.predicate = NSPredicate(format: "isHidden == YES")
+    }
     options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
     let assets = PHAsset.fetchAssets(with: .video, options: options)
     var items: [[String: Any]] = []
@@ -179,10 +208,323 @@ import UIKit
 
       items.append([
         "uri": "phasset://\(asset.localIdentifier)",
-        "relativePath": "相册/\(filename)",
+        "relativePath": (onlyHidden ? "系统已隐藏" : "相册") + "/\(filename)",
         "title": title.isEmpty ? filename : title,
         "sizeBytes": sizeBytes,
         "durationMs": durationMs,
+        "updatedAtMs": updatedAtMs,
+      ])
+    }
+    return items
+  }
+
+  private func setPhotoAssetsHidden(uris: [String], hidden: Bool, result: @escaping FlutterResult) {
+    let prefix = "phasset://"
+    let ids = uris
+      .filter { $0.hasPrefix(prefix) }
+      .map { String($0.dropFirst(prefix.count)) }
+    if ids.isEmpty {
+      result([
+        "ok": false,
+        "message": "没有可处理的系统相册视频",
+      ])
+      return
+    }
+    let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    guard status == .authorized || status == .limited else {
+      result([
+        "ok": false,
+        "message": "需要完整相册读写权限才能修改系统隐藏状态",
+      ])
+      return
+    }
+    let options = PHFetchOptions()
+    options.includeHiddenAssets = true
+    let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: options)
+    if assets.count == 0 {
+      result([
+        "ok": false,
+        "message": "未找到对应的相册视频（或已被删除）",
+      ])
+      return
+    }
+    PHPhotoLibrary.shared().performChanges({
+      assets.enumerateObjects { asset, _, _ in
+        let request = PHAssetChangeRequest(for: asset)
+        request.isHidden = hidden
+      }
+    }) { success, error in
+      DispatchQueue.main.async {
+        if success {
+          result([
+            "ok": true,
+            "count": assets.count,
+            "message": hidden
+                ? "已将 \(assets.count) 个视频移至系统「已隐藏」相簿"
+                : "已从系统「已隐藏」相簿恢复 \(assets.count) 个视频",
+          ])
+        } else {
+          result([
+            "ok": false,
+            "message": error?.localizedDescription ?? "操作失败或用户取消",
+          ])
+        }
+      }
+    }
+  }
+
+  private struct HiddenSandboxFolderEntry: Codable {
+    let id: String
+    let originalRelativeToDocs: String
+    let originalPath: String
+    let privatePath: String
+  }
+
+  private func documentsDirectory() -> URL? {
+    FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+  }
+
+  private func privateMediaRootDirectory() -> URL? {
+    guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+      return nil
+    }
+    let root = appSupport.appendingPathComponent("PrivateMedia", isDirectory: true)
+    try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    return root
+  }
+
+  private func privateManifestUrl() -> URL? {
+    privateMediaRootDirectory()?.appendingPathComponent("manifest.json")
+  }
+
+  private func loadHiddenManifest() -> [HiddenSandboxFolderEntry] {
+    guard let url = privateManifestUrl(),
+          let data = try? Data(contentsOf: url),
+          let decoded = try? JSONDecoder().decode([HiddenSandboxFolderEntry].self, from: data) else {
+      return []
+    }
+    return decoded
+  }
+
+  private func saveHiddenManifest(_ entries: [HiddenSandboxFolderEntry]) {
+    guard let url = privateManifestUrl(),
+          let data = try? JSONEncoder().encode(entries) else {
+      return
+    }
+    try? data.write(to: url, options: .atomic)
+  }
+
+  private func normalizedPath(_ raw: String) -> String {
+    var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    while trimmed.count > 1 && trimmed.hasSuffix("/") {
+      trimmed.removeLast()
+    }
+    return trimmed
+  }
+
+  private func relativeToDocuments(path: String, docsPath: String) -> String? {
+    let cleanPath = normalizedPath(path)
+    let cleanDocs = normalizedPath(docsPath)
+    if cleanPath == cleanDocs { return nil }
+    let prefix = cleanDocs + "/"
+    if cleanPath.hasPrefix(prefix) {
+      return String(cleanPath.dropFirst(prefix.count))
+    }
+    // Handle /private/var vs /var symlink differences on iOS
+    let resolvedPath = normalizedPath((cleanPath as NSString).resolvingSymlinksInPath)
+    let resolvedDocs = normalizedPath((cleanDocs as NSString).resolvingSymlinksInPath)
+    let resolvedPrefix = resolvedDocs + "/"
+    if resolvedPath.hasPrefix(resolvedPrefix) {
+      return String(resolvedPath.dropFirst(resolvedPrefix.count))
+    }
+    return nil
+  }
+
+  private func setSandboxFolderHidden(folderPath: String, hidden: Bool) -> [String: Any] {
+    let fm = FileManager.default
+    let targetPath = normalizedPath(folderPath)
+    guard !targetPath.isEmpty else {
+      return ["ok": false, "errorCode": "INVALID_PATH", "message": "无效的文件夹路径"]
+    }
+    if targetPath.hasPrefix("phasset-album://") {
+      return [
+        "ok": false,
+        "errorCode": "IOS_GALLERY_LOCK_UNSUPPORTED",
+        "message": "系统相册请使用原生「移至系统已隐藏」或私密保险箱功能",
+      ]
+    }
+    guard let docsUrl = documentsDirectory(),
+          let privateRoot = privateMediaRootDirectory() else {
+      return ["ok": false, "errorCode": "STORAGE_UNAVAILABLE", "message": "无法访问应用沙盒目录"]
+    }
+
+    var manifest = loadHiddenManifest()
+
+    if hidden {
+      if let existing = manifest.first(where: {
+        normalizedPath($0.privatePath) == targetPath ||
+        normalizedPath($0.originalPath) == targetPath
+      }), fm.fileExists(atPath: existing.privatePath) {
+        return [
+          "ok": true,
+          "resolvedPath": existing.privatePath,
+          "message": "已锁定隐藏（仅本 App 可见）",
+        ]
+      }
+      guard fm.fileExists(atPath: targetPath) else {
+        return ["ok": false, "errorCode": "NOT_FOUND", "message": "未找到目录：\(targetPath)"]
+      }
+      guard let relToDocs = relativeToDocuments(path: targetPath, docsPath: docsUrl.path), !relToDocs.isEmpty else {
+        return [
+          "ok": false,
+          "errorCode": "INVALID_SANDBOX_ROOT",
+          "message": "仅支持隐藏「文件 App」Documents 内的子文件夹",
+        ]
+      }
+      let folderId = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+      let destUrl = privateRoot.appendingPathComponent(folderId, isDirectory: true)
+      do {
+        try fm.moveItem(at: URL(fileURLWithPath: targetPath), to: destUrl)
+      } catch {
+        return [
+          "ok": false,
+          "errorCode": "MOVE_FAILED",
+          "message": "移入私有隐藏目录失败：\(error.localizedDescription)",
+        ]
+      }
+      let entry = HiddenSandboxFolderEntry(
+        id: folderId,
+        originalRelativeToDocs: relToDocs,
+        originalPath: targetPath,
+        privatePath: destUrl.path
+      )
+      manifest.removeAll { normalizedPath($0.originalPath) == targetPath || $0.originalRelativeToDocs == relToDocs }
+      manifest.append(entry)
+      saveHiddenManifest(manifest)
+      return [
+        "ok": true,
+        "resolvedPath": destUrl.path,
+        "message": "已移出「文件」App 并锁定隐藏（仅本 App 可见）",
+      ]
+    } else {
+      guard let idx = manifest.firstIndex(where: {
+        normalizedPath($0.privatePath) == targetPath ||
+        normalizedPath($0.originalPath) == targetPath
+      }) else {
+        return [
+          "ok": true,
+          "resolvedPath": targetPath,
+          "message": "已取消隐藏标记",
+        ]
+      }
+      let entry = manifest[idx]
+      let restoreUrl = docsUrl.appendingPathComponent(entry.originalRelativeToDocs, isDirectory: true)
+      let srcUrl = URL(fileURLWithPath: entry.privatePath)
+      guard fm.fileExists(atPath: entry.privatePath) else {
+        manifest.remove(at: idx)
+        saveHiddenManifest(manifest)
+        return [
+          "ok": true,
+          "resolvedPath": restoreUrl.path,
+          "message": "已清理失效隐藏记录",
+        ]
+      }
+      do {
+        try fm.createDirectory(at: restoreUrl.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if !fm.fileExists(atPath: restoreUrl.path) {
+          try fm.moveItem(at: srcUrl, to: restoreUrl)
+        } else {
+          try mergeDirectoryContents(from: srcUrl, to: restoreUrl, fileManager: fm)
+          try? fm.removeItem(at: srcUrl)
+        }
+      } catch {
+        return [
+          "ok": false,
+          "errorCode": "RESTORE_FAILED",
+          "message": "恢复到「文件」App 目录失败：\(error.localizedDescription)",
+        ]
+      }
+      manifest.remove(at: idx)
+      saveHiddenManifest(manifest)
+      return [
+        "ok": true,
+        "resolvedPath": restoreUrl.path,
+        "message": "已取消隐藏并恢复到「文件」App",
+      ]
+    }
+  }
+
+  private func mergeDirectoryContents(from srcDir: URL, to dstDir: URL, fileManager fm: FileManager) throws {
+    let items = try fm.contentsOfDirectory(at: srcDir, includingPropertiesForKeys: [.isDirectoryKey], options: [])
+    for item in items {
+      let values = try item.resourceValues(forKeys: [.isDirectoryKey])
+      let isDir = values.isDirectory ?? false
+      let destItem = dstDir.appendingPathComponent(item.lastPathComponent, isDirectory: isDir)
+      if isDir {
+        if fm.fileExists(atPath: destItem.path) {
+          try mergeDirectoryContents(from: item, to: destItem, fileManager: fm)
+          try? fm.removeItem(at: item)
+        } else {
+          try fm.moveItem(at: item, to: destItem)
+        }
+      } else {
+        var finalDest = destItem
+        if fm.fileExists(atPath: finalDest.path) {
+          let ext = item.pathExtension
+          let base = item.deletingPathExtension().lastPathComponent
+          let stamp = Int(Date().timeIntervalSince1970)
+          let newName = ext.isEmpty ? "\(base)_\(stamp)" : "\(base)_\(stamp).\(ext)"
+          finalDest = dstDir.appendingPathComponent(newName)
+        }
+        try fm.moveItem(at: item, to: finalDest)
+      }
+    }
+  }
+
+  private func scanHiddenSandboxFolderVideos(folderPath: String) -> [[String: Any]] {
+    let targetPath = normalizedPath(folderPath)
+    let manifest = loadHiddenManifest()
+    guard let entry = manifest.first(where: {
+      normalizedPath($0.privatePath) == targetPath ||
+      normalizedPath($0.originalPath) == targetPath
+    }) else {
+      return []
+    }
+    let rootUrl = URL(fileURLWithPath: entry.privatePath)
+    let fm = FileManager.default
+    guard fm.fileExists(atPath: rootUrl.path),
+          let enumerator = fm.enumerator(
+            at: rootUrl,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+          ) else {
+      return []
+    }
+    let videoExts: Set<String> = ["mp4", "mov", "m4v", "mkv", "avi", "flv", "webm", "wmv", "ts", "mts", "m2ts", "3gp", "mpg", "mpeg"]
+    var items: [[String: Any]] = []
+    let rootClean = normalizedPath(rootUrl.path)
+
+    for case let fileUrl as URL in enumerator {
+      guard let vals = try? fileUrl.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
+            vals.isRegularFile == true else {
+        continue
+      }
+      let ext = fileUrl.pathExtension.lowercased()
+      guard videoExts.contains(ext) else { continue }
+      let fileClean = normalizedPath(fileUrl.path)
+      let prefix = rootClean + "/"
+      let subRel = fileClean.hasPrefix(prefix) ? String(fileClean.dropFirst(prefix.count)) : fileUrl.lastPathComponent
+      let relPath = entry.originalRelativeToDocs.isEmpty ? subRel : "\(entry.originalRelativeToDocs)/\(subRel)"
+      let title = fileUrl.deletingPathExtension().lastPathComponent
+      let sizeBytes = Int64(vals.fileSize ?? 0)
+      let updatedAtMs = Int((vals.contentModificationDate ?? Date()).timeIntervalSince1970 * 1000.0)
+
+      items.append([
+        "uri": fileUrl.path,
+        "relativePath": relPath,
+        "title": title.isEmpty ? fileUrl.lastPathComponent : title,
+        "sizeBytes": sizeBytes,
+        "durationMs": 0,
         "updatedAtMs": updatedAtMs,
       ])
     }

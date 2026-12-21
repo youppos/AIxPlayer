@@ -830,13 +830,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 
     final targetPath =
         res.resolvedPath.isNotEmpty ? res.resolvedPath : folderAbsPath;
-    ref
-        .read(appPreferencesProvider.notifier)
-        .setFolderHidden(targetPath, hidden: nextHidden);
+    final prefNotifier = ref.read(appPreferencesProvider.notifier);
+    prefNotifier.setFolderHidden(targetPath, hidden: nextHidden);
+    if (!nextHidden && targetPath != folderAbsPath) {
+      prefNotifier.setFolderHidden(folderAbsPath, hidden: false);
+    }
 
+    final sourceId = folder.recursiveItems.firstOrNull?.sourceId ??
+        kDefaultDeviceMediaSourceId;
     if (nextHidden) {
-      final sourceId = folder.recursiveItems.firstOrNull?.sourceId ??
-          kDefaultDeviceMediaSourceId;
       final hiddenItems = await service.scanHiddenFolderVideos(
         sourceId: sourceId,
         folderPath: targetPath,
@@ -846,9 +848,23 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             .read(mediaStatsRepositoryProvider)
             .upsertDiscoveredItems(hiddenItems);
       }
-      _showSnack('已锁定隐藏「${folder.name}」（仅本 App 可见）');
+      _showSnack(
+        res.message.isNotEmpty
+            ? res.message
+            : '已锁定隐藏「${folder.name}」（仅本 App 可见）',
+      );
     } else {
-      _showSnack('已取消隐藏「${folder.name}」（已通知系统相册重新扫描）');
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+        final cfg = _sources.where((s) => s.id == sourceId).firstOrNull;
+        if (cfg != null) {
+          await _scanSource(cfg);
+        }
+      }
+      _showSnack(
+        res.message.isNotEmpty
+            ? res.message
+            : '已取消隐藏「${folder.name}」（已通知系统相册重新扫描）',
+      );
     }
     await _loadData(silent: true);
   }

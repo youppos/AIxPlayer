@@ -279,6 +279,16 @@ class FolderVisibilityService {
         message: hidden ? '已标记为隐藏（非移动平台模拟成功）' : '已取消隐藏',
       );
     }
+    if (_isIos &&
+        !hidden &&
+        (normalized == '/storage/emulated/0/相册' ||
+            normalized.startsWith('phasset-album://'))) {
+      return FolderVisibilityStatus(
+        ok: true,
+        resolvedPath: normalized,
+        message: '已清理隐藏状态',
+      );
+    }
     try {
       final raw = await _channel.invokeMapMethod<String, dynamic>(
         'setFolderHiddenFromGallery',
@@ -330,39 +340,92 @@ class FolderVisibilityService {
     required String folderPath,
   }) async {
     final normalized = normalizeHiddenFolderPath(folderPath);
-    if (normalized.isEmpty || !_isAndroid) return const [];
+    if (normalized.isEmpty || (!_isAndroid && !_isIos)) return const [];
     try {
       final rawList = await _channel.invokeListMethod<Map<dynamic, dynamic>>(
         'scanHiddenFolderVideos',
         {'folderPath': normalized},
       );
       if (rawList == null || rawList.isEmpty) return const [];
-      return rawList.map((entry) {
-        final rel = (entry['relativePath'] ?? '').toString();
-        final uri = (entry['uri'] ?? '').toString();
-        final title = (entry['title'] ?? 'Video').toString();
-        final sizeBytes = (entry['sizeBytes'] as num?)?.toInt() ?? 0;
-        final durationMs = (entry['durationMs'] as num?)?.toInt() ?? 0;
-        final updatedAtMs = (entry['updatedAtMs'] as num?)?.toInt() ?? 0;
-        return MediaItem(
-          id: computeMediaId(sourceId, rel.isNotEmpty ? rel : uri),
-          sourceId: sourceId,
-          sourceType: MediaSourceType.local,
-          relativePath: rel,
-          title: title,
-          uri: uri,
-          sizeBytes: sizeBytes,
-          durationMs: durationMs,
-          updatedAt: updatedAtMs > 0
-              ? DateTime.fromMillisecondsSinceEpoch(updatedAtMs)
-              : null,
-        );
-      }).toList(growable: false);
+      return _parseNativeMediaItems(sourceId, rawList);
     } on MissingPluginException {
       return const [];
     } on PlatformException {
       return const [];
     }
+  }
+
+  /// Toggles iOS native `PHAssetChangeRequest.isHidden` on `phasset://` items.
+  Future<({bool ok, int count, String message})> setIosPhotoAssetsHidden({
+    required List<String> uris,
+    required bool hidden,
+  }) async {
+    if (!_isIos) {
+      return (ok: false, count: 0, message: '仅 iOS 支持系统相册原生隐藏');
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'setPhotoAssetsHidden',
+        {'uris': uris, 'hidden': hidden},
+      );
+      if (raw == null) {
+        return (ok: false, count: 0, message: '原生相册未返回结果');
+      }
+      return (
+        ok: raw['ok'] == true,
+        count: (raw['count'] as num?)?.toInt() ?? 0,
+        message: (raw['message'] ?? '').toString(),
+      );
+    } on MissingPluginException {
+      return (ok: false, count: 0, message: '未找到 iOS 相册隐藏通道');
+    } on PlatformException catch (e) {
+      return (ok: false, count: 0, message: e.message ?? '相册隐藏操作失败');
+    }
+  }
+
+  /// Queries iOS system "Hidden" album videos.
+  Future<List<MediaItem>> queryIosHiddenPhotoVideos({
+    required String sourceId,
+  }) async {
+    if (!_isIos) return const [];
+    try {
+      final rawList = await _channel.invokeListMethod<Map<dynamic, dynamic>>(
+        'queryHiddenPhotoVideos',
+      );
+      if (rawList == null || rawList.isEmpty) return const [];
+      return _parseNativeMediaItems(sourceId, rawList);
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException {
+      return const [];
+    }
+  }
+
+  static List<MediaItem> _parseNativeMediaItems(
+    String sourceId,
+    List<Map<dynamic, dynamic>> rawList,
+  ) {
+    return rawList.map((entry) {
+      final rel = (entry['relativePath'] ?? '').toString();
+      final uri = (entry['uri'] ?? '').toString();
+      final title = (entry['title'] ?? 'Video').toString();
+      final sizeBytes = (entry['sizeBytes'] as num?)?.toInt() ?? 0;
+      final durationMs = (entry['durationMs'] as num?)?.toInt() ?? 0;
+      final updatedAtMs = (entry['updatedAtMs'] as num?)?.toInt() ?? 0;
+      return MediaItem(
+        id: computeMediaId(sourceId, rel.isNotEmpty ? rel : uri),
+        sourceId: sourceId,
+        sourceType: MediaSourceType.local,
+        relativePath: rel,
+        title: title,
+        uri: uri,
+        sizeBytes: sizeBytes,
+        durationMs: durationMs,
+        updatedAt: updatedAtMs > 0
+            ? DateTime.fromMillisecondsSinceEpoch(updatedAtMs)
+            : null,
+      );
+    }).toList(growable: false);
   }
 
   Future<bool> openAppSettings() async {
@@ -481,6 +544,7 @@ class AppPreferences {
     this.networkBrowseMode = LibraryBrowseMode.grid2,
     this.networkFeedSettings = const NetworkFeedSettings(),
     this.hiddenFolderPaths = const [],
+    this.appHiddenFolderKeys = const [],
     this.feedSourceMode = FeedSourceMode.all,
     this.feedSelectedSourceIds = const [],
     this.feedSelectedFolderPrefixes = const [],
@@ -527,6 +591,7 @@ class AppPreferences {
   final LibraryBrowseMode networkBrowseMode;
   final NetworkFeedSettings networkFeedSettings;
   final List<String> hiddenFolderPaths;
+  final List<String> appHiddenFolderKeys;
   final FeedSourceMode feedSourceMode;
   final List<String> feedSelectedSourceIds;
 
@@ -556,6 +621,17 @@ class AppPreferences {
     final target = normalizeHiddenFolderPath(folderPath).toLowerCase();
     if (target.isEmpty) return false;
     for (final path in hiddenFolderPaths) {
+      if (normalizeHiddenFolderPath(path).toLowerCase() == target) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool isAppHiddenFolder(String folderKey) {
+    final target = normalizeHiddenFolderPath(folderKey).toLowerCase();
+    if (target.isEmpty) return false;
+    for (final path in appHiddenFolderKeys) {
       if (normalizeHiddenFolderPath(path).toLowerCase() == target) {
         return true;
       }
@@ -595,6 +671,7 @@ class AppPreferences {
     LibraryBrowseMode? networkBrowseMode,
     NetworkFeedSettings? networkFeedSettings,
     List<String>? hiddenFolderPaths,
+    List<String>? appHiddenFolderKeys,
     FeedSourceMode? feedSourceMode,
     List<String>? feedSelectedSourceIds,
     List<String>? feedSelectedFolderPrefixes,
@@ -644,6 +721,7 @@ class AppPreferences {
       networkBrowseMode: networkBrowseMode ?? this.networkBrowseMode,
       networkFeedSettings: networkFeedSettings ?? this.networkFeedSettings,
       hiddenFolderPaths: hiddenFolderPaths ?? this.hiddenFolderPaths,
+      appHiddenFolderKeys: appHiddenFolderKeys ?? this.appHiddenFolderKeys,
       feedSourceMode: feedSourceMode ?? this.feedSourceMode,
       feedSelectedSourceIds:
           feedSelectedSourceIds ?? this.feedSelectedSourceIds,
@@ -708,6 +786,8 @@ Future<AppPreferences> loadPersistedAppPreferences(
     final savedNetworkBrowse = await vault.readAppPref('network_browse_mode');
     final savedFeedSettings = await vault.readAppPref('network_feed_settings');
     final savedHiddenFolders = await vault.readAppPref('hidden_folder_paths');
+    final savedAppHiddenFolders =
+        await vault.readAppPref('app_hidden_folder_keys');
     final savedFeedSourceMode = await vault.readAppPref('feed_source_mode');
     final savedFeedSourceIds =
         await vault.readAppPref('feed_selected_source_ids');
@@ -765,6 +845,21 @@ Future<AppPreferences> loadPersistedAppPreferences(
 
     final appLockEnabled =
         hasPin && (savedAppLock == null || savedAppLock == 'true');
+
+    var loadedHiddenFolders = parseStringList(savedHiddenFolders);
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      // Remove stale Android paths (e.g. /storage/emulated/0/相册) left by
+      // earlier simulated-success builds.
+      final filtered = loadedHiddenFolders
+          .where((p) => !p.startsWith('/storage/emulated/'))
+          .toList(growable: false);
+      if (filtered.length != loadedHiddenFolders.length) {
+        loadedHiddenFolders = filtered;
+        unawaited(
+          vault.saveAppPref('hidden_folder_paths', jsonEncode(filtered)),
+        );
+      }
+    }
 
     prefs = prefs.copyWith(
       deleteBehavior: DeleteBehavior.values
@@ -862,7 +957,8 @@ Future<AppPreferences> loadPersistedAppPreferences(
           prefs.networkBrowseMode,
       networkFeedSettings:
           NetworkFeedSettings.fromJsonString(savedFeedSettings),
-      hiddenFolderPaths: parseStringList(savedHiddenFolders),
+      hiddenFolderPaths: loadedHiddenFolders,
+      appHiddenFolderKeys: parseStringList(savedAppHiddenFolders),
       feedSourceMode: FeedSourceMode.values
               .where((e) => e.name == savedFeedSourceMode)
               .firstOrNull ??
@@ -1240,6 +1336,21 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
       current.add(norm);
     }
     setHiddenFolderPaths(current);
+  }
+
+  void setAppHiddenFolderKey(String folderKey, {required bool hidden}) {
+    final norm = normalizeHiddenFolderPath(folderKey);
+    if (norm.isEmpty) return;
+    final lower = norm.toLowerCase();
+    final current = state.appHiddenFolderKeys
+        .where((p) => normalizeHiddenFolderPath(p).toLowerCase() != lower)
+        .toList();
+    if (hidden) {
+      current.add(norm);
+    }
+    final next = List<String>.unmodifiable(current);
+    state = state.copyWith(appHiddenFolderKeys: next);
+    unawaited(_savePref('app_hidden_folder_keys', jsonEncode(next)));
   }
 
   /// Records a new browser/stream download against today's local quota.
