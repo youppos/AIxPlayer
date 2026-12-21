@@ -142,8 +142,8 @@ class ThumbnailService {
   Future<String?> _extractSingle(_ThumbJob job, Directory dir) async {
     final outPath = p.join(dir.path, '${_cacheKey(job.item.id)}.jpg');
 
-    // Fast hardware path for local Android videos.
-    if (Platform.isAndroid &&
+    // Fast hardware path for local Android & iOS videos.
+    if ((Platform.isAndroid || Platform.isIOS) &&
         job.item.sourceType == MediaSourceType.local &&
         !job.item.uri.startsWith('mock://')) {
       final ok = await LocalMediaBridge.extractLocalThumbnail(

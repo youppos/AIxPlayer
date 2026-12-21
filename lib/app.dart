@@ -161,6 +161,8 @@ class _AdaptiveShellState extends ConsumerState<_AdaptiveShell>
     final l10n = AppLocalizations.of(context);
 
     return Scaffold(
+      extendBody:
+          !useRail && !isImmersiveFeed && (selectedIndex == 1 || selectedIndex == 3),
       body: Row(
         children: [
           if (useRail && !isImmersiveFeed) ...[
@@ -208,8 +210,10 @@ class _AdaptiveShellState extends ConsumerState<_AdaptiveShell>
       ),
       bottomNavigationBar: (!useRail && !isImmersiveFeed)
           ? FrostedBottomBarShell(
+              selectedIndex: selectedIndex,
+              tabCount: 4,
               child: NavigationBar(
-                height: 54,
+                height: 56,
                 selectedIndex: selectedIndex,
                 onDestinationSelected: onSelect,
                 destinations: [

@@ -1736,7 +1736,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
             right: 0,
             bottom: 0,
             child: Container(
-              padding: const EdgeInsets.fromLTRB(16, 24, 16, 12),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.bottomCenter,
@@ -1757,6 +1757,8 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                       position: currentPos,
                       duration: totalDur,
                       bufferedPosition: currentBuf,
+                      alignBottom: true,
+                      compact: true,
                       formatClock: _formatClock,
                       onSeek: (target) {
                         _scheduleControlsAutoHide();
@@ -1764,45 +1766,69 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                         setState(() => _position = target);
                       },
                     ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        IconButton(
-                          key: const Key('feed_favorite_button'),
-                          onPressed: () {
-                            _scheduleControlsAutoHide();
-                            widget.onToggleFavorite();
-                          },
-                          icon: FavoriteIconWidget(
-                            style: widget.favoriteIconStyle,
-                            customPath: widget.customFavoriteIconPath,
-                            isFavorite: widget.item.isFavorite,
-                            size: 24,
+                    const SizedBox(height: 2),
+                    IconTheme(
+                      data: const IconThemeData(color: Colors.white, size: 22),
+                      child: Row(
+                        children: [
+                          IconButton(
+                            key: const Key('feed_favorite_button'),
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.all(6),
+                            constraints: const BoxConstraints(
+                              minWidth: 36,
+                              minHeight: 36,
+                            ),
+                            onPressed: () {
+                              _scheduleControlsAutoHide();
+                              widget.onToggleFavorite();
+                            },
+                            icon: FavoriteIconWidget(
+                              style: widget.favoriteIconStyle,
+                              customPath: widget.customFavoriteIconPath,
+                              isFavorite: widget.item.isFavorite,
+                              size: 22,
+                            ),
                           ),
-                        ),
-                        TextButton(
-                          onPressed: () {
-                            _scheduleControlsAutoHide();
-                            widget.onOpenLongPressMenu();
-                          },
-                          child: Text(
-                            (widget.playbackRate - 1.0).abs() < 0.01
-                                ? '倍速'
-                                : '${widget.playbackRate}x',
-                            style: const TextStyle(color: Colors.white),
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 8),
+                              minimumSize: const Size(36, 34),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: () {
+                              _scheduleControlsAutoHide();
+                              widget.onOpenLongPressMenu();
+                            },
+                            child: Text(
+                              (widget.playbackRate - 1.0).abs() < 0.01
+                                  ? '倍速'
+                                  : '${widget.playbackRate}x',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                              ),
+                            ),
                           ),
-                        ),
-                        IconButton(
-                          onPressed: () {
-                            _scheduleControlsAutoHide();
-                            widget.onOpenLongPressMenu();
-                          },
-                          icon: const Icon(
-                            Icons.more_horiz_rounded,
-                            color: Colors.white,
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.all(6),
+                            constraints: const BoxConstraints(
+                              minWidth: 36,
+                              minHeight: 36,
+                            ),
+                            onPressed: () {
+                              _scheduleControlsAutoHide();
+                              widget.onOpenLongPressMenu();
+                            },
+                            icon: const Icon(
+                              Icons.more_horiz_rounded,
+                              color: Colors.white,
+                            ),
                           ),
-                        ),
-                        const Spacer(),
+                          const Spacer(),
                         Material(
                           color: Colors.black.withValues(alpha: 0.56),
                           shape: const CircleBorder(
@@ -1825,7 +1851,8 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                             ),
                           ),
                         ),
-                      ],
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -2227,6 +2254,7 @@ class _FeedProgressScrubber extends StatefulWidget {
     required this.duration,
     this.bufferedPosition = Duration.zero,
     this.alignBottom = false,
+    this.compact = false,
     required this.formatClock,
     required this.onSeek,
   });
@@ -2235,6 +2263,7 @@ class _FeedProgressScrubber extends StatefulWidget {
   final Duration duration;
   final Duration bufferedPosition;
   final bool alignBottom;
+  final bool compact;
   final String Function(Duration) formatClock;
   final ValueChanged<Duration> onSeek;
 
@@ -2293,7 +2322,7 @@ class _FeedProgressScrubberState extends State<_FeedProgressScrubber> {
           ),
         SizedBox(
           key: const Key('feed_progress_scrubber_hit_area'),
-          height: 52,
+          height: widget.compact ? 36 : 52,
           child: Row(
             crossAxisAlignment: widget.alignBottom
                 ? CrossAxisAlignment.end

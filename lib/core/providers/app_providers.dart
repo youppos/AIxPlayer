@@ -444,7 +444,7 @@ class AppPreferences {
     this.longPressSpeed = 2.0,
     this.edgeSpeedBarStyle = EdgeSpeedBarStyle.tiered,
     this.portraitVideoFit = VideoFitMode.contain,
-    this.landscapeVideoFit = VideoFitMode.cover,
+    this.landscapeVideoFit = VideoFitMode.contain,
     this.networkCacheStrategy = NetworkCacheStrategy.deepWatch,
     this.networkCacheRetention = NetworkCacheRetention.sevenDays,
     this.networkCacheMaxSize = NetworkCacheMaxSize.gb2,

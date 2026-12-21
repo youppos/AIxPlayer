@@ -1078,8 +1078,10 @@ class LocalVideoDownloader {
         return (uri: savedPath, fileName: fileName, sizeBytes: finalSizeBytes);
       }
 
-      final baseDir =
-          await getDownloadsDirectory() ?? await getApplicationDocumentsDirectory();
+      final baseDir = Platform.isIOS
+          ? await getApplicationDocumentsDirectory()
+          : (await getDownloadsDirectory() ??
+              await getApplicationDocumentsDirectory());
       final outDir = Directory(p.join(baseDir.path, 'AIxPlayer'));
       if (!await outDir.exists()) {
         await outDir.create(recursive: true);

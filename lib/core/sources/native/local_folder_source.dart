@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../../metadata/nfo_parser.dart';
 import '../../models/media_item.dart';
@@ -100,7 +101,21 @@ class LocalFolderSource implements MediaSource {
     // 2. Also walk filesystem directly when scanning an explicit folder path
     //    (covers desktop platforms, unit tests, and non-indexed files).
     if (!_isDeviceDefault && await _rootDir.exists()) {
-      await _walkDirectory(_rootDir, results, seenUris);
+      await _walkDirectory(_rootDir, results, seenUris, baseRoot: _resolvedRootPath);
+    } else if (_isDeviceDefault && Platform.isIOS) {
+      // On iOS, scan the app's user-visible Documents/ sandbox folder
+      // (Files app -> On My iPhone -> AIxPlayer, plus browser downloads).
+      try {
+        final docsDir = await getApplicationDocumentsDirectory();
+        if (await docsDir.exists()) {
+          await _walkDirectory(
+            docsDir,
+            results,
+            seenUris,
+            baseRoot: docsDir.path,
+          );
+        }
+      } catch (_) {}
     }
 
     // 3. Merge videos from hidden (`.nomedia`) folders that MediaStore omits.
@@ -122,8 +137,9 @@ class LocalFolderSource implements MediaSource {
   Future<void> _walkDirectory(
     Directory dir,
     List<MediaItem> out,
-    Set<String> seenUris,
-  ) async {
+    Set<String> seenUris, {
+    required String baseRoot,
+  }) async {
     try {
       final entities = await dir.list(followLinks: false).toList();
       final siblingFiles = <String, File>{};
@@ -146,7 +162,7 @@ class LocalFolderSource implements MediaSource {
         if (!seenUris.add(file.path)) continue;
         try {
           final stat = await file.stat();
-          final relativePath = p.relative(file.path, from: _resolvedRootPath);
+          final relativePath = p.relative(file.path, from: baseRoot);
 
           var title = p.basenameWithoutExtension(base);
           var summary = '';
@@ -191,7 +207,7 @@ class LocalFolderSource implements MediaSource {
       }
 
       for (final sub in subDirs) {
-        await _walkDirectory(sub, out, seenUris);
+        await _walkDirectory(sub, out, seenUris, baseRoot: baseRoot);
       }
     } on FileSystemException {
       // Skip restricted subdirectory (e.g. Android/data or .tmfs).
@@ -202,6 +218,12 @@ class LocalFolderSource implements MediaSource {
   Future<Uri> resolvePlayableUri(MediaItem item) async {
     if (item.uri.startsWith('content://')) {
       return Uri.parse(item.uri);
+    }
+    if (item.uri.startsWith('phasset://')) {
+      final resolved = await LocalMediaBridge.resolvePhotoAssetPath(item.uri);
+      if (resolved != null && resolved.isNotEmpty) {
+        return Uri.file(resolved);
+      }
     }
     return Uri.file(item.uri);
   }

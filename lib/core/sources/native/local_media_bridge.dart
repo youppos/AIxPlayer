@@ -41,7 +41,7 @@ class LocalMediaBridge {
   /// Requests Android runtime video permission (`READ_MEDIA_VIDEO` /
   /// `READ_EXTERNAL_STORAGE`). Returns `true` when granted or unsupported.
   static Future<bool> requestVideoPermission() async {
-    if (!Platform.isAndroid) return true;
+    if (!Platform.isAndroid && !Platform.isIOS) return true;
     try {
       final granted = await _channel.invokeMethod<bool>('requestVideoPermission');
       return granted ?? true;
@@ -57,7 +57,7 @@ class LocalMediaBridge {
     required String sourceId,
     String? folderPath,
   }) async {
-    if (!Platform.isAndroid) return const [];
+    if (!Platform.isAndroid && !Platform.isIOS) return const [];
     try {
       final rawList = await _channel.invokeListMethod<Map<dynamic, dynamic>>(
         'queryMediaStoreVideos',
@@ -93,13 +93,29 @@ class LocalMediaBridge {
     }
   }
 
+  /// Resolves an iOS `phasset://` URI to a readable local file path without
+  /// copying the asset into the app sandbox.
+  static Future<String?> resolvePhotoAssetPath(String uri) async {
+    if (!Platform.isIOS || !uri.startsWith('phasset://')) return null;
+    try {
+      return await _channel.invokeMethod<String>(
+        'resolvePhotoAssetUrl',
+        {'uri': uri},
+      );
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
   /// Extracts a local video thumbnail using Android's hardware `ThumbnailUtils`
   /// / `MediaMetadataRetriever` into [outputPath].
   static Future<bool> extractLocalThumbnail({
     required String videoPath,
     required String outputPath,
   }) async {
-    if (!Platform.isAndroid) return false;
+    if (!Platform.isAndroid && !Platform.isIOS) return false;
     try {
       final ok = await _channel.invokeMethod<bool>(
         'extractLocalThumbnail',
@@ -140,7 +156,7 @@ class LocalMediaBridge {
   /// Returns `true` when confirmed, `false` when cancelled, or `null` when
   /// unsupported / non-MediaStore so callers can fall back to `File.delete`.
   static Future<bool?> deleteMediaItems(List<String> paths) async {
-    if (!Platform.isAndroid) return null;
+    if (!Platform.isAndroid && !Platform.isIOS) return null;
     try {
       final ok = await _channel.invokeMethod<bool>(
         'deleteMediaItems',

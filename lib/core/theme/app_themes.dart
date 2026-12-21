@@ -119,16 +119,16 @@ extension AppThemePresetMeta on AppThemePreset {
       };
 
   Color get navBarTintColor => switch (this) {
-        AppThemePreset.iosDark => const Color(0xFF161618).withValues(alpha: 0.84),
-        AppThemePreset.iosLight => const Color(0xFFF9F9FB).withValues(alpha: 0.86),
-        AppThemePreset.obsidianGold => const Color(0xFF121216).withValues(alpha: 0.86),
-        AppThemePreset.auroraTeal => const Color(0xFF0E141D).withValues(alpha: 0.86),
-        AppThemePreset.sakuraVelvet => const Color(0xFF16111B).withValues(alpha: 0.86),
-        AppThemePreset.catppuccinMocha => const Color(0xFF181825).withValues(alpha: 0.88),
-        AppThemePreset.tokyoNight => const Color(0xFF16161E).withValues(alpha: 0.88),
-        AppThemePreset.nordFrost => const Color(0xFF272C36).withValues(alpha: 0.88),
-        AppThemePreset.rosePineDawn => const Color(0xFFFFFAF3).withValues(alpha: 0.88),
-        AppThemePreset.everforestDark => const Color(0xFF1E2428).withValues(alpha: 0.88),
+        AppThemePreset.iosDark => const Color(0xFF161618).withValues(alpha: 0.68),
+        AppThemePreset.iosLight => const Color(0xFFF9F9FB).withValues(alpha: 0.72),
+        AppThemePreset.obsidianGold => const Color(0xFF121216).withValues(alpha: 0.70),
+        AppThemePreset.auroraTeal => const Color(0xFF0E141D).withValues(alpha: 0.70),
+        AppThemePreset.sakuraVelvet => const Color(0xFF16111B).withValues(alpha: 0.70),
+        AppThemePreset.catppuccinMocha => const Color(0xFF181825).withValues(alpha: 0.72),
+        AppThemePreset.tokyoNight => const Color(0xFF16161E).withValues(alpha: 0.72),
+        AppThemePreset.nordFrost => const Color(0xFF272C36).withValues(alpha: 0.72),
+        AppThemePreset.rosePineDawn => const Color(0xFFFFFAF3).withValues(alpha: 0.74),
+        AppThemePreset.everforestDark => const Color(0xFF1E2428).withValues(alpha: 0.72),
       };
 }
 
@@ -319,18 +319,15 @@ ThemeData buildAppTheme(AppThemePreset preset) {
       isDense: true,
     ),
     navigationBarTheme: NavigationBarThemeData(
-      height: 54,
+      height: 56,
       elevation: 0,
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
-      indicatorColor: accent.withValues(alpha: preset.isLight ? 0.14 : 0.18),
-      indicatorShape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-      ),
+      indicatorColor: Colors.transparent,
       iconTheme: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
         return IconThemeData(
-          size: 22,
+          size: 26,
           color: selected ? accent : tokens.mutedText,
         );
       }),
@@ -340,7 +337,7 @@ ThemeData buildAppTheme(AppThemePreset preset) {
           fontSize: 11,
           fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
           color: selected ? accent : tokens.mutedText,
-          height: 1.1,
+          height: 1.15,
         );
       }),
     ),
@@ -363,27 +360,76 @@ ThemeData buildAppTheme(AppThemePreset preset) {
 
 /// Frosted translucent wrapper for the compact bottom [NavigationBar].
 class FrostedBottomBarShell extends StatelessWidget {
-  const FrostedBottomBarShell({super.key, required this.child});
+  const FrostedBottomBarShell({
+    super.key,
+    required this.child,
+    this.selectedIndex,
+    this.tabCount = 4,
+  });
 
   final Widget child;
+  final int? selectedIndex;
+  final int tabCount;
 
   @override
   Widget build(BuildContext context) {
     final tokens = AppThemeTokens.of(context);
+    final accent = Theme.of(context).colorScheme.primary;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
     return ClipRect(
       child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: tokens.navBarTint,
             border: Border(
               top: BorderSide(
-                color: tokens.hairlineSeparator.withValues(alpha: 0.45),
+                color: tokens.hairlineSeparator.withValues(alpha: 0.40),
                 width: 0.5,
               ),
             ),
           ),
-          child: child,
+          child: Stack(
+            children: [
+              child,
+              if (selectedIndex != null && tabCount > 1)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: bottomInset + 2,
+                  child: IgnorePointer(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final cellWidth = constraints.maxWidth / tabCount;
+                        final indicatorLeft =
+                            cellWidth * selectedIndex! + (cellWidth - 20) / 2;
+                        return SizedBox(
+                          height: 3,
+                          child: Stack(
+                            children: [
+                              AnimatedPositioned(
+                                duration: const Duration(milliseconds: 220),
+                                curve: Curves.easeOutCubic,
+                                left: indicatorLeft,
+                                top: 0,
+                                child: Container(
+                                  width: 20,
+                                  height: 3,
+                                  decoration: BoxDecoration(
+                                    color: accent,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
