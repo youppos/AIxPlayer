@@ -51,6 +51,8 @@
 
 <p><code>No Ads</code> · <code>Virus-Free</code> · <code>Data Stays Local</code></p>
 
+<p><a href="https://www.bilibili.com/video/BV1DdU9z5Eh4/">▶ Watch Video Demo on Bilibili</a></p>
+
 </div>
 
 <br />

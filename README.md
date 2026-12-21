@@ -51,6 +51,8 @@
 
 <p><code>无广告</code> · <code>无病毒</code> · <code>数据仅留本地</code></p>
 
+<p><a href="https://www.bilibili.com/video/BV1DdU9z5Eh4/">▶ 在 B 站观看视频介绍</a></p>
+
 </div>
 
 <br />
