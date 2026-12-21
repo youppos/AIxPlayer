@@ -241,7 +241,7 @@ import UIKit
     let fileUrl = URL(fileURLWithPath: tempPath)
 
     func performSave(currentStatus: PHAuthorizationStatus) {
-      guard currentStatus == .authorized || currentStatus == .limited || currentStatus == .addOnly else {
+      guard currentStatus == .authorized || currentStatus == .limited else {
         DispatchQueue.main.async {
           result([
             "saved": false,
