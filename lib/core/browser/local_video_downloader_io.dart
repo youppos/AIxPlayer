@@ -83,6 +83,7 @@ class LocalVideoDownloader {
     int concurrency = defaultConcurrency,
     int multiThreadMinBytes = defaultMultiThreadMinBytes,
     bool saveToPhotos = true,
+    bool savePrivately = false,
     Directory? workDirOverride,
     http.Client? httpClient,
     Future<({String uri, String fileName, int sizeBytes})> Function(
@@ -133,6 +134,7 @@ class LocalVideoDownloader {
               title: title,
               extensionHint: ext,
               saveToPhotos: saveToPhotos,
+              savePrivately: savePrivately,
             );
       await cleanupTaskArtifacts(key, workDirOverride: workDirOverride);
       return res;
@@ -1012,6 +1014,7 @@ class LocalVideoDownloader {
     required String title,
     String? extensionHint,
     bool saveToPhotos = true,
+    bool savePrivately = false,
   }) async {
     final sizeBytes = await sourceFile.length();
     if (sizeBytes <= 0) {
@@ -1079,13 +1082,30 @@ class LocalVideoDownloader {
       }
 
       if (Platform.isIOS) {
+        if (savePrivately) {
+          final root = await getApplicationSupportDirectory();
+          final dir = Directory(p.join(root.path, 'PrivateMedia', '私密下载'));
+          await dir.create(recursive: true);
+          final target = File(p.join(dir.path, fileName));
+          final stage = await dir.createTemp('.incoming-');
+          try {
+            final copy = await effectiveSource.copy(p.join(stage.path, 'video.part'));
+            if (await copy.length() != finalSizeBytes || await target.exists()) {
+              throw StateError('私密下载写入失败或文件重名');
+            }
+            await copy.rename(target.path);
+          } finally {
+            await stage.delete(recursive: true);
+          }
+          return (uri: target.path, fileName: fileName, sizeBytes: finalSizeBytes);
+        }
         const photosCompatibleExts = {'.mp4', '.mov', '.m4v'};
         if (saveToPhotos && photosCompatibleExts.contains(ext)) {
           try {
             final raw = await _localMediaChannel
                 .invokeMapMethod<String, dynamic>(
               'saveVideoToPhotos',
-              {'tempPath': effectiveSource.path},
+              {'tempPath': effectiveSource.path, 'fileName': fileName},
             );
             if (raw != null && raw['saved'] == true) {
               final readable = raw['readable'] == true;

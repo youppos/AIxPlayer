@@ -104,8 +104,9 @@ class PrivateVaultService {
       for (final raw in decoded.whereType<Map>()) {
         final item = PrivateVaultItem.fromJson(Map<String, dynamic>.from(raw));
         if (item.id.isEmpty || item.vaultPath.isEmpty) continue;
-        if (await File(item.vaultPath).exists()) {
-          valid.add(item);
+        final localPath = p.join(file.parent.path, p.basename(item.vaultPath));
+        if (await File(localPath).exists()) {
+          valid.add(PrivateVaultItem.fromJson({...item.toJson(), 'vaultPath': localPath}));
         }
       }
       valid.sort((a, b) => b.importedAt.compareTo(a.importedAt));
@@ -113,6 +114,28 @@ class PrivateVaultService {
     } catch (_) {
       return const [];
     }
+  }
+
+  // Only migrate on explicit opt-in. The old vault used a separate lock.
+  Future<int> migrateToPrivateDownloads() async {
+    final items = await listItems();
+    final base = overrideRoot ?? await getApplicationSupportDirectory();
+    final dest = Directory(p.join(base.path, 'PrivateMedia', '私密下载'));
+    await dest.create(recursive: true);
+    var moved = 0;
+    for (final item in items) {
+      final source = File(item.vaultPath);
+      if (await FileSystemEntity.type(source.path, followLinks: false) != FileSystemEntityType.file ||
+          !p.basename(source.path).startsWith('v_') || await source.length() != item.sizeBytes) {
+        continue;
+      }
+      final target = File(p.join(dest.path, p.basename(source.path)));
+      if (await target.exists()) continue;
+      await source.rename(target.path);
+      moved++;
+    }
+    await _saveManifest(await listItems());
+    return moved;
   }
 
   Future<void> _saveManifest(List<PrivateVaultItem> items) async {

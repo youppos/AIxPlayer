@@ -524,8 +524,8 @@ class _InAppBrowserPageState extends ConsumerState<InAppBrowserPage> {
       return;
     }
 
-    final saveToPhotos = await resolveIosSaveToPhotos(context, ref);
-    if (saveToPhotos == null || !mounted) return;
+    final destination = await resolveIosDestination(context, ref);
+    if (destination == null || !mounted) return;
 
     if (!entitlement.hasUnlimitedDownloads) {
       ref.read(appPreferencesProvider.notifier).recordDailyDownload();
@@ -533,7 +533,7 @@ class _InAppBrowserPageState extends ConsumerState<InAppBrowserPage> {
 
     final cache = ref.read(networkVideoCacheProvider);
     final messenger = ScaffoldMessenger.of(context);
-    final targetLabel = formatPendingDownloadTargetLabel(saveToPhotos);
+    final targetLabel = formatPendingDownloadTargetLabel(destination);
     showQuickFeedbackSnackBar(
       messenger,
       message: '开始下载到 $targetLabel…',
@@ -549,7 +549,8 @@ class _InAppBrowserPageState extends ConsumerState<InAppBrowserPage> {
         title: video.title,
         isHls: video.isHls,
         headers: video.headers,
-        saveToPhotos: saveToPhotos,
+        saveToPhotos: destination == IosDownloadSaveLocation.photos,
+        savePrivately: destination == IosDownloadSaveLocation.privateMedia,
       );
       if (res == null || !mounted) return;
       final actualLabel = formatDownloadDestinationLabel(res.uri);
@@ -560,7 +561,7 @@ class _InAppBrowserPageState extends ConsumerState<InAppBrowserPage> {
           label: '立即播放',
           onPressed: () {
             if (!mounted) return;
-            final relPath = 'Movies/AIxPlayer/${res.fileName}';
+            final relPath = downloadRelativePath(res.uri, res.fileName);
             final localItem = MediaItem(
               id: computeMediaId(kDefaultDeviceMediaSourceId, relPath),
               sourceId: kDefaultDeviceMediaSourceId,

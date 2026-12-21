@@ -13,6 +13,7 @@ import '../../core/models/media_item.dart';
 import '../../core/models/source_config.dart';
 import '../../core/models/tag_category.dart';
 import '../../core/providers/app_providers.dart';
+import '../../core/privacy/private_vault_service.dart';
 import '../../core/sources/media_source.dart';
 import '../../core/theme/app_themes.dart';
 import '../../core/thumbnails/local_thumbnail_image.dart';
@@ -22,7 +23,6 @@ import '../feed/feed_controller.dart';
 import '../feed/standalone_player_page.dart';
 import 'ai_search_sheet.dart';
 import 'cache_tasks_page.dart';
-import 'private_vault_page.dart';
 import 'tag_category_manager_page.dart';
 import 'widgets/add_source_dialog.dart';
 import 'widgets/cold_cleanup_sheet.dart';
@@ -79,6 +79,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   @override
   void initState() {
     super.initState();
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS && widget.scope == LibraryScope.local) {
+      unawaited(_checkLegacyVideos());
+    }
     _currentFolderPath =
         ref.read(libraryFolderPathsProvider)[widget.scope.name] ?? '';
     _searchFocusNode.addListener(() {
@@ -176,21 +179,6 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     );
     if (widget.scope == LibraryScope.local && _selectedSourceId == null) {
       items = deduplicateLocalMediaItems(items);
-    }
-    if (widget.scope == LibraryScope.local) {
-      final prefs = ref.read(appPreferencesProvider);
-      if (prefs.appHiddenFolderKeys.isNotEmpty) {
-        items = items.where((item) {
-          if (!item.uri.startsWith('phasset://')) return true;
-          final parts = item.relativePath
-              .replaceAll('\\', '/')
-              .split('/')
-              .where((e) => e.isNotEmpty)
-              .toList();
-          if (parts.isEmpty) return true;
-          return !prefs.isAppHiddenFolder('phasset-album://${parts.first}');
-        }).toList(growable: false);
-      }
     }
     if (widget.scope == LibraryScope.network) {
       items = items
@@ -809,144 +797,87 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     return granted;
   }
 
-  Future<void> _openPrivateVault() async {
-    final entitlement = ref.read(proEntitlementProvider);
-    if (!entitlement.canUseFolderLock) {
-      await showProFeatureDialog(
-        context,
-        featureName: '私密保险箱与隐藏管理',
-        description:
-            '独立私有目录存储与隐藏相册管理支持 Face ID / PIN 解锁保护。激活 Pro 即可解锁使用。',
-      );
-      return;
-    }
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => const PrivateVaultPage(),
-      ),
-    );
-    if (!mounted) return;
-    await _loadData(silent: true);
+  bool _movingVideos = false;
+  bool _legacyVideos = false;
+
+  Future<void> _checkLegacyVideos() async {
+    final items = await const PrivateVaultService().listItems();
+    if (mounted) setState(() => _legacyVideos = items.isNotEmpty);
   }
 
-  Future<void> _handleIosPhotoAlbumHide(
-    FolderNodeEntry folder,
-    String folderAbsPath,
-    bool currentlyHidden,
-  ) async {
-    final service = ref.read(folderVisibilityServiceProvider);
-    if (currentlyHidden) {
-      final prefNotifier = ref.read(appPreferencesProvider.notifier);
-      prefNotifier.setFolderHidden(folderAbsPath, hidden: false);
-      prefNotifier.setAppHiddenFolderKey(folderAbsPath, hidden: false);
-      prefNotifier.setFolderHidden('/storage/emulated/0/相册', hidden: false);
-      _showSnack('已取消「${folder.name}」的隐藏状态');
-      await _loadData(silent: true);
-      return;
+  Future<void> _importLegacyVideos() async {
+    final ok = await _confirmMove('迁移旧版私密视频？',
+      '迁移后可从资源库和刷片中直接播放，仅受现有应用锁保护，不再单独验证身份。');
+    if (!ok || !mounted) return;
+    try {
+      final count = await const PrivateVaultService().migrateToPrivateDownloads();
+      if (!mounted) return;
+      await _checkLegacyVideos();
+      if (!mounted) return;
+      await _handlePullToRefresh();
+      if (mounted) _showSnack('已迁移 $count 个视频到私密下载');
+    } catch (e) {
+      if (mounted) _showSnack('迁移未完成：$e');
     }
+  }
 
-    final choice = await showModalBottomSheet<String>(
-      context: context,
-      useSafeArea: true,
-      builder: (sheetCtx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '隐藏「${folder.name}」',
-                style:
-                    const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 12),
-              ListTile(
-                leading: const Icon(Icons.lock_outline_rounded),
-                title: const Text('仅在 AIxPlayer 内隐藏'),
-                subtitle: const Text('不影响系统相册，可在「私密保险箱 → 隐藏管理」恢复'),
-                onTap: () => Navigator.of(sheetCtx).pop('app_only'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.visibility_off_outlined),
-                title: const Text('移至系统「已隐藏」'),
-                subtitle: const Text('使用 iOS 原生隐藏功能，零拷贝不删除原视频'),
-                onTap: () => Navigator.of(sheetCtx).pop('system_hidden'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.shield_outlined),
-                title: const Text('移入私密保险箱'),
-                subtitle: const Text('独立存储，支持 Face ID / PIN 解锁与导入导出'),
-                onTap: () => Navigator.of(sheetCtx).pop('vault'),
-              ),
-              const SizedBox(height: 6),
-              TextButton(
-                onPressed: () => Navigator.of(sheetCtx).pop(),
-                child: const Text('取消'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (choice == null || !mounted) return;
 
-    if (choice == 'app_only') {
-      ref
-          .read(appPreferencesProvider.notifier)
-          .setAppHiddenFolderKey(folderAbsPath, hidden: true);
-      _showSnack('已仅在 AIxPlayer 内隐藏「${folder.name}」，可在「⋯ → 私密保险箱」查看恢复');
-      await _loadData(silent: true);
-      return;
-    }
-    if (choice == 'vault') {
-      await _openPrivateVault();
-      return;
-    }
-    if (choice == 'system_hidden') {
-      final phUris = folder.recursiveItems
-          .map((e) => e.uri)
-          .where((u) => u.startsWith('phasset://'))
-          .toList(growable: false);
-      if (phUris.isEmpty) {
-        _showSnack('没有可隐藏的系统相册视频');
-        return;
-      }
-      final confirm = await showDialog<bool>(
+  Future<bool> _confirmMove(String title, String body) async =>
+      await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('移至系统「已隐藏」？'),
-          content: Text(
-            '将把「${folder.name}」中的 ${phUris.length} 个视频移至 iOS 系统「已隐藏」相簿，不会删除原片，可在「私密保险箱 → 隐藏管理」随时取消隐藏。',
-          ),
+          title: Text(title),
+          content: Text(body),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('确定移入'),
-            ),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('继续')),
           ],
         ),
-      );
-      if (confirm != true || !mounted) return;
-      final res = await service.setIosPhotoAssetsHidden(
-        uris: phUris,
-        hidden: true,
-      );
+      ) ?? false;
+
+  Future<void> _moveIosVideos(List<MediaItem> items, {required bool restore}) async {
+    if (_movingVideos || items.isEmpty) return;
+    if (!restore && !ref.read(proEntitlementProvider).canUseFolderLock) {
+      await showProFeatureDialog(context, featureName: '锁定隐藏', description: '将相册视频移入应用私有目录。');
+      return;
+    }
+    final downloads = items.first.uri.contains('/PrivateMedia/私密下载/');
+    final destination = downloads ? '「文件」App' : '系统相册';
+    final confirmed = await _confirmMove(
+      restore ? '恢复 ${items.length} 个视频到$destination？' : '锁定隐藏 ${items.length} 个视频？',
+      restore
+        ? '恢复后视频会在$destination 中可见。${downloads ? "" : "相册将创建新的视频项目。"}'
+        : '将导入约 ${_formatSize(items.fold<int>(0, (sum, e) => sum + e.sizeBytes))} 的视频，校验成功后由系统确认删除原片。这也会影响 iCloud 和其他同步设备。卸载 AIxPlayer 会删除私密视频，请先备份。可取消后多选部分视频。',
+    );
+    if (!mounted || !confirmed || _movingVideos) return;
+    final cache = ref.read(networkVideoCacheProvider);
+    final repo = ref.read(mediaStatsRepositoryProvider);
+    setState(() => _movingVideos = true);
+    try {
+      final paths = await ref.read(folderVisibilityServiceProvider)
+          .moveIosVideos(items.map((e) => e.uri).toList(), restore: restore);
+      await repo.upsertDiscoveredItems([
+        for (final item in items)
+          item.copyWith(uri: paths[item.uri]!,
+            relativePath: downloads ? item.relativePath :
+              '${restore ? "相册" : "私密相册"}/${p.basename(item.relativePath)}'),
+      ]);
+      await cache.remapLocalDownloads(paths);
       if (!mounted) return;
-      _showSnack(res.message);
-      if (res.ok) {
-        final sourceId = folder.recursiveItems.firstOrNull?.sourceId ??
-            kDefaultDeviceMediaSourceId;
-        final cfg = _sources.where((s) => s.id == sourceId).firstOrNull;
-        if (cfg != null) {
-          await _scanSource(cfg);
-        }
-        await _loadData(silent: true);
-      }
+      setState(() {
+        _selectionMode = false;
+        _selectedItemIds.clear();
+      });
+      _setFolderPath('');
+      ref.read(localLibraryRevisionProvider.notifier).bump();
+      await ref.read(feedControllerProvider.notifier).reloadFromRepository();
+      if (!mounted) return;
+      await _loadData(silent: true);
+      if (mounted) _showSnack(restore ? '已恢复到$destination' : '已移入私密相册，仅 AIxPlayer 可见');
+    } catch (e) {
+      if (mounted) _showSnack('操作未完成，请刷新资源库核对：$e');
+    } finally {
+      if (mounted) setState(() => _movingVideos = false);
     }
   }
 
@@ -955,11 +886,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     String folderAbsPath,
     bool currentlyHidden,
   ) async {
-    if (!kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.iOS &&
-        folderAbsPath.startsWith('phasset-album://')) {
-      await _handleIosPhotoAlbumHide(folder, folderAbsPath, currentlyHidden);
-      return;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      if (folderAbsPath.startsWith('phasset-album://') ||
+          folderAbsPath.endsWith('/PrivateMedia/私密相册') ||
+          folderAbsPath.endsWith('/PrivateMedia/私密下载')) {
+        await _moveIosVideos(folder.recursiveItems, restore: !folderAbsPath.startsWith('phasset-album://'));
+        return;
+      }
+      if (!currentlyHidden && !await _confirmMove('锁定隐藏整个文件夹？',
+          '文件夹中的所有文件都会从「文件」App 移入 AIxPlayer，卸载应用会删除这些文件。请先备份。')) { return; }
+      if (!mounted) return;
     }
 
     final service = ref.read(folderVisibilityServiceProvider);
@@ -1837,7 +1773,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     AppThemeTokens tokens,
   ) {
     final scheme = Theme.of(context).colorScheme;
-    final selectedCount = _selectedItems.length;
+    final selected = _selectedItems;
+    final selectedCount = selected.length;
+    final canMove = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS &&
+        widget.scope == LibraryScope.local && _filter != _LibraryFilter.trashed && selected.isNotEmpty;
+    final toPrivate = canMove && selected.every((e) => e.uri.startsWith('phasset://'));
+    final toPhotos = canMove && selected.every((e) => e.uri.contains('/PrivateMedia/私密相册/'));
     final totalBytes = _selectedTotalBytes;
     final hasSelection = selectedCount > 0 && !_batchBusy;
 
@@ -1857,6 +1798,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             children: [
               Row(
                 children: [
+                  if (toPrivate || toPhotos)
+                    TextButton(
+                      onPressed: _movingVideos || _batchBusy ? null :
+                          () => _moveIosVideos(selected, restore: toPhotos),
+                      child: Text(toPhotos ? '恢复到相册' : '锁定隐藏'),
+                    ),
                   TextButton.icon(
                     onPressed:
                         _items.isEmpty || _batchBusy ? null : _toggleSelectAllVisible,
@@ -2057,7 +2004,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           : null,
       child: Scaffold(
       bottomNavigationBar:
-          _selectionMode ? _buildBatchActionBar(context, l10n, tokens) : null,
+          _movingVideos ? const SafeArea(child: ListTile(
+            leading: CircularProgressIndicator(), title: Text('正在迁移并校验视频，请保持应用在前台'),
+          )) : _selectionMode ? _buildBatchActionBar(context, l10n, tokens) : null,
       body: LayoutBuilder(
         builder: (context, constraints) {
           final cols = _columnsForWidth(constraints.maxWidth);
@@ -2244,6 +2193,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                               case 'add_source':
                                 await _addSource();
                                 break;
+                              case 'import_legacy':
+                                await _importLegacyVideos();
+                                break;
                               case 'scan_local':
                                 final count = await ref
                                     .read(feedControllerProvider.notifier)
@@ -2263,9 +2215,6 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                 break;
                               case 'cold_cleanup':
                                 await _openColdCleanupAssistant();
-                                break;
-                              case 'private_vault':
-                                await _openPrivateVault();
                                 break;
                             }
                           },
@@ -2287,6 +2236,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                 ),
                               ),
                             ),
+                            if (_legacyVideos)
+                              const PopupMenuItem(
+                                value: 'import_legacy',
+                                child: Text('迁移旧版私密视频'),
+                              ),
                             if (widget.scope == LibraryScope.local)
                               const PopupMenuItem(
                                 value: 'scan_local',
@@ -2305,19 +2259,6 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                   contentPadding: EdgeInsets.zero,
                                   leading: Icon(Icons.cloud_download_outlined),
                                   title: Text('缓存任务与进度'),
-                                ),
-                              ),
-                            if (widget.scope == LibraryScope.local)
-                              PopupMenuItem(
-                                value: 'private_vault',
-                                child: ListTile(
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                  leading: const Icon(Icons.shield_outlined),
-                                  title: const Text('私密保险箱与隐藏'),
-                                  trailing: !canUseFolderLock
-                                      ? const ProBadge()
-                                      : null,
                                 ),
                               ),
                             const PopupMenuItem(
@@ -2620,7 +2561,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                             ? resolveLocalFolderAbsolutePath(folder, _sources)
                             : '';
                         final isHidden = isLocalScope &&
-                            prefs.isFolderHidden(folderAbsPath);
+                            (prefs.isFolderHidden(folderAbsPath) ||
+                                (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS &&
+                                folderAbsPath.contains('/Library/Application Support/PrivateMedia/')));
                         return FolderListTile(
                           key: ValueKey('folder_${folder.path}'),
                           folder: folder,

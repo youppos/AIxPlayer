@@ -61,6 +61,8 @@ class PrivateVaultItem {
 class PrivateVaultService {
   const PrivateVaultService();
 
+  Future<int> migrateToPrivateDownloads() async => 0;
+
   Future<List<PrivateVaultItem>> listItems() async => const [];
 
   Future<List<PrivateVaultItem>> importPickedVideos() async => const [];

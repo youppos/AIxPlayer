@@ -4,53 +4,44 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/app_providers.dart';
 
-/// Resolves whether an iOS download should be saved to the system Photos app
-/// (`true`), to `文件 App · AIxPlayer` (`false`), or `null` if cancelled.
-///
-/// On non-iOS platforms this immediately returns `true`.
-Future<bool?> resolveIosSaveToPhotos(
+Future<IosDownloadSaveLocation?> resolveIosDestination(
   BuildContext context,
   WidgetRef ref,
 ) async {
   if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) {
-    return true;
+    return IosDownloadSaveLocation.photos;
   }
-  final prefs = ref.read(appPreferencesProvider);
-  switch (prefs.iosDownloadSaveLocation) {
-    case IosDownloadSaveLocation.photos:
-      return true;
-    case IosDownloadSaveLocation.files:
-      return false;
-    case IosDownloadSaveLocation.ask:
-      if (!context.mounted) return null;
-      final choice = await showDialog<({bool toPhotos, bool remember})>(
+  final saved = ref.read(appPreferencesProvider).iosDownloadSaveLocation;
+  if (saved != IosDownloadSaveLocation.ask) return saved;
+  final choice =
+      await showDialog<({IosDownloadSaveLocation location, bool remember})>(
         context: context,
         builder: (_) => const _IosDownloadDestinationDialog(),
       );
-      if (choice == null) return null;
-      if (choice.remember) {
-        ref.read(appPreferencesProvider.notifier).setIosDownloadSaveLocation(
-              choice.toPhotos
-                  ? IosDownloadSaveLocation.photos
-                  : IosDownloadSaveLocation.files,
-            );
-      }
-      return choice.toPhotos;
+  if (choice == null) return null;
+  if (choice.remember && context.mounted) {
+    ref
+        .read(appPreferencesProvider.notifier)
+        .setIosDownloadSaveLocation(choice.location);
   }
+  return choice.location;
 }
 
 /// Formats a user-facing destination label after saving a video.
 String formatDownloadDestinationLabel(String savedUri) {
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+    if (savedUri.contains('/PrivateMedia/私密下载/')) {
+      return IosDownloadSaveLocation.privateMedia.label;
+    }
     return savedUri.startsWith('phasset://') ? '系统相册' : '文件 App · AIxPlayer';
   }
   return 'Movies/AIxPlayer';
 }
 
 /// Formats a user-facing destination label before starting a download.
-String formatPendingDownloadTargetLabel(bool saveToPhotos) {
+String formatPendingDownloadTargetLabel(IosDownloadSaveLocation destination) {
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
-    return saveToPhotos ? '系统相册' : '文件 App · AIxPlayer';
+    return destination.label;
   }
   return 'Movies/AIxPlayer';
 }
@@ -65,44 +56,42 @@ class _IosDownloadDestinationDialog extends StatefulWidget {
 
 class _IosDownloadDestinationDialogState
     extends State<_IosDownloadDestinationDialog> {
-  bool _toPhotos = true;
+  var _location = IosDownloadSaveLocation.photos;
   bool _remember = true;
 
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
     return AlertDialog(
+      scrollable: true,
       title: const Text('选择下载保存位置'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _DestinationOptionTile(
-            icon: Icons.photo_library_outlined,
-            title: '系统相册',
-            subtitle: '可在系统「照片」中直接查看',
-            selected: _toPhotos,
-            accent: accent,
-            onTap: () => setState(() => _toPhotos = true),
-          ),
-          const SizedBox(height: 8),
-          _DestinationOptionTile(
-            icon: Icons.folder_outlined,
-            title: '文件 App · AIxPlayer',
-            subtitle: '不会自动添加到系统相册',
-            selected: !_toPhotos,
-            accent: accent,
-            onTap: () => setState(() => _toPhotos = false),
-          ),
-          const SizedBox(height: 8),
+          for (final loc in IosDownloadSaveLocation.values)
+            if (loc != IosDownloadSaveLocation.ask)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _DestinationOptionTile(
+                  icon: switch (loc) {
+                    IosDownloadSaveLocation.photos =>
+                      Icons.photo_library_outlined,
+                    IosDownloadSaveLocation.privateMedia => Icons.lock_outline,
+                    _ => Icons.folder_outlined,
+                  },
+                  title: loc.label,
+                  subtitle: loc.subtitle,
+                  selected: _location == loc,
+                  accent: accent,
+                  onTap: () => setState(() => _location = loc),
+                ),
+              ),
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
             value: _remember,
             onChanged: (v) => setState(() => _remember = v ?? true),
-            title: const Text(
-              '记住我的选择',
-              style: TextStyle(fontSize: 14),
-            ),
+            title: const Text('记住我的选择', style: TextStyle(fontSize: 14)),
           ),
         ],
       ),
@@ -112,10 +101,9 @@ class _IosDownloadDestinationDialogState
           child: const Text('取消'),
         ),
         FilledButton(
-          onPressed: () => Navigator.of(context).pop((
-            toPhotos: _toPhotos,
-            remember: _remember,
-          )),
+          onPressed: () => Navigator.of(
+            context,
+          ).pop((location: _location, remember: _remember)),
           child: const Text('确定'),
         ),
       ],
@@ -173,14 +161,12 @@ class _DestinationOptionTile extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
+                  Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
                 ],
               ),
             ),
-            if (selected) Icon(Icons.check_circle_rounded, color: accent, size: 20),
+            if (selected)
+              Icon(Icons.check_circle_rounded, color: accent, size: 20),
           ],
         ),
       ),

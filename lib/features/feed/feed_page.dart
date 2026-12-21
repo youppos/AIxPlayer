@@ -441,15 +441,16 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       _showFeedback('该视频已永久下载到本地');
       return;
     }
-    final saveToPhotos = await resolveIosSaveToPhotos(context, ref);
-    if (saveToPhotos == null || !mounted) return;
+    final destination = await resolveIosDestination(context, ref);
+    if (destination == null || !mounted) return;
     final cache = ref.read(networkVideoCacheProvider);
     if (currentlyCached) {
       _showFeedback('正在将本地缓存转存为永久下载…');
       final res = await cache.promoteCacheToDownload(
         item.id,
         title: item.title,
-        saveToPhotos: saveToPhotos,
+        saveToPhotos: destination == IosDownloadSaveLocation.photos,
+        savePrivately: destination == IosDownloadSaveLocation.privateMedia,
       );
       if (!mounted) return;
       _showFeedback(
@@ -460,11 +461,12 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       return;
     }
 
-    _showFeedback('已开始永久下载到 ${formatPendingDownloadTargetLabel(saveToPhotos)}');
+    _showFeedback('已开始永久下载到 ${formatPendingDownloadTargetLabel(destination)}');
     unawaited(
       cache.enqueueNetworkItemDownload(
         item: item,
-        saveToPhotos: saveToPhotos,
+        saveToPhotos: destination == IosDownloadSaveLocation.photos,
+        savePrivately: destination == IosDownloadSaveLocation.privateMedia,
         openStream: () async {
           if (item.sourceType == MediaSourceType.smb) {
             final sources =

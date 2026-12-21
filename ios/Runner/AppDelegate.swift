@@ -1,10 +1,12 @@
 import AVFoundation
+import CryptoKit
 import Flutter
 import Photos
 import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private let migrationQueue = DispatchQueue(label: "dev.aixplayer.media-migration", qos: .userInitiated)
   private var localMediaChannel: FlutterMethodChannel?
   private var privacyChannel: FlutterMethodChannel?
   private var initialBrightness: CGFloat?
@@ -48,7 +50,7 @@ import UIKit
       case "requestVideoPermission":
         self.handleRequestVideoPermission(result: result)
       case "queryMediaStoreVideos":
-        DispatchQueue.global(qos: .userInitiated).async {
+        self.migrationQueue.async {
           let items = self.queryPhotoLibraryVideos()
           DispatchQueue.main.async {
             result(items)
@@ -65,12 +67,12 @@ import UIKit
       case "saveVideoToPhotos":
         let args = call.arguments as? [String: Any]
         let tempPath = (args?["tempPath"] as? String) ?? ""
-        self.saveVideoToPhotos(tempPath: tempPath, result: result)
+        self.saveVideoToPhotos(tempPath: tempPath, fileName: args?["fileName"] as? String ?? "", result: result)
       case "setFolderHiddenFromGallery":
         let args = call.arguments as? [String: Any]
         let folderPath = (args?["folderPath"] as? String) ?? ""
         let hidden = (args?["hidden"] as? Bool) ?? false
-        DispatchQueue.global(qos: .userInitiated).async {
+        self.migrationQueue.async {
           let response = self.setSandboxFolderHidden(folderPath: folderPath, hidden: hidden)
           DispatchQueue.main.async {
             result(response)
@@ -85,16 +87,18 @@ import UIKit
             result(items)
           }
         }
-      case "setPhotoAssetsHidden":
+      case "movePrivateVideos":
         let args = call.arguments as? [String: Any]
-        let uris = (args?["uris"] as? [String]) ?? []
-        let hidden = (args?["hidden"] as? Bool) ?? true
-        self.setPhotoAssetsHidden(uris: uris, hidden: hidden, result: result)
-      case "queryHiddenPhotoVideos":
-        DispatchQueue.global(qos: .userInitiated).async {
-          let items = self.queryPhotoLibraryVideos(onlyHidden: true)
-          DispatchQueue.main.async {
-            result(items)
+        let uris = args?["uris"] as? [String] ?? []
+        let restore = args?["restore"] as? Bool ?? false
+        self.migrationQueue.async {
+          do {
+            let paths = try self.movePrivateVideos(uris, restore: restore)
+            DispatchQueue.main.async { result(paths) }
+          } catch {
+            DispatchQueue.main.async {
+              result(FlutterError(code: "MIGRATION", message: error.localizedDescription, details: nil))
+            }
           }
         }
       case "extractLocalThumbnail":
@@ -181,20 +185,38 @@ import UIKit
     }
   }
 
-  private func queryPhotoLibraryVideos(onlyHidden: Bool = false) -> [[String: Any]] {
+  private func queryPhotoLibraryVideos() -> [[String: Any]] {
+    var items: [[String: Any]] = []
+    if let root = privateMediaRootDirectory() {
+      for name in ["私密相册", "私密下载"] {
+        let folder = root.appendingPathComponent(name, isDirectory: true)
+        let files = (try? FileManager.default.contentsOfDirectory(
+          at: folder, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+          options: [.skipsHiddenFiles])) ?? []
+        for file in files {
+          guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey]),
+                values.isRegularFile == true, values.isSymbolicLink != true else { continue }
+          let identity = name == "私密相册" ? "相册" : name
+          items.append(["uri": file.path, "relativePath": name + "/" + file.lastPathComponent,
+                        "identityPath": identity + "/" + file.lastPathComponent,
+                        "title": file.deletingPathExtension().lastPathComponent,
+                        "sizeBytes": values.fileSize ?? 0])
+        }
+      }
+    }
+    // The app container prefix can change when an update is installed.
+    let manifest = loadHiddenManifest()
+    for entry in manifest {
+      items.append(contentsOf: scanHiddenSandboxFolderVideos(folderPath: entry.privatePath, entries: manifest))
+    }
     let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     guard status == .authorized || status == .limited else {
-      return []
+      return items
     }
     let options = PHFetchOptions()
-    options.includeHiddenAssets = onlyHidden
-    if onlyHidden {
-      options.predicate = NSPredicate(format: "isHidden == YES")
-    }
     options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
     let assets = PHAsset.fetchAssets(with: .video, options: options)
-    var items: [[String: Any]] = []
-    items.reserveCapacity(assets.count)
+    items.reserveCapacity(items.count + assets.count)
 
     assets.enumerateObjects { asset, _, _ in
       let resources = PHAssetResource.assetResources(for: asset)
@@ -208,7 +230,7 @@ import UIKit
 
       items.append([
         "uri": "phasset://\(asset.localIdentifier)",
-        "relativePath": (onlyHidden ? "系统已隐藏" : "相册") + "/\(filename)",
+        "relativePath": "相册/" + filename,
         "title": title.isEmpty ? filename : title,
         "sizeBytes": sizeBytes,
         "durationMs": durationMs,
@@ -218,59 +240,181 @@ import UIKit
     return items
   }
 
-  private func setPhotoAssetsHidden(uris: [String], hidden: Bool, result: @escaping FlutterResult) {
-    let prefix = "phasset://"
-    let ids = uris
-      .filter { $0.hasPrefix(prefix) }
-      .map { String($0.dropFirst(prefix.count)) }
-    if ids.isEmpty {
-      result([
-        "ok": false,
-        "message": "没有可处理的系统相册视频",
-      ])
-      return
+  private func migrationError(_ text: String) -> NSError {
+    NSError(domain: "AIxPlayer.Media", code: 1, userInfo: [NSLocalizedDescriptionKey: text])
+  }
+
+  // Run on migrationQueue. Stream even iCloud-only originals without buffering a whole video.
+  private func writeVerified(_ resource: PHAssetResource, to file: URL) throws {
+    let options = PHAssetResourceRequestOptions()
+    options.isNetworkAccessAllowed = true
+    let done = DispatchSemaphore(value: 0)
+    var failure: Error?
+    var hash = SHA256()
+    guard FileManager.default.createFile(atPath: file.path, contents: nil) else {
+      throw migrationError("无法创建私密文件")
+    }
+    let writer = try FileHandle(forWritingTo: file)
+    PHAssetResourceManager.default().requestData(for: resource, options: options, dataReceivedHandler: { chunk in
+      guard failure == nil else { return }
+      do {
+        try writer.write(contentsOf: chunk)
+        hash.update(data: chunk)
+      } catch { failure = error }
+    }, completionHandler: { error in
+      if let error = error { failure = error }
+      done.signal()
+    })
+    done.wait()
+    try writer.synchronize()
+    try writer.close()
+    if let error = failure { throw error }
+    let reader = try FileHandle(forReadingFrom: file)
+    defer { try? reader.close() }
+    var check = SHA256()
+    while let data = try reader.read(upToCount: 1024 * 1024), !data.isEmpty {
+      check.update(data: data)
+    }
+    let video = AVURLAsset(url: file)
+    guard hash.finalize() == check.finalize(), video.isPlayable,
+          !video.tracks(withMediaType: .video).isEmpty else {
+      throw migrationError("原片校验失败，未删除相册视频")
+    }
+  }
+
+  private func movePrivateVideos(_ uris: [String], restore: Bool) throws -> [String: String] {
+    let fm = FileManager.default
+    guard !uris.isEmpty, Set(uris).count == uris.count,
+          let root = privateMediaRootDirectory(), let docs = documentsDirectory() else {
+      throw migrationError("无法确定视频位置")
+    }
+    let album = root.appendingPathComponent("私密相册", isDirectory: true)
+    let downloads = root.appendingPathComponent("私密下载", isDirectory: true)
+    func belongs(_ path: String, to dir: URL) -> Bool {
+      let url = URL(fileURLWithPath: path)
+      return url.deletingLastPathComponent().standardizedFileURL.path == dir.standardizedFileURL.path
+        && (try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])).map {
+          $0.isRegularFile == true && $0.isSymbolicLink != true
+        } == true
+    }
+    var paths: [String: String] = [:]
+    if restore && uris.allSatisfy({ belongs($0, to: downloads) }) {
+      let target = docs.appendingPathComponent("私密下载", isDirectory: true)
+      guard !fm.fileExists(atPath: target.path) else {
+        throw migrationError("「文件」中已存在私密下载目录，请先将它改名")
+      }
+      let names = try fm.contentsOfDirectory(atPath: downloads.path)
+      guard Set(names) == Set(uris.map { URL(fileURLWithPath: $0).lastPathComponent }) else {
+        throw migrationError("有下载正在进行或列表不完整，请稍后刷新再试")
+      }
+      try fm.moveItem(at: downloads, to: target)
+      for uri in uris {
+        paths[uri] = target.appendingPathComponent(URL(fileURLWithPath: uri).lastPathComponent).path
+      }
+      return paths
     }
     let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-    guard status == .authorized || status == .limited else {
-      result([
-        "ok": false,
-        "message": "需要完整相册读写权限才能修改系统隐藏状态",
-      ])
-      return
-    }
-    let options = PHFetchOptions()
-    options.includeHiddenAssets = true
-    let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: options)
-    if assets.count == 0 {
-      result([
-        "ok": false,
-        "message": "未找到对应的相册视频（或已被删除）",
-      ])
-      return
-    }
-    PHPhotoLibrary.shared().performChanges({
-      assets.enumerateObjects { asset, _, _ in
-        let request = PHAssetChangeRequest(for: asset)
-        request.isHidden = hidden
+    guard status == .authorized || status == .limited else { throw migrationError("请先允许相册读写权限") }
+    let library = PHPhotoLibrary.shared()
+    if restore {
+      guard uris.allSatisfy({ belongs($0, to: album) }) else {
+        throw migrationError("存在非私密相册文件，请刷新后重试")
       }
-    }) { success, error in
-      DispatchQueue.main.async {
-        if success {
-          result([
-            "ok": true,
-            "count": assets.count,
-            "message": hidden
-                ? "已将 \(assets.count) 个视频移至系统「已隐藏」相簿"
-                : "已从系统「已隐藏」相簿恢复 \(assets.count) 个视频",
-          ])
-        } else {
-          result([
-            "ok": false,
-            "message": error?.localizedDescription ?? "操作失败或用户取消",
-          ])
+      // A single Photos transaction creates all assets or none. Keep local copies until verified.
+      let receipt = root.appendingPathComponent("restored.json")
+      var restored: [String: String] = [:]
+      if fm.fileExists(atPath: receipt.path) {
+        restored = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: receipt))
+      }
+      let pending = uris.filter { restored[URL(fileURLWithPath: $0).lastPathComponent] == nil }
+      if !pending.isEmpty {
+        try library.performChangesAndWait {
+          for path in pending {
+            let url = URL(fileURLWithPath: path)
+            let request = PHAssetCreationRequest.forAsset()
+            let opts = PHAssetResourceCreationOptions()
+            opts.originalFilename = url.lastPathComponent
+            request.addResource(with: .video, fileURL: url, options: opts)
+            restored[url.lastPathComponent] = request.placeholderForCreatedAsset?.localIdentifier
+          }
         }
+        try JSONEncoder().encode(restored).write(to: receipt, options: .atomic)
+      }
+      for path in uris {
+        let url = URL(fileURLWithPath: path)
+        guard let id = restored[url.lastPathComponent],
+              let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject,
+              let resource = PHAssetResource.assetResources(for: asset).first(where: { $0.type == .video }),
+              resource.originalFilename == url.lastPathComponent else {
+          throw migrationError("无法验证已恢复的相册视频，私密文件已保留")
+        }
+        let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(url.pathExtension)
+        defer { try? fm.removeItem(at: temp) }
+        try writeVerified(resource, to: temp)
+        guard fm.contentsEqual(atPath: temp.path, andPath: path) else {
+          throw migrationError("恢复后内容不一致，私密文件已保留")
+        }
+        paths[path] = "phasset://" + id
+      }
+      for path in uris {
+        try fm.removeItem(atPath: path)
+        restored.removeValue(forKey: URL(fileURLWithPath: path).lastPathComponent)
+      }
+      try JSONEncoder().encode(restored).write(to: receipt, options: .atomic)
+      return paths
+    }
+
+    let prefix = "phasset://"
+    guard uris.allSatisfy({ $0.hasPrefix(prefix) }) else { throw migrationError("只支持系统相册视频") }
+    let ids = uris.map { String($0.dropFirst(prefix.count)) }
+    let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+    guard assets.count == ids.count else { throw migrationError("部分原片不可访问，请检查相册权限") }
+    try fm.createDirectory(at: album, withIntermediateDirectories: true)
+    let stage = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try fm.createDirectory(at: stage, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(at: stage) }
+    var staged: [URL] = []
+    for index in 0..<assets.count {
+      let asset = assets.object(at: index)
+      let resources = PHAssetResource.assetResources(for: asset)
+      guard asset.mediaType == .video, asset.canPerform(.delete), resources.count == 1,
+            let resource = resources.first, resource.type == .video else {
+        throw migrationError("包含已编辑、多资源或不可删除的视频，请仅选择普通原片")
+      }
+      let name = resource.originalFilename
+      let file = stage.appendingPathComponent(name)
+      let target = album.appendingPathComponent(name)
+      guard file.lastPathComponent == name, !name.hasPrefix("."),
+            !fm.fileExists(atPath: file.path), !fm.fileExists(atPath: target.path) else {
+        throw migrationError("文件名冲突，未删除任何原片")
+      }
+      try writeVerified(resource, to: file)
+      staged.append(file)
+      paths[prefix + asset.localIdentifier] = target.path
+    }
+    for index in 0..<assets.count {
+      let old = assets.object(at: index)
+      guard let current = PHAsset.fetchAssets(withLocalIdentifiers: [old.localIdentifier], options: nil).firstObject,
+            current.modificationDate == old.modificationDate else {
+        throw migrationError("原片已变化，已停止迁移")
       }
     }
+    // Publish verified copies before requesting system deletion. A crash leaves them scannable.
+    var published: [URL] = []
+    do {
+      for file in staged {
+        let target = album.appendingPathComponent(file.lastPathComponent)
+        try fm.moveItem(at: file, to: target)
+        published.append(target)
+      }
+      try library.performChangesAndWait { PHAssetChangeRequest.deleteAssets(assets) }
+    } catch {
+      if PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).count == ids.count {
+        for file in published { try? fm.removeItem(at: file) }
+      }
+      throw error
+    }
+    return paths
   }
 
   private struct HiddenSandboxFolderEntry: Codable {
@@ -303,15 +447,23 @@ import UIKit
           let decoded = try? JSONDecoder().decode([HiddenSandboxFolderEntry].self, from: data) else {
       return []
     }
-    return decoded
+    guard let root = privateMediaRootDirectory(), let docs = documentsDirectory() else { return decoded }
+    return decoded.compactMap { entry in
+      guard entry.id.count == 32, entry.id.allSatisfy({ $0.isHexDigit }),
+            !entry.originalRelativeToDocs.split(separator: "/").contains("..") else { return nil }
+      return HiddenSandboxFolderEntry(id: entry.id, originalRelativeToDocs: entry.originalRelativeToDocs,
+        originalPath: docs.appendingPathComponent(entry.originalRelativeToDocs).path,
+        privatePath: root.appendingPathComponent(entry.id).path)
+    }
   }
 
-  private func saveHiddenManifest(_ entries: [HiddenSandboxFolderEntry]) {
-    guard let url = privateManifestUrl(),
-          let data = try? JSONEncoder().encode(entries) else {
-      return
-    }
-    try? data.write(to: url, options: .atomic)
+  @discardableResult
+  private func saveHiddenManifest(_ entries: [HiddenSandboxFolderEntry]) -> Bool {
+    guard let url = privateManifestUrl() else { return false }
+    do {
+      try JSONEncoder().encode(entries).write(to: url, options: .atomic)
+      return true
+    } catch { return false }
   }
 
   private func normalizedPath(_ raw: String) -> String {
@@ -323,8 +475,8 @@ import UIKit
   }
 
   private func relativeToDocuments(path: String, docsPath: String) -> String? {
-    let cleanPath = normalizedPath(path)
-    let cleanDocs = normalizedPath(docsPath)
+    let cleanPath = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+    let cleanDocs = URL(fileURLWithPath: docsPath).standardizedFileURL.resolvingSymlinksInPath().path
     if cleanPath == cleanDocs { return nil }
     let prefix = cleanDocs + "/"
     if cleanPath.hasPrefix(prefix) {
@@ -350,7 +502,7 @@ import UIKit
       return [
         "ok": false,
         "errorCode": "IOS_GALLERY_LOCK_UNSUPPORTED",
-        "message": "系统相册请使用原生「移至系统已隐藏」或私密保险箱功能",
+        "message": "请从相册视频列表发起迁移",
       ]
     }
     guard let docsUrl = documentsDirectory(),
@@ -365,6 +517,9 @@ import UIKit
         normalizedPath($0.privatePath) == targetPath ||
         normalizedPath($0.originalPath) == targetPath
       }), fm.fileExists(atPath: existing.privatePath) {
+        guard targetPath == existing.privatePath else {
+          return ["ok": false, "message": "已有同名隐藏目录，请先恢复或重命名"]
+        }
         return [
           "ok": true,
           "resolvedPath": existing.privatePath,
@@ -383,6 +538,17 @@ import UIKit
       }
       let folderId = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
       let destUrl = privateRoot.appendingPathComponent(folderId, isDirectory: true)
+      let entry = HiddenSandboxFolderEntry(
+        id: folderId,
+        originalRelativeToDocs: relToDocs,
+        originalPath: targetPath,
+        privatePath: destUrl.path
+      )
+      manifest.removeAll { normalizedPath($0.originalPath) == targetPath || $0.originalRelativeToDocs == relToDocs }
+      manifest.append(entry)
+      guard saveHiddenManifest(manifest) else {
+        return ["ok": false, "message": "无法保存目录记录，未移动文件"]
+      }
       do {
         try fm.moveItem(at: URL(fileURLWithPath: targetPath), to: destUrl)
       } catch {
@@ -392,15 +558,6 @@ import UIKit
           "message": "移入私有隐藏目录失败：\(error.localizedDescription)",
         ]
       }
-      let entry = HiddenSandboxFolderEntry(
-        id: folderId,
-        originalRelativeToDocs: relToDocs,
-        originalPath: targetPath,
-        privatePath: destUrl.path
-      )
-      manifest.removeAll { normalizedPath($0.originalPath) == targetPath || $0.originalRelativeToDocs == relToDocs }
-      manifest.append(entry)
-      saveHiddenManifest(manifest)
       return [
         "ok": true,
         "resolvedPath": destUrl.path,
@@ -412,9 +569,8 @@ import UIKit
         normalizedPath($0.originalPath) == targetPath
       }) else {
         return [
-          "ok": true,
-          "resolvedPath": targetPath,
-          "message": "已取消隐藏标记",
+          "ok": false,
+          "message": "请在最初锁定的文件夹层级取消隐藏",
         ]
       }
       let entry = manifest[idx]
@@ -431,12 +587,10 @@ import UIKit
       }
       do {
         try fm.createDirectory(at: restoreUrl.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if !fm.fileExists(atPath: restoreUrl.path) {
-          try fm.moveItem(at: srcUrl, to: restoreUrl)
-        } else {
-          try mergeDirectoryContents(from: srcUrl, to: restoreUrl, fileManager: fm)
-          try? fm.removeItem(at: srcUrl)
+        guard !fm.fileExists(atPath: restoreUrl.path) else {
+          throw migrationError("原位置已有同名目录，请先在「文件」中将它重命名")
         }
+        try fm.moveItem(at: srcUrl, to: restoreUrl)
       } catch {
         return [
           "ok": false,
@@ -454,36 +608,9 @@ import UIKit
     }
   }
 
-  private func mergeDirectoryContents(from srcDir: URL, to dstDir: URL, fileManager fm: FileManager) throws {
-    let items = try fm.contentsOfDirectory(at: srcDir, includingPropertiesForKeys: [.isDirectoryKey], options: [])
-    for item in items {
-      let values = try item.resourceValues(forKeys: [.isDirectoryKey])
-      let isDir = values.isDirectory ?? false
-      let destItem = dstDir.appendingPathComponent(item.lastPathComponent, isDirectory: isDir)
-      if isDir {
-        if fm.fileExists(atPath: destItem.path) {
-          try mergeDirectoryContents(from: item, to: destItem, fileManager: fm)
-          try? fm.removeItem(at: item)
-        } else {
-          try fm.moveItem(at: item, to: destItem)
-        }
-      } else {
-        var finalDest = destItem
-        if fm.fileExists(atPath: finalDest.path) {
-          let ext = item.pathExtension
-          let base = item.deletingPathExtension().lastPathComponent
-          let stamp = Int(Date().timeIntervalSince1970)
-          let newName = ext.isEmpty ? "\(base)_\(stamp)" : "\(base)_\(stamp).\(ext)"
-          finalDest = dstDir.appendingPathComponent(newName)
-        }
-        try fm.moveItem(at: item, to: finalDest)
-      }
-    }
-  }
-
-  private func scanHiddenSandboxFolderVideos(folderPath: String) -> [[String: Any]] {
+  private func scanHiddenSandboxFolderVideos(folderPath: String, entries: [HiddenSandboxFolderEntry]? = nil) -> [[String: Any]] {
     let targetPath = normalizedPath(folderPath)
-    let manifest = loadHiddenManifest()
+    let manifest = entries ?? loadHiddenManifest()
     guard let entry = manifest.first(where: {
       normalizedPath($0.privatePath) == targetPath ||
       normalizedPath($0.originalPath) == targetPath
@@ -571,7 +698,7 @@ import UIKit
     return assets.count > 0 ? "exists" : "missing"
   }
 
-  private func saveVideoToPhotos(tempPath: String, result: @escaping FlutterResult) {
+  private func saveVideoToPhotos(tempPath: String, fileName: String, result: @escaping FlutterResult) {
     guard !tempPath.isEmpty, FileManager.default.fileExists(atPath: tempPath) else {
       result([
         "saved": false,
@@ -595,8 +722,11 @@ import UIKit
       }
       var placeholderId: String?
       PHPhotoLibrary.shared().performChanges({
-        let req = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: fileUrl)
-        placeholderId = req?.placeholderForCreatedAsset?.localIdentifier
+        let request = PHAssetCreationRequest.forAsset()
+        let options = PHAssetResourceCreationOptions()
+        options.originalFilename = fileName.isEmpty ? fileUrl.lastPathComponent : fileName
+        request.addResource(with: .video, fileURL: fileUrl, options: options)
+        placeholderId = request.placeholderForCreatedAsset?.localIdentifier
       }) { success, error in
         guard success, let localId = placeholderId, !localId.isEmpty else {
           DispatchQueue.main.async {

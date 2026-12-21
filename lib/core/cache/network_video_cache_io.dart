@@ -163,7 +163,9 @@ class NetworkVideoCache {
         isHls: persisted.isHls,
         headers: persisted.headers,
         existingTaskId: itemId,
+        originItemId: persisted.originItemId,
         saveToPhotos: persisted.saveToPhotos,
+        savePrivately: persisted.savePrivately,
       );
       return;
     }
@@ -285,7 +287,16 @@ class NetworkVideoCache {
               'failed' => CacheTaskStatus.failed,
               _ => CacheTaskStatus.paused,
             };
-            final restoredLocalUri = map['localUri']?.toString();
+            var restoredLocalUri = map['localUri']?.toString();
+            if (Platform.isIOS && restoredLocalUri != null &&
+                restoredLocalUri.contains('/Library/Application Support/PrivateMedia/')) {
+              final support = await getApplicationSupportDirectory();
+              final suffix = restoredLocalUri.split('/Library/Application Support/').last;
+              final candidate = p.join(support.path, suffix);
+              if (p.isWithin(p.join(support.path, 'PrivateMedia'), candidate)) {
+                restoredLocalUri = candidate;
+              }
+            }
             if (restoredStatus == CacheTaskStatus.completed &&
                 spec.originItemId != null &&
                 spec.originItemId!.isNotEmpty &&
@@ -424,7 +435,9 @@ class NetworkVideoCache {
     required bool isHls,
     Map<String, String> headers = const {},
     String? existingTaskId,
+    String? originItemId,
     bool saveToPhotos = true,
+    bool savePrivately = false,
   }) async {
     final taskId = existingTaskId ??
         'local_dl_${url.hashCode}_${DateTime.now().millisecondsSinceEpoch}';
@@ -439,7 +452,9 @@ class NetworkVideoCache {
       title: title,
       isHls: isHls,
       headers: headers,
+      originItemId: originItemId,
       saveToPhotos: saveToPhotos,
+      savePrivately: savePrivately,
     );
 
     final prev = _tasks[taskId];
@@ -469,6 +484,7 @@ class NetworkVideoCache {
         taskId: taskId,
         headers: headers,
         saveToPhotos: saveToPhotos,
+        savePrivately: savePrivately,
         isCancelled: () => isExternalTaskCancelled(taskId),
         isPaused: () => isExternalTaskPaused(taskId),
         onDetailedProgress: (snapshot) {
@@ -511,6 +527,7 @@ class NetworkVideoCache {
         ),
       );
       unawaited(_persistDownloadManifest());
+      if (originItemId != null) _downloadedLocalUriByOriginId[originItemId] = res.uri;
       await onLocalDownloadCompleted?.call((
         uri: res.uri,
         fileName: res.fileName,
@@ -645,6 +662,15 @@ class NetworkVideoCache {
     }
   }
 
+  Future<void> remapLocalDownloads(Map<String, String> paths) async {
+    _downloadedLocalUriByOriginId.updateAll((_, uri) => paths[uri] ?? uri);
+    for (final task in _tasks.values.toList()) {
+      final next = paths[task.localUri];
+      if (next != null) _upsertTask(task.copyWith(localUri: next));
+    }
+    await _persistDownloadManifest();
+  }
+
   /// Returns the local `file://` or `content://` URI if [originItemId] has
   /// already been permanently downloaded.
   Future<Uri?> getDownloadedFileUri(String originItemId) async {
@@ -683,6 +709,7 @@ class NetworkVideoCache {
     String itemId, {
     String? title,
     bool saveToPhotos = true,
+    bool savePrivately = false,
   }) async {
     final cachedPath = await getCachedFilePath(itemId);
     if (cachedPath == null) return null;
@@ -694,6 +721,7 @@ class NetworkVideoCache {
       title: displayTitle,
       extensionHint: p.extension(cachedPath),
       saveToPhotos: saveToPhotos,
+      savePrivately: savePrivately,
     );
     final taskId =
         'dl_cache_${_cacheKey(itemId).substring(0, 12)}_${DateTime.now().millisecondsSinceEpoch}';
@@ -701,6 +729,8 @@ class NetworkVideoCache {
     _persistedDownloads[taskId] = _PersistedDownloadSpec(
       taskId: taskId,
       url: 'cache://$itemId',
+      saveToPhotos: saveToPhotos,
+      savePrivately: savePrivately,
       title: displayTitle,
       isHls: false,
       headers: const {},
@@ -741,6 +771,7 @@ class NetworkVideoCache {
     required MediaItem item,
     Future<Stream<List<int>>?> Function()? openStream,
     bool saveToPhotos = true,
+    bool savePrivately = false,
   }) async {
     final existingUri = await getDownloadedFileUri(item.id);
     if (existingUri != null || _activeDownloadOriginIds.contains(item.id)) {
@@ -755,6 +786,7 @@ class NetworkVideoCache {
       item.id,
       title: item.title,
       saveToPhotos: saveToPhotos,
+      savePrivately: savePrivately,
     );
     if (promoted != null) return promoted;
     if (openStream == null) return null;
@@ -778,6 +810,8 @@ class NetworkVideoCache {
       title: displayTitle,
       isHls: false,
       headers: item.httpHeaders,
+      saveToPhotos: saveToPhotos,
+      savePrivately: savePrivately,
       originItemId: item.id,
     );
     _upsertTask(
@@ -867,6 +901,7 @@ class NetworkVideoCache {
         title: displayTitle,
         extensionHint: ext,
         saveToPhotos: saveToPhotos,
+        savePrivately: savePrivately,
       );
       await _safeDelete(tempFile);
       tempFile = null;
@@ -1452,6 +1487,7 @@ class _PersistedDownloadSpec {
     required this.headers,
     this.originItemId,
     this.saveToPhotos = true,
+    this.savePrivately = false,
   });
 
   final String taskId;
@@ -1461,6 +1497,7 @@ class _PersistedDownloadSpec {
   final Map<String, String> headers;
   final String? originItemId;
   final bool saveToPhotos;
+  final bool savePrivately;
 
   Map<String, dynamic> toJson() => {
         'taskId': taskId,
@@ -1470,6 +1507,7 @@ class _PersistedDownloadSpec {
         'headers': headers,
         if (originItemId != null) 'originItemId': originItemId,
         'saveToPhotos': saveToPhotos,
+        'savePrivately': savePrivately,
       };
 
   factory _PersistedDownloadSpec.fromJson(Map<String, dynamic> map) {
@@ -1488,6 +1526,7 @@ class _PersistedDownloadSpec {
       headers: headers,
       originItemId: map['originItemId']?.toString(),
       saveToPhotos: map['saveToPhotos'] != false,
+      savePrivately: map['savePrivately'] == true,
     );
   }
 }

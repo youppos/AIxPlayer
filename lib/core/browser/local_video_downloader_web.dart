@@ -18,6 +18,7 @@ class LocalVideoDownloader {
     int concurrency = 6,
     int multiThreadMinBytes = 2 * 1024 * 1024,
     bool saveToPhotos = true,
+    bool savePrivately = false,
   }) async {
     throw UnsupportedError('Web 预览不支持下载到本地公共目录');
   }

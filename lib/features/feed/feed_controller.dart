@@ -330,7 +330,9 @@ class FeedController extends Notifier<FeedState> {
           addedCount++;
           toUpsert.add(item);
         } else if (!existing.isTrashed &&
-            ((item.sizeBytes > 0 && item.sizeBytes != existing.sizeBytes) ||
+            (item.uri != existing.uri ||
+                item.relativePath != existing.relativePath ||
+                (item.sizeBytes > 0 && item.sizeBytes != existing.sizeBytes) ||
                 (item.durationMs > 0 && existing.durationMs == 0))) {
           updatedCount++;
           toUpsert.add(item);

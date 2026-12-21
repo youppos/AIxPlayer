@@ -54,14 +54,15 @@ class _CacheTasksPageState extends ConsumerState<CacheTasksPage>
   }
 
   Future<void> _promoteToDownload(NetworkCacheTaskInfo task) async {
-    final saveToPhotos = await resolveIosSaveToPhotos(context, ref);
-    if (saveToPhotos == null || !mounted) return;
+    final destination = await resolveIosDestination(context, ref);
+    if (destination == null || !mounted) return;
     final cache = ref.read(networkVideoCacheProvider);
     final messenger = ScaffoldMessenger.of(context);
     final res = await cache.promoteCacheToDownload(
       task.itemId,
       title: task.title,
-      saveToPhotos: saveToPhotos,
+      saveToPhotos: destination == IosDownloadSaveLocation.photos,
+      savePrivately: destination == IosDownloadSaveLocation.privateMedia,
     );
     if (!mounted) return;
     showQuickFeedbackSnackBar(

@@ -355,50 +355,13 @@ class FolderVisibilityService {
     }
   }
 
-  /// Toggles iOS native `PHAssetChangeRequest.isHidden` on `phasset://` items.
-  Future<({bool ok, int count, String message})> setIosPhotoAssetsHidden({
-    required List<String> uris,
-    required bool hidden,
-  }) async {
-    if (!_isIos) {
-      return (ok: false, count: 0, message: '仅 iOS 支持系统相册原生隐藏');
-    }
-    try {
-      final raw = await _channel.invokeMapMethod<String, dynamic>(
-        'setPhotoAssetsHidden',
-        {'uris': uris, 'hidden': hidden},
-      );
-      if (raw == null) {
-        return (ok: false, count: 0, message: '原生相册未返回结果');
-      }
-      return (
-        ok: raw['ok'] == true,
-        count: (raw['count'] as num?)?.toInt() ?? 0,
-        message: (raw['message'] ?? '').toString(),
-      );
-    } on MissingPluginException {
-      return (ok: false, count: 0, message: '未找到 iOS 相册隐藏通道');
-    } on PlatformException catch (e) {
-      return (ok: false, count: 0, message: e.message ?? '相册隐藏操作失败');
-    }
-  }
-
-  /// Queries iOS system "Hidden" album videos.
-  Future<List<MediaItem>> queryIosHiddenPhotoVideos({
-    required String sourceId,
-  }) async {
-    if (!_isIos) return const [];
-    try {
-      final rawList = await _channel.invokeListMethod<Map<dynamic, dynamic>>(
-        'queryHiddenPhotoVideos',
-      );
-      if (rawList == null || rawList.isEmpty) return const [];
-      return _parseNativeMediaItems(sourceId, rawList);
-    } on MissingPluginException {
-      return const [];
-    } on PlatformException {
-      return const [];
-    }
+  Future<Map<String, String>> moveIosVideos(List<String> uris, {required bool restore}) async {
+    if (!_isIos || uris.isEmpty) throw StateError('未找到可迁移的视频');
+    final paths = await _channel.invokeMapMethod<String, String>(
+      'movePrivateVideos', {'uris': uris, 'restore': restore},
+    );
+    if (paths == null || paths.length != uris.length || uris.any((uri) => paths[uri]?.isNotEmpty != true)) throw StateError('迁移未完成，请刷新资源库');
+    return paths;
   }
 
   static List<MediaItem> _parseNativeMediaItems(
@@ -500,10 +463,20 @@ class NetworkFeedSettings {
 }
 
 /// Where iOS downloads from the built-in browser / NAS should be saved.
+String downloadRelativePath(String uri, String name) {
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+    if (uri.contains('/PrivateMedia/私密下载/')) return '私密下载/$name';
+    if (uri.startsWith('phasset://')) return '相册/$name';
+    return 'AIxPlayer/$name';
+  }
+  return 'Movies/AIxPlayer/$name';
+}
+
 enum IosDownloadSaveLocation {
-  ask('每次下载时询问', '首次下载时选择保存至系统相册或文件 App'),
+  ask('每次下载时询问', '每次下载前选择保存位置'),
   photos('系统相册', '保存后可在 iPhone「照片」App 中直接查看'),
-  files('文件 App · AIxPlayer', '仅保存在应用沙盒目录，不自动添加到系统相册');
+  files('文件 App · AIxPlayer', '仅保存在应用沙盒目录，不自动添加到系统相册'),
+  privateMedia('仅 AIxPlayer 可见', '保存在应用私有目录，卸载应用将删除视频');
 
   const IosDownloadSaveLocation(this.label, this.subtitle);
 
@@ -1560,7 +1533,7 @@ final networkVideoCacheProvider = Provider<NetworkVideoCache>((ref) {
         rootPath: kDefaultDeviceMediaRoot,
       ),
     );
-    final relPath = 'Movies/AIxPlayer/${res.fileName}';
+    final relPath = downloadRelativePath(res.uri, res.fileName);
     final localItem = MediaItem(
       id: computeMediaId(kDefaultDeviceMediaSourceId, relPath),
       sourceId: kDefaultDeviceMediaSourceId,

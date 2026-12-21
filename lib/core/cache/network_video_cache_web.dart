@@ -16,6 +16,8 @@ class NetworkVideoCache {
     ({String uri, String fileName, int sizeBytes, String title}) res,
   )? onLocalDownloadCompleted;
 
+  Future<void> remapLocalDownloads(Map<String, String> paths) async {}
+
   void upsertExternalTask(NetworkCacheTaskInfo info) {}
 
   bool isExternalTaskCancelled(String itemId) => false;
@@ -36,7 +38,9 @@ class NetworkVideoCache {
     required bool isHls,
     Map<String, String> headers = const {},
     String? existingTaskId,
+    String? originItemId,
     bool saveToPhotos = true,
+    bool savePrivately = false,
   }) async =>
       null;
 
@@ -53,6 +57,7 @@ class NetworkVideoCache {
     String itemId, {
     String? title,
     bool saveToPhotos = true,
+    bool savePrivately = false,
   }) async =>
           null;
 
@@ -61,6 +66,7 @@ class NetworkVideoCache {
     required MediaItem item,
     Future<Stream<List<int>>?> Function()? openStream,
     bool saveToPhotos = true,
+    bool savePrivately = false,
   }) async =>
           null;
 
