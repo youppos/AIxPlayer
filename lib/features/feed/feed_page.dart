@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -995,6 +996,11 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       trashedUri: trashedUri,
     );
     feed.removeFromFeed(item.id);
+    final iosLocal = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS &&
+        item.sourceType == MediaSourceType.local;
+    if (mounted && iosLocal) {
+      ref.read(localLibraryRevisionProvider.notifier).bump();
+    }
 
     _showFeedback(
       '已移入待清理箱：${item.title}',
@@ -1014,6 +1020,9 @@ class _FeedPageState extends ConsumerState<FeedPage> {
               isTrashed: false,
               trashedUri: restoredUri,
             );
+            if (mounted && iosLocal) {
+              ref.read(localLibraryRevisionProvider.notifier).bump();
+            }
             await feed.reloadFromRepository(focusItemId: item.id);
           } on MediaTrashCancelledException {
             // User dismissed the system dialog; keep it in the trash bin.

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -81,7 +82,14 @@ class _CacheTasksPageState extends ConsumerState<CacheTasksPage>
     if (task.isLocalDownload &&
         task.localUri != null &&
         task.localUri!.isNotEmpty) {
-      item = MediaItem(
+      MediaItem? tracked;
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+        final library = await ref.read(mediaStatsRepositoryProvider).queryLibrary(
+          sourceType: MediaSourceType.local,
+        );
+        tracked = library.where((e) => e.uri == task.localUri).firstOrNull;
+      }
+      item = tracked ?? MediaItem(
         id: computeMediaId(kDefaultDeviceMediaSourceId, task.localUri!),
         sourceId: kDefaultDeviceMediaSourceId,
         sourceType: MediaSourceType.local,

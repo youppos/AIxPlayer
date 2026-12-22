@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 
 import '../models/media_item.dart';
 import '../models/source_config.dart';
@@ -137,6 +138,17 @@ class DriftMediaStatsRepository implements MediaStatsRepository {
     if (items.isEmpty) return;
     final now = DateTime.now();
     await _db.transaction(() async {
+      final ios = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+      final pendingUris = <String>{};
+      if (ios && items.any((item) => item.sourceType == MediaSourceType.local)) {
+        final table = _db.mediaItems;
+        final pending = await (_db.selectOnly(table)
+              ..addColumns([table.uri])
+              ..where(table.isTrashed.equals(true) &
+                  table.sourceType.equals(MediaSourceType.local.name)))
+            .get();
+        pendingUris.addAll(pending.map((row) => row.read(table.uri)!).where((uri) => uri.isNotEmpty));
+      }
       for (final item in items) {
         final existing = await (_db.select(_db.mediaItems)
               ..where((t) => t.id.equals(item.id)))
@@ -159,7 +171,8 @@ class DriftMediaStatsRepository implements MediaStatsRepository {
                   completionRate: Value(item.completionRate),
                   isFavorite: Value(item.isFavorite),
                   isDisliked: Value(item.isDisliked),
-                  isTrashed: Value(item.isTrashed),
+                  isTrashed: Value(item.isTrashed ||
+                      (item.sourceType == MediaSourceType.local && pendingUris.contains(item.uri))),
                   aiSummary: Value(item.aiSummary),
                   aiTagsJson: Value(jsonEncode(item.tags)),
                   thumbnailPath: Value(item.thumbnailPath),
@@ -169,6 +182,10 @@ class DriftMediaStatsRepository implements MediaStatsRepository {
                 ),
               );
         } else {
+          // Keep the original size and path for legacy recovery and purge checks.
+          if (ios && existing.isTrashed && item.sourceType == MediaSourceType.local) {
+            continue;
+          }
           // Preserve playback stats, favorite, disliked, trash status, and AI tags.
           await (_db.update(_db.mediaItems)..where((t) => t.id.equals(item.id)))
               .write(
@@ -279,7 +296,17 @@ class DriftMediaStatsRepository implements MediaStatsRepository {
     required bool isTrashed,
     String? trashedUri,
   }) async {
-    await (_db.update(_db.mediaItems)..where((t) => t.id.equals(itemId))).write(
+    // Overlapping local sources can have several rows for a single iOS asset.
+    // Mark them together so rescanning or switching sources cannot reveal it.
+    final sameLocalUri = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS &&
+        trashedUri != null && (trashedUri.startsWith('/') ||
+        trashedUri.startsWith('file://') || trashedUri.startsWith('phasset://'));
+    await (_db.update(_db.mediaItems)..where((t) {
+      final byId = t.id.equals(itemId);
+      if (!sameLocalUri) return byId;
+      return byId | (t.sourceType.equals(MediaSourceType.local.name) &
+          t.uri.equals(trashedUri));
+    })).write(
       MediaItemsCompanion(
         isTrashed: Value(isTrashed),
         uri: trashedUri != null ? Value(trashedUri) : const Value.absent(),

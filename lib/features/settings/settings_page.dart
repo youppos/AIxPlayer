@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -908,7 +909,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ),
               _RadioOptionRow(
                 icon: Icons.restore_from_trash_outlined,
-                title: l10n.deleteMoveToTrashTitle,
+                title: !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
+                    ? l10n.deleteMoveToTrashTitle.replaceAll('.swipe_trash', l10n.filterTrash)
+                    : l10n.deleteMoveToTrashTitle,
                 subtitle: l10n.deleteMoveToTrashSubtitle,
                 selected:
                     prefs.deleteBehavior == DeleteBehavior.moveToSwipeTrash,

@@ -63,6 +63,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   bool _loading = false;
   bool _selectionMode = false;
   bool _batchBusy = false;
+  bool get _iosLocal => widget.scope == LibraryScope.local &&
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
   final Set<String> _selectedItemIds = {};
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
@@ -434,7 +436,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       }
       await ref.read(feedControllerProvider.notifier).reloadFromRepository();
       await _loadData();
-      _showSnack('已从待清理箱恢复 $restoredCount 个视频');
+      final failed = targets.length - restoredCount;
+      _showSnack(failed == 0
+          ? '已从待清理箱恢复 $restoredCount 个视频'
+          : '已恢复 $restoredCount 个，$failed 个未恢复，请检查原目录或同名文件');
     } on MediaTrashCancelledException {
       _showSnack('已取消恢复');
     } catch (e) {
@@ -487,6 +492,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       final registry = ref.read(mediaSourceRegistryProvider);
       var processed = 0;
 
+      if (_iosLocal && permanent) {
+        await _purgeIosVideos(targets);
+        return;
+      }
       for (final entry in _groupBySource(targets).entries) {
         final cfg = _sources.where((s) => s.id == entry.key).firstOrNull;
         if (permanent) {
@@ -1073,12 +1082,94 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             _showSnack('清理失败：$e');
           }
         },
+        confirmInParent: _iosLocal,
         onEmptyAllTrash: _emptyAllTrash,
       ),
     );
   }
 
+  Future<void> _purgeIosVideos(List<MediaItem> items) async {
+    // All local sources share PhotoKit. Submit their photo IDs together so
+    // cancelling the system sheet also protects files from other sources.
+    if (items.isEmpty || items.any((item) => item.sourceType != MediaSourceType.local)) {
+      throw StateError('无法确认本地视频来源');
+    }
+    final feed = ref.read(feedControllerProvider.notifier);
+    final revision = ref.read(localLibraryRevisionProvider.notifier);
+    final local = await ref.read(mediaSourceRegistryProvider).getOrCreate(
+      const SourceConfig(
+        id: kDefaultDeviceMediaSourceId,
+        name: '本机媒体库（默认）',
+        type: MediaSourceType.local,
+        rootPath: kDefaultDeviceMediaRoot,
+      ),
+    );
+    final removed = await local.deleteManyPermanently(items);
+    if (removed.isNotEmpty) {
+      await feed.deleteItemRecords(removed);
+      revision.bump();
+    }
+    if (!mounted) return;
+    setState(() {
+      _selectedItemIds.clear();
+      _selectionMode = false;
+    });
+    await _loadData(silent: true);
+    if (!mounted) return;
+    final count = items.where((item) => removed.contains(item.id))
+        .map((item) => item.uri).toSet().length;
+    final failed = items.map((item) => item.uri).toSet().length - count;
+    _showSnack(failed == 0
+        ? '已删除 $count 个视频'
+        : '已删除 $count 个，$failed 个未删除，已保留记录');
+  }
+
+  Future<void> _emptyIosTrash() async {
+    if (_batchBusy) return;
+    setState(() => _batchBusy = true);
+    try {
+      final items = await ref.read(mediaStatsRepositoryProvider).queryLibrary(
+        sourceType: MediaSourceType.local, trashedOnly: true,
+      );
+      if (!mounted) return;
+      if (items.isEmpty) {
+        _showSnack('本地待清理箱为空');
+        return;
+      }
+      final unique = deduplicateLocalMediaItems(items);
+      final bytes = unique.fold<int>(0, (sum, item) => sum + item.sizeBytes);
+      final hasPhotos = items.any((item) => item.uri.startsWith('phasset://'));
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('清空本地待清理箱？'),
+          content: Text(
+            '将删除全部本地待清理视频（共 ${unique.length} 个，${_formatSize(bytes)}），包括当前筛选未显示的项目。App 内文件删除后无法恢复。'
+            '${hasPhotos ? "系统会先确认相册删除，取消将停止本次全部清空。" : ""}',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Theme.of(ctx).colorScheme.error),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('确认清空'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+      await _purgeIosVideos(items);
+    } on MediaTrashCancelledException {
+      if (mounted) _showSnack('已取消本次清空，所有视频均已保留');
+    } catch (e) {
+      if (mounted) _showSnack('清空未完成：$e');
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
+  }
+
   Future<void> _emptyAllTrash() async {
+    if (_iosLocal) return _emptyIosTrash();
     final repo = ref.read(mediaStatsRepositoryProvider);
     final registry = ref.read(mediaSourceRegistryProvider);
     var totalRemoved = 0;
@@ -1087,7 +1178,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       totalRemoved += await src.emptyTrash();
     }
     final trashed = await repo.queryLibrary(trashedOnly: true);
-    final trashedIds = [for (final item in trashed) item.id];
+    // A network cleanup must never discard pending local iOS records.
+    final trashedIds = [
+      for (final item in trashed)
+        if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS ||
+            item.sourceType != MediaSourceType.local) item.id,
+    ];
     for (final id in trashedIds) {
       await repo.removeItem(id);
     }
@@ -1277,7 +1373,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 
   String _emptyMessage() {
     if (_filter == _LibraryFilter.trashed) {
-      return '待清理箱（.swipe_trash）为空';
+      return _iosLocal ? '待清理箱为空' : '待清理箱（.swipe_trash）为空';
     }
     if (_filter == _LibraryFilter.disliked) {
       return '暂无「不感兴趣」的视频';
@@ -2408,6 +2504,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                   ),
                                 ),
                               ),
+                              if (_iosLocal && _filter == _LibraryFilter.trashed && !_selectionMode)
+                                IconButton(
+                                  tooltip: '清空本地待清理箱',
+                                  icon: const Icon(Icons.delete_forever_outlined),
+                                  onPressed: _batchBusy ? null : _emptyIosTrash,
+                                ),
                               PopupMenuButton<LibrarySort>(
                                 tooltip: '排序方式',
                                 shape: RoundedRectangleBorder(

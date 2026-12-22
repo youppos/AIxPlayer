@@ -19,6 +19,7 @@ class ColdCleanupSheet extends StatefulWidget {
     this.readLocalFingerprints = true,
     required this.onMoveSelectedToTrash,
     required this.onEmptyAllTrash,
+    this.confirmInParent = false,
   });
 
   final List<MediaItem> coldItems;
@@ -26,6 +27,7 @@ class ColdCleanupSheet extends StatefulWidget {
   final bool readLocalFingerprints;
   final Future<void> Function(List<MediaItem> selected) onMoveSelectedToTrash;
   final Future<void> Function() onEmptyAllTrash;
+  final bool confirmInParent;
 
   @override
   State<ColdCleanupSheet> createState() => _ColdCleanupSheetState();
@@ -158,6 +160,15 @@ class _ColdCleanupSheetState extends State<ColdCleanupSheet>
 
   Future<void> _confirmAndEmptyTrash() async {
     if (_busy) return;
+    if (widget.confirmInParent) {
+      setState(() => _busy = true);
+      try {
+        await widget.onEmptyAllTrash();
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(

@@ -872,15 +872,28 @@ import UIKit
       result(nil)
       return
     }
+    let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    guard status == .authorized || status == .limited else {
+      result(FlutterError(code: "PHOTO_PERMISSION", message: "相册访问受限，已停止清理", details: nil))
+      return
+    }
     let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
-    if assets.count == 0 {
-      result(true)
+    guard assets.count == Set(ids).count, (0..<assets.count).allSatisfy({ index in
+      let asset = assets.object(at: index)
+      return asset.mediaType == .video && asset.canPerform(.delete)
+    }) else {
+      result(FlutterError(code: "PHOTO_UNAVAILABLE", message: "部分相册视频无法访问或删除，已停止清理", details: nil))
       return
     }
     PHPhotoLibrary.shared().performChanges({
       PHAssetChangeRequest.deleteAssets(assets)
-    }) { success, _ in
+    }) { success, error in
       DispatchQueue.main.async {
+        if !success, let error = error as NSError?,
+           !(error.domain == PHPhotosErrorDomain && error.code == PHPhotosError.Code.userCancelled.rawValue) {
+          result(FlutterError(code: "PHOTO_DELETE", message: error.localizedDescription, details: nil))
+          return
+        }
         result(success)
       }
     }

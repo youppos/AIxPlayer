@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -837,6 +838,12 @@ class _StandaloneVideoPlayerPageState
       isTrashed: true,
       trashedUri: trashedUri,
     );
+    if (!mounted) return;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS &&
+        item.sourceType == MediaSourceType.local) {
+      ref.read(feedControllerProvider.notifier).removeFromFeed(item.id);
+      ref.read(localLibraryRevisionProvider.notifier).bump();
+    }
     _showFeedback('已移入待清理箱：${item.title}');
     _removeItemLocally(item.id);
   }

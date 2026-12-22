@@ -342,6 +342,7 @@ class FeedController extends Notifier<FeedState> {
       final discoveredIds = <String>{for (final item in discovered) item.id};
       final removedIds = <String>[];
       for (final existing in [...existingLocal, ...existingTrashed]) {
+        if (_preserveIosTrash(existing)) continue;
         if (failedSourceIds.contains(existing.sourceId)) continue;
         if (discoveredIds.contains(existing.id)) continue;
         final exists = await probeLocalFileExists(existing.uri);
@@ -637,6 +638,11 @@ class FeedController extends Notifier<FeedState> {
     }
   }
 
+  // A container UUID change can make a legacy bin path look missing until
+  // restore resolves it against the current app sandbox.
+  bool _preserveIosTrash(MediaItem item) =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS && item.isTrashed;
+
   /// Removes DB records and cached thumbnails for local items under [sourceId]
   /// whose physical files definitively no longer exist on disk.
   Future<int> pruneMissingLocalItems({
@@ -659,6 +665,7 @@ class FeedController extends Notifier<FeedState> {
     );
     final removedIds = <String>[];
     for (final item in [...existingLocal, ...existingTrashed]) {
+      if (_preserveIosTrash(item)) continue;
       if (skipIds.contains(item.id)) continue;
       final exists = await probeLocalFileExists(item.uri);
       if (exists == false) {
