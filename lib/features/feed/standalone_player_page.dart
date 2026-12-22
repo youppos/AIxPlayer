@@ -602,12 +602,14 @@ class _StandaloneVideoPlayerPageState
   }
 
   Future<void> _onPageChanged(int index) async {
+    if (!mounted || index < 0 || index >= _items.length) return;
+    final itemId = _items[index].id;
     if (_autoOverlayHidden) {
       setState(() => _autoOverlayHidden = false);
     }
     setState(() => _currentIndex = index);
     await _pool.activateIndex(index);
-    if (!mounted) return;
+    if (!mounted || _currentIndex != index || _currentItem?.id != itemId) return;
     final activeHandle = _pool.handleAt(index);
     if ((_playbackRate - 1.0).abs() > 0.01) {
       unawaited(activeHandle?.setRate(_playbackRate));
@@ -630,12 +632,14 @@ class _StandaloneVideoPlayerPageState
   void _removeItemLocally(String itemId) {
     final idx = _items.indexWhere((e) => e.id == itemId);
     if (idx < 0) return;
+    final currentId = _currentItem?.id;
     setState(() {
       _items.removeAt(idx);
       if (_items.isEmpty) {
         _currentIndex = 0;
       } else {
-        _currentIndex = _currentIndex.clamp(0, _items.length - 1);
+        final keptIndex = _items.indexWhere((item) => item.id == currentId);
+        _currentIndex = keptIndex >= 0 ? keptIndex : idx.clamp(0, _items.length - 1);
       }
     });
     if (_items.isEmpty) {
@@ -647,8 +651,21 @@ class _StandaloneVideoPlayerPageState
         _items,
         initialIndex: _currentIndex,
         autoPlay: true,
-      ),
+      ).then((_) {
+        if (!mounted || _items.isEmpty) return;
+        final handle = _pool.handleAt(_currentIndex);
+        unawaited(handle?.setRate(_playbackRate));
+        unawaited(handle?.setVolume(_volume));
+        _bindViewTracker(_currentItem, handle, reset: true);
+        setState(() {});
+      }),
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _items.isEmpty || !_pageController.hasClients) return;
+      if (_pageController.page?.round() != _currentIndex) {
+        _pageController.jumpToPage(_currentIndex);
+      }
+    });
   }
 
   Future<void> _handleToggleFavorite(MediaItem item) async {

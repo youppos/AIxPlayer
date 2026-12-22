@@ -117,7 +117,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       _items.isNotEmpty &&
       _items.every((item) => _selectedItemIds.contains(item.id));
 
+  int _loadGeneration = 0;
+
   Future<void> _loadData({bool silent = false}) async {
+    final generation = ++_loadGeneration;
     if (!silent) {
       setState(() => _loading = true);
     }
@@ -202,7 +205,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           .toList(growable: false);
     }
 
-    if (!mounted) return;
+    if (!mounted || generation != _loadGeneration) return;
     final visibleIds = items.map((e) => e.id).toSet();
     setState(() {
       _sources = scopedSources;
@@ -504,16 +507,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             final src = await registry.getOrCreate(cfg);
             removedIds = await src.deleteManyPermanently(entry.value);
           }
-          for (final id in removedIds) {
-            await repo.removeItem(id);
-            processed++;
-          }
+          await ref
+              .read(feedControllerProvider.notifier)
+              .deleteItemRecords(removedIds);
+          processed += removedIds.length;
           if (removedIds.isNotEmpty) {
-            try {
-              await ref
-                  .read(thumbnailServiceProvider)
-                  .deleteThumbnails(removedIds);
-            } catch (_) {}
             ref.read(localLibraryRevisionProvider.notifier).bump();
           }
         } else {

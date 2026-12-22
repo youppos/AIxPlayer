@@ -240,7 +240,9 @@ void main() {
         title: 'b',
         uri: p.join(tempDir.path, 'b.mp4'),
       );
-      await repo.upsertDiscoveredItems([item1, item2]);
+      final alias = item1.copyWith(id: 'alias', sourceId: 'other');
+      await repo.upsertDiscoveredItems([item1, item2, alias]);
+      await repo.setTrashed(itemId: alias.id, isTrashed: true);
 
       final spyThumb = _SpyThumbnailService();
       final container = ProviderContainer(
@@ -255,7 +257,8 @@ void main() {
       ctrl.setQueue([item1, item2]);
       await ctrl.deleteItemRecords(['del_1']);
 
-      expect(spyThumb.deletedIds, ['del_1']);
+      expect(spyThumb.deletedIds, containsAll(['del_1', 'alias']));
+      expect(await repo.queryLibrary(trashedOnly: true), isEmpty);
       expect(container.read(feedControllerProvider).items.map((e) => e.id), ['keep_2']);
       final dbItems = await repo.queryLibrary(excludeDisliked: false);
       expect(dbItems.map((e) => e.id), ['keep_2']);

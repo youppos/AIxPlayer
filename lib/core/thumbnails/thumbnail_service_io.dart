@@ -106,6 +106,8 @@ class ThumbnailService {
     }
   }
 
+  _ThumbJob? _activeJob;
+
   Future<void> _drainQueue() async {
     if (_processing || _disposed) return;
     _processing = true;
@@ -114,8 +116,18 @@ class ThumbnailService {
       while (_queue.isNotEmpty && !_disposed) {
         final job = _queue.removeFirst();
         _pendingById.remove(job.item.id);
+        _activeJob = job;
         try {
           final resultPath = await _extractSingle(job, dir);
+          if (job.deleted) {
+            if (resultPath != null) {
+              try {
+                await File(resultPath).delete();
+              } catch (_) {}
+            }
+            if (!job.completer.isCompleted) job.completer.complete(null);
+            continue;
+          }
           if (!job.completer.isCompleted) {
             job.completer.complete(resultPath);
           }
@@ -126,6 +138,8 @@ class ThumbnailService {
           if (!job.completer.isCompleted) {
             job.completer.complete(null);
           }
+        } finally {
+          _activeJob = null;
         }
         if (_queue.isNotEmpty && !_disposed) {
           final delay = job.item.sourceType == MediaSourceType.local
@@ -217,6 +231,7 @@ class ThumbnailService {
 
   /// Deletes the cached thumbnail JPEG for [itemId] and cancels any pending job.
   Future<void> deleteThumbnail(String itemId) async {
+    if (_activeJob?.item.id == itemId) _activeJob!.deleted = true;
     cancelPending(itemId);
     final dir = await _ensureCacheDir();
     final file = File(p.join(dir.path, '${_cacheKey(itemId)}.jpg'));
@@ -230,9 +245,12 @@ class ThumbnailService {
   /// Deletes cached thumbnail JPEGs for all given [itemIds].
   Future<void> deleteThumbnails(Iterable<String> itemIds) async {
     if (itemIds.isEmpty) return;
+    for (final itemId in itemIds) {
+      if (_activeJob?.item.id == itemId) _activeJob!.deleted = true;
+      cancelPending(itemId);
+    }
     final dir = await _ensureCacheDir();
     for (final itemId in itemIds) {
-      cancelPending(itemId);
       final file = File(p.join(dir.path, '${_cacheKey(itemId)}.jpg'));
       if (await file.exists()) {
         try {
@@ -275,6 +293,7 @@ class _ThumbJob {
     required this.completer,
   });
 
+  bool deleted = false;
   final MediaItem item;
   final ThumbnailUriResolver uriResolver;
   final Completer<String?> completer;

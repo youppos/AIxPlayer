@@ -615,9 +615,17 @@ class FeedController extends Notifier<FeedState> {
     Iterable<String> itemIds, {
     bool removeFromFeedState = true,
   }) async {
-    final ids = itemIds.toList(growable: false);
+    final ids = itemIds.toSet();
     if (ids.isEmpty) return;
     final repo = ref.read(mediaStatsRepositoryProvider);
+    final localItems = [
+      ...await repo.queryLibrary(sourceType: MediaSourceType.local),
+      ...await repo.queryLibrary(sourceType: MediaSourceType.local, trashedOnly: true),
+    ];
+    final deletedUris = localItems.where((item) => ids.contains(item.id))
+        .map((item) => item.uri).toSet();
+    ids.addAll(localItems.where((item) => deletedUris.contains(item.uri))
+        .map((item) => item.id));
     for (final id in ids) {
       await repo.removeItem(id);
     }

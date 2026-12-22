@@ -100,6 +100,40 @@ class FakeVideoEngine implements VideoEngine {
 }
 
 void main() {
+  test('swiping during preload waits for the next video and plays it', () async {
+    final started = Completer<void>();
+    final ready = Completer<Uri>();
+    final pool = PlayerPoolController(
+      engine: FakeVideoEngine(),
+      uriResolver: (item) async {
+        if (item.id == 'next') {
+          started.complete();
+          return ready.future;
+        }
+        return Uri.file(item.uri);
+      },
+    );
+    addTearDown(pool.dispose);
+    final initial = pool.setPlaylist([
+      for (final id in ['first', 'next'])
+        MediaItem(
+          id: id,
+          sourceId: 'local',
+          sourceType: MediaSourceType.local,
+          relativePath: '$id.mp4',
+          title: id,
+          uri: '/$id.mp4',
+        ),
+    ]);
+    await started.future;
+    final swipe = pool.activateIndex(1);
+    await Future<void>.delayed(Duration.zero);
+    ready.complete(Uri.parse('file:///next.mp4'));
+    await Future.wait([initial, swipe]);
+    expect(pool.handleAt(1)?.isPlaying, isTrue);
+    expect(pool.handleAt(0)?.isPlaying, isFalse);
+  });
+
   test('PlayerPoolController caps active instances <= 3 and preloads next', () async {
     final engine = FakeVideoEngine();
     final pool = PlayerPoolController(

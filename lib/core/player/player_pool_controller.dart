@@ -31,7 +31,7 @@ class PlayerPoolController {
 
   final Map<int, VideoPlayerHandle> _slots = {};
   final List<VideoPlayerHandle> _recycled = [];
-  final Set<int> _loadingIndices = {};
+  final Map<int, Future<VideoPlayerHandle?>> _loads = {};
   List<MediaItem> _items = const [];
   int _activeIndex = -1;
   int _playlistEpoch = 0;
@@ -62,7 +62,7 @@ class PlayerPoolController {
     final clamped = initialIndex.clamp(0, _items.length - 1);
     _activeIndex = clamped;
     await _recycleAllSlots();
-    if (_disposed || epoch != _playlistEpoch) return;
+    if (_disposed || epoch != _playlistEpoch || _activeIndex != clamped) return;
     await activateIndex(clamped, autoPlay: autoPlay);
   }
 
@@ -72,6 +72,7 @@ class PlayerPoolController {
     if (_disposed || _items.isEmpty) return;
     if (index < 0 || index >= _items.length) return;
     _activeIndex = index;
+    final epoch = _playlistEpoch;
 
     final keepRangeStart = index - 1;
     final keepRangeEnd = index + 1;
@@ -90,7 +91,8 @@ class PlayerPoolController {
     }
 
     // 2. Pause neighbors inside the window.
-    for (final entry in _slots.entries) {
+    for (final entry in _slots.entries.toList()) {
+      if (_disposed || epoch != _playlistEpoch || _activeIndex != index) return;
       if (entry.key != index) {
         await entry.value.pause();
         await entry.value.setVolume(0);
@@ -98,7 +100,9 @@ class PlayerPoolController {
     }
 
     // 3. Ensure active index is loaded and playing/paused per [autoPlay].
+    if (_disposed || epoch != _playlistEpoch || _activeIndex != index) return;
     final currentHandle = await _ensureLoaded(index, autoPlay: autoPlay);
+    if (_disposed || epoch != _playlistEpoch || _activeIndex != index) return;
     if (currentHandle != null && _activeIndex == index && !_disposed) {
       await currentHandle.setVolume(100);
       if (autoPlay) {
@@ -115,7 +119,9 @@ class PlayerPoolController {
       if (preloadDelay > Duration.zero) {
         unawaited(
           Future<void>.delayed(preloadDelay, () async {
-            if (_disposed || _activeIndex != index) return;
+            if (_disposed || epoch != _playlistEpoch || _activeIndex != index) {
+              return;
+            }
             await _ensureLoaded(nextIndex, autoPlay: false);
           }),
         );
@@ -146,70 +152,83 @@ class PlayerPoolController {
     required bool autoPlay,
   }) async {
     if (_disposed || index < 0 || index >= _items.length) return null;
+    // A swipe can arrive while the next video's URI or player is still opening.
+    final pending = _loads[index];
+    if (pending != null) return pending;
     if (_slots.containsKey(index)) return _slots[index];
-    if (_loadingIndices.contains(index)) return null;
-
-    _loadingIndices.add(index);
-    final epoch = _playlistEpoch;
+    final load = _openItem(index, autoPlay, _playlistEpoch);
+    _loads[index] = load;
     try {
-      final item = _items[index];
-      final resolved = streamResolver != null
-          ? await streamResolver!(item)
-          : (uri: await uriResolver(item), headers: item.httpHeaders);
-      if (_disposed ||
-          epoch != _playlistEpoch ||
-          (index - _activeIndex).abs() > 1) {
-        return null;
-      }
-      final handle = _recycled.isNotEmpty
-          ? _recycled.removeLast()
-          : await engine.createPlayer();
+      return await load;
+    } finally {
+      if (identical(_loads[index], load)) _loads.remove(index);
+    }
+  }
 
-      // Re-check epoch and window after async resolution in case playlist
-      // changed or user swiped rapidly.
-      if (_disposed ||
-          epoch != _playlistEpoch ||
-          (index - _activeIndex).abs() > 1) {
-        if (!_disposed) {
-          await handle.stop();
-          _recycled.add(handle);
-        } else {
-          await handle.dispose();
-        }
-        return null;
-      }
+  Future<VideoPlayerHandle?> _openItem(
+    int index,
+    bool autoPlay,
+    int epoch,
+  ) async {
+    final item = _items[index];
+    final resolved = streamResolver != null
+        ? await streamResolver!(item)
+        : (uri: await uriResolver(item), headers: item.httpHeaders);
+    if (_disposed ||
+        epoch != _playlistEpoch ||
+        (index - _activeIndex).abs() > 1) {
+      return null;
+    }
+    final handle = _recycled.isNotEmpty
+        ? _recycled.removeLast()
+        : await engine.createPlayer();
 
-      _slots[index] = handle;
+    // Re-check epoch and window after async resolution in case playlist
+    // changed or user swiped rapidly.
+    if (_disposed ||
+        epoch != _playlistEpoch ||
+        (index - _activeIndex).abs() > 1) {
+      if (!_disposed) {
+        await handle.stop();
+        _recycled.add(handle);
+      } else {
+        await handle.dispose();
+      }
+      return null;
+    }
+
+    try {
       await handle.setVolume(autoPlay ? 100 : 0);
       await handle.open(
         resolved.uri,
         play: autoPlay,
         httpHeaders: resolved.headers,
       );
-      if (_disposed || epoch != _playlistEpoch) {
-        await handle.pause();
-        await handle.stop();
-        _slots.remove(index);
-        if (!_disposed) {
-          _recycled.add(handle);
-        } else {
-          await handle.dispose();
-        }
-        return null;
-      }
-      if (!autoPlay) {
-        await handle.pause();
-      }
-      return handle;
-    } finally {
-      _loadingIndices.remove(index);
+      if (!autoPlay || index != _activeIndex) await handle.pause();
+    } catch (_) {
+      await handle.dispose();
+      rethrow;
     }
+    if (_disposed ||
+        epoch != _playlistEpoch ||
+        (index - _activeIndex).abs() > 1) {
+      await handle.pause();
+      await handle.stop();
+      if (!_disposed) {
+        _recycled.add(handle);
+      } else {
+        await handle.dispose();
+      }
+      return null;
+    }
+    _slots[index] = handle;
+    return handle;
   }
 
   Future<void> _recycleAllSlots() async {
     final handles = _slots.values.toList(growable: false);
     _slots.clear();
-    _loadingIndices.clear();
+    _loads.clear();
     for (final handle in handles) {
       if (!handle.isDisposed) {
         await handle.pause();
@@ -221,13 +240,11 @@ class PlayerPoolController {
 
   /// Disposes every player handle in the pool while keeping controller reusable.
   Future<void> disposeAllHandles() async {
-    final all = <VideoPlayerHandle>[
-      ..._slots.values,
-      ..._recycled,
-    ];
+    final all = <VideoPlayerHandle>[..._slots.values, ..._recycled];
     _slots.clear();
     _recycled.clear();
-    _loadingIndices.clear();
+    _playlistEpoch++;
+    _loads.clear();
     for (final handle in all) {
       if (!handle.isDisposed) {
         await handle.dispose();
