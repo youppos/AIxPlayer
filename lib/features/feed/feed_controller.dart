@@ -342,7 +342,7 @@ class FeedController extends Notifier<FeedState> {
       final discoveredIds = <String>{for (final item in discovered) item.id};
       final removedIds = <String>[];
       for (final existing in [...existingLocal, ...existingTrashed]) {
-        if (_preserveIosTrash(existing)) continue;
+        if (_preserveMobileTrash(existing)) continue;
         if (failedSourceIds.contains(existing.sourceId)) continue;
         if (discoveredIds.contains(existing.id)) continue;
         final exists = await probeLocalFileExists(existing.uri);
@@ -352,7 +352,7 @@ class FeedController extends Notifier<FeedState> {
       }
 
       if (removedIds.isNotEmpty) {
-        await deleteItemRecords(removedIds, removeFromFeedState: false);
+        await _removeVerifiedRows(removedIds.toSet(), removeFromFeedState: false);
       }
 
       if (toUpsert.isNotEmpty) {
@@ -622,10 +622,19 @@ class FeedController extends Notifier<FeedState> {
       ...await repo.queryLibrary(sourceType: MediaSourceType.local),
       ...await repo.queryLibrary(sourceType: MediaSourceType.local, trashedOnly: true),
     ];
-    final deletedUris = localItems.where((item) => ids.contains(item.id))
+    final deletedUris = localItems.where((item) => ids.contains(item.id) && item.uri.isNotEmpty)
         .map((item) => item.uri).toSet();
     ids.addAll(localItems.where((item) => deletedUris.contains(item.uri))
         .map((item) => item.id));
+    await _removeVerifiedRows(ids, removeFromFeedState: removeFromFeedState);
+  }
+
+  // A scan only proves absence for the rows it checked. Expanding by URI
+  // here could also discard a recoverable MediaStore row or a failed source.
+  Future<void> _removeVerifiedRows(Set<String> ids, {
+    required bool removeFromFeedState,
+  }) async {
+    final repo = ref.read(mediaStatsRepositoryProvider);
     for (final id in ids) {
       await repo.removeItem(id);
     }
@@ -635,21 +644,17 @@ class FeedController extends Notifier<FeedState> {
       // Ignore thumbnail cache cleanup errors in headless/test environments.
     }
     if (removeFromFeedState) {
-      final idSet = ids.toSet();
-      _rawItems =
-          _rawItems.where((e) => !idSet.contains(e.id)).toList(growable: false);
-      final updated =
-          state.items.where((e) => !idSet.contains(e.id)).toList(growable: false);
-      final nextIndex =
-          updated.isEmpty ? 0 : state.currentIndex.clamp(0, updated.length - 1);
-      state = state.copyWith(items: updated, currentIndex: nextIndex);
+      _removeMatching((item) => ids.contains(item.id));
     }
   }
 
-  // A container UUID change can make a legacy bin path look missing until
-  // restore resolves it against the current app sandbox.
-  bool _preserveIosTrash(MediaItem item) =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS && item.isTrashed;
+  // MediaStore renames trashed files. iOS sandbox paths can also change.
+  // Neither original path is reliable evidence of a permanent deletion.
+  bool _preserveMobileTrash(MediaItem item) =>
+      !kIsWeb && item.isTrashed &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
+          (defaultTargetPlatform == TargetPlatform.android &&
+              !item.uri.contains('/$kSwipeTrashFolderName/')));
 
   /// Removes DB records and cached thumbnails for local items under [sourceId]
   /// whose physical files definitively no longer exist on disk.
@@ -673,7 +678,7 @@ class FeedController extends Notifier<FeedState> {
     );
     final removedIds = <String>[];
     for (final item in [...existingLocal, ...existingTrashed]) {
-      if (_preserveIosTrash(item)) continue;
+      if (_preserveMobileTrash(item)) continue;
       if (skipIds.contains(item.id)) continue;
       final exists = await probeLocalFileExists(item.uri);
       if (exists == false) {
@@ -681,7 +686,7 @@ class FeedController extends Notifier<FeedState> {
       }
     }
     if (removedIds.isNotEmpty) {
-      await deleteItemRecords(removedIds);
+      await _removeVerifiedRows(removedIds.toSet(), removeFromFeedState: true);
       ref.read(localLibraryRevisionProvider.notifier).bump();
     }
     return removedIds.length;
@@ -689,12 +694,25 @@ class FeedController extends Notifier<FeedState> {
 
   /// Removes an item from the active feed list (after trashing or deleting).
   void removeFromFeed(String itemId) {
-    _rawItems = _rawItems.where((e) => e.id != itemId).toList(growable: false);
-    final updated =
-        state.items.where((e) => e.id != itemId).toList(growable: false);
-    final nextIndex =
-        updated.isEmpty ? 0 : state.currentIndex.clamp(0, updated.length - 1);
-    state = state.copyWith(items: updated, currentIndex: nextIndex);
+    _removeMatching((item) => item.id == itemId);
+  }
+
+  void onItemTrashed(MediaItem item) {
+    final local = item.sourceType == MediaSourceType.local;
+    _removeMatching((other) => other.id == item.id ||
+        (local && item.uri.isNotEmpty &&
+            other.sourceType == MediaSourceType.local && other.uri == item.uri));
+    if (local) ref.read(localLibraryRevisionProvider.notifier).bump();
+  }
+
+  void _removeMatching(bool Function(MediaItem) matches) {
+    final currentId = state.currentItem?.id;
+    _rawItems = _rawItems.where((e) => !matches(e)).toList(growable: false);
+    final updated = state.items.where((e) => !matches(e)).toList(growable: false);
+    if (updated.length == state.items.length) return;
+    final kept = updated.indexWhere((item) => item.id == currentId);
+    final fallback = updated.isEmpty ? 0 : state.currentIndex.clamp(0, updated.length - 1);
+    state = state.copyWith(items: updated, currentIndex: kept >= 0 ? kept : fallback);
   }
 
   void _updateLocalItem(

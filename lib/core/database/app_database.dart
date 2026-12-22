@@ -138,9 +138,10 @@ class DriftMediaStatsRepository implements MediaStatsRepository {
     if (items.isEmpty) return;
     final now = DateTime.now();
     await _db.transaction(() async {
-      final ios = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+      final mobile = !kIsWeb && (defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.android);
       final pendingUris = <String>{};
-      if (ios && items.any((item) => item.sourceType == MediaSourceType.local)) {
+      if (mobile && items.any((item) => item.sourceType == MediaSourceType.local)) {
         final table = _db.mediaItems;
         final pending = await (_db.selectOnly(table)
               ..addColumns([table.uri])
@@ -183,7 +184,7 @@ class DriftMediaStatsRepository implements MediaStatsRepository {
               );
         } else {
           // Keep the original size and path for legacy recovery and purge checks.
-          if (ios && existing.isTrashed && item.sourceType == MediaSourceType.local) {
+          if (mobile && existing.isTrashed && item.sourceType == MediaSourceType.local) {
             continue;
           }
           // Preserve playback stats, favorite, disliked, trash status, and AI tags.
@@ -296,16 +297,24 @@ class DriftMediaStatsRepository implements MediaStatsRepository {
     required bool isTrashed,
     String? trashedUri,
   }) async {
-    // Overlapping local sources can have several rows for a single iOS asset.
-    // Mark them together so rescanning or switching sources cannot reveal it.
-    final sameLocalUri = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS &&
-        trashedUri != null && (trashedUri.startsWith('/') ||
-        trashedUri.startsWith('file://') || trashedUri.startsWith('phasset://'));
+    // Match the pre-move path, including when a filesystem fallback renamed it.
+    String? previousUri;
+    if (!kIsWeb && (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS)) {
+      final table = _db.mediaItems;
+      final row = await (_db.selectOnly(table)
+            ..addColumns([table.uri])
+            ..where(table.id.equals(itemId) &
+                table.sourceType.equals(MediaSourceType.local.name)))
+          .getSingleOrNull();
+      previousUri = row?.read(table.uri);
+    }
+    final localUri = previousUri;
     await (_db.update(_db.mediaItems)..where((t) {
       final byId = t.id.equals(itemId);
-      if (!sameLocalUri) return byId;
+      if (localUri == null || localUri.isEmpty) return byId;
       return byId | (t.sourceType.equals(MediaSourceType.local.name) &
-          t.uri.equals(trashedUri));
+          t.uri.equals(localUri));
     })).write(
       MediaItemsCompanion(
         isTrashed: Value(isTrashed),

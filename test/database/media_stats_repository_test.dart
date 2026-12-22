@@ -1,4 +1,5 @@
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:aix_player/core/database/app_database.dart';
@@ -18,6 +19,34 @@ void main() {
 
   tearDown(() async {
     await db.close();
+  });
+
+  test('Android trash and restore keep overlapping local sources in sync', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final video = MediaItem(
+      id: 'camera',
+      sourceId: 'all',
+      sourceType: MediaSourceType.local,
+      relativePath: 'DCIM/a.mp4',
+      title: 'a',
+      uri: '/storage/emulated/0/DCIM/a.mp4',
+    );
+    final alias = video.copyWith(id: 'folder', sourceId: 'dcim');
+    await repo.upsertDiscoveredItems([video, alias]);
+    await repo.setTrashed(itemId: video.id, isTrashed: true, trashedUri: video.uri);
+    await repo.upsertDiscoveredItems([video.copyWith(id: 'rescan')]);
+    expect(await repo.queryLibrary(), isEmpty);
+    expect(await repo.queryLibrary(trashedOnly: true), hasLength(3));
+    await repo.setTrashed(itemId: alias.id, isTrashed: false, trashedUri: video.uri);
+    expect(await repo.queryLibrary(), hasLength(3));
+    const moved = '/storage/emulated/0/DCIM/.swipe_trash/a.mp4';
+    await repo.setTrashed(itemId: video.id, isTrashed: true, trashedUri: moved);
+    final pending = await repo.queryLibrary(trashedOnly: true);
+    expect(pending, hasLength(3));
+    expect(pending.map((e) => e.uri), everyElement(moved));
+    await repo.setTrashed(itemId: alias.id, isTrashed: false, trashedUri: video.uri);
+    expect((await repo.queryLibrary()).map((e) => e.uri), everyElement(video.uri));
   });
 
   test('incremental upsert preserves playCount, favorites, and AI tags', () async {

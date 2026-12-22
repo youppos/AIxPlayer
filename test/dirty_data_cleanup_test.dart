@@ -12,6 +12,7 @@ import 'package:aix_player/core/storage/in_memory_media_stats_repository.dart';
 import 'package:aix_player/core/thumbnails/thumbnail_service.dart';
 import 'package:aix_player/features/feed/feed_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -142,6 +143,43 @@ void main() {
   });
 
   group('FeedController dirty data cleanup', () {
+    test('Android trash refreshes library and preserves focus and recoverable rows', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final repo = InMemoryMediaStatsRepository();
+      final removed = MediaItem(
+        id: 'removed',
+        sourceId: 'local',
+        sourceType: MediaSourceType.local,
+        relativePath: 'removed.mp4',
+        title: 'removed',
+        uri: p.join(tempDir.path, 'removed.mp4'),
+      );
+      await repo.upsertDiscoveredItems([removed]);
+      await repo.setTrashed(itemId: removed.id, isTrashed: true);
+      final container = ProviderContainer(overrides: [
+        mediaStatsRepositoryProvider.overrideWithValue(repo),
+        thumbnailServiceProvider.overrideWithValue(_SpyThumbnailService()),
+      ]);
+      addTearDown(container.dispose);
+      final ctrl = container.read(feedControllerProvider.notifier);
+      ctrl.setQueue([
+        removed.copyWith(id: 'alias'),
+        removed.copyWith(id: 'current', uri: '/current.mp4'),
+        removed.copyWith(id: 'next', uri: '/next.mp4'),
+      ], initialIndex: 1);
+      final revision = container.read(localLibraryRevisionProvider);
+      ctrl.onItemTrashed(removed);
+      expect(container.read(localLibraryRevisionProvider), revision + 1);
+      final feed = container.read(feedControllerProvider);
+      expect(feed.items.map((e) => e.id), ['current', 'next']);
+      expect(feed.currentItem?.id, 'current');
+      expect(await ctrl.pruneMissingLocalItems(), 0);
+      await repo.upsertDiscoveredItems([removed.copyWith(id: 'old_visible_alias')]);
+      expect(await ctrl.pruneMissingLocalItems(), 1);
+      expect((await repo.queryLibrary(trashedOnly: true)).single.id, removed.id);
+    });
+
     test('syncLocalMediaIncremental prunes missing local files and deletes thumbnails', () async {
       final aliveFile = File(p.join(tempDir.path, 'alive.mp4'));
       await aliveFile.writeAsBytes([1, 2, 3, 4]);
