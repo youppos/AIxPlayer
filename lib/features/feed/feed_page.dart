@@ -1351,6 +1351,22 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                       setState(() => _isScreenLocked = !_isScreenLocked),
                   onWakeAutoOverlay: _wakeAutoOverlay,
                   onResetAutoClear: _scheduleAutoClearTimer,
+                  onRetry: () {
+                    if (handle == null) return;
+                    unawaited(() async {
+                      try {
+                        final resolved = await _resolvePlayableStream(item);
+                        if (!mounted) return;
+                        await handle.open(
+                          resolved.uri,
+                          play: true,
+                          httpHeaders: resolved.headers,
+                        );
+                      } catch (e) {
+                        debugPrint('[FeedPage] retry open failed: $e');
+                      }
+                    }());
+                  },
                 );
               },
             ),
@@ -1419,6 +1435,7 @@ class FeedItemSlide extends StatefulWidget {
     this.aiRecommendReason,
     this.onWakeAutoOverlay,
     this.onResetAutoClear,
+    this.onRetry,
     this.isStandalone = false,
   });
 
@@ -1450,6 +1467,7 @@ class FeedItemSlide extends StatefulWidget {
   final VoidCallback onToggleScreenLock;
   final VoidCallback? onWakeAutoOverlay;
   final VoidCallback? onResetAutoClear;
+  final VoidCallback? onRetry;
   final bool isStandalone;
 
   @override
@@ -1468,6 +1486,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
   int _bufferingStallCount = 0;
   bool _stallHintShown = false;
   bool _sawPlaybackOnce = false;
+  bool _autoRetriedLoopbackError = false;
   String? _playbackError;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
@@ -1625,6 +1644,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
   void _attachHandleStreams() {
     final handle = widget.handle;
     _playbackError = null;
+    _autoRetriedLoopbackError = false;
     if (handle == null) {
       _videoWidth = 0;
       _videoHeight = 0;
@@ -1668,6 +1688,20 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
       debugPrint(
         '[FeedItemSlide] player error (${widget.item.title}): $msg',
       );
+      if (msg.contains('127.0.0.1') &&
+          !_autoRetriedLoopbackError &&
+          widget.onRetry != null) {
+        _autoRetriedLoopbackError = true;
+        Future<void>.delayed(const Duration(milliseconds: 450), () {
+          if (!mounted) return;
+          setState(() {
+            _playbackError = null;
+            _buffering = true;
+          });
+          widget.onRetry?.call();
+        });
+        return;
+      }
       if (mounted) {
         setState(() {
           _playbackError = msg;
@@ -1886,6 +1920,33 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                       fontSize: 11.5,
                     ),
                   ),
+                  if (widget.onRetry != null) ...[
+                    const SizedBox(height: 10),
+                    TextButton.icon(
+                      key: const Key('feed_playback_retry_button'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        backgroundColor: Colors.white.withValues(alpha: 0.14),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 6,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _playbackError = null;
+                          _buffering = true;
+                        });
+                        widget.onRetry!();
+                      },
+                      icon: const Icon(Icons.refresh_rounded, size: 16),
+                      label: const Text(
+                        '重新加载',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

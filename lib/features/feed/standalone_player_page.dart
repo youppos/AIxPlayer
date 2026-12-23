@@ -1331,6 +1331,22 @@ class _StandaloneVideoPlayerPageState
                       setState(() => _isScreenLocked = !_isScreenLocked),
                   onWakeAutoOverlay: _wakeAutoOverlay,
                   onResetAutoClear: _scheduleAutoClearTimer,
+                  onRetry: () {
+                    if (handle == null) return;
+                    unawaited(() async {
+                      try {
+                        final resolved = await _resolvePlayableStream(item);
+                        if (!mounted) return;
+                        await handle.open(
+                          resolved.uri,
+                          play: true,
+                          httpHeaders: resolved.headers,
+                        );
+                      } catch (e) {
+                        debugPrint('[StandalonePlayer] retry open failed: $e');
+                      }
+                    }());
+                  },
                 );
               },
             ),

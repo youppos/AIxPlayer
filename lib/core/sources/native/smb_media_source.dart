@@ -190,11 +190,20 @@ class SmbMediaSource with SequentialBatchTrash implements MediaSource {
     final lower = error.toString().toLowerCase();
     return lower.contains('network name is no longer available') ||
         lower.contains('0xc00000c9') ||
+        lower.contains('0xc0000203') ||
+        lower.contains('0xc000035c') ||
+        lower.contains('0xc0000128') ||
         lower.contains('streamsink is closed') ||
         lower.contains('stream sink is closed') ||
         lower.contains('socketexception') ||
+        lower.contains('timeout') ||
+        lower.contains('timed out') ||
         lower.contains('broken pipe') ||
         lower.contains('connection reset') ||
+        lower.contains('connection refused') ||
+        lower.contains('connection aborted') ||
+        lower.contains('software caused connection abort') ||
+        lower.contains('eof') ||
         lower.contains('closed');
   }
 
