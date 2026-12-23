@@ -103,18 +103,54 @@ List<ByteSegment> planByteSegments(
   return out;
 }
 
-/// Persistent sparse/interval disk cache backing a single remote video.
+class _CacheExtent {
+  const _CacheExtent({
+    required this.start,
+    required this.end,
+    required this.physicalOffset,
+  });
+
+  final int start;
+  final int end;
+  final int physicalOffset;
+
+  int get length => end - start;
+
+  Map<String, int> toJson() => {
+        's': start,
+        'e': end,
+        'p': physicalOffset,
+      };
+
+  static _CacheExtent? fromJson(Object? raw) {
+    if (raw is Map) {
+      final s = raw['s'];
+      final e = raw['e'];
+      final p = raw['p'];
+      if (s is int && e is int && p is int && s >= 0 && e > s && p >= 0) {
+        return _CacheExtent(start: s, end: e, physicalOffset: p);
+      }
+    }
+    return null;
+  }
+}
+
+/// Persistent interval disk cache backing a single remote video.
 ///
-/// Stores raw bytes in `<basePath>.rcache` and covered `[start, end)` intervals
-/// in `<basePath>.rcache.idx`. All file mutations and index updates are
-/// serialized through an async lock so concurrent HTTP Range requests (e.g.
-/// MP4 header + trailing `moov` probes) remain consistent and crash-safe.
+/// Stores raw byte extents sequentially in `<basePath>.rcache` (append-only,
+/// avoiding POSIX `O_APPEND` + `lseek` offset corruption on Android/Linux) and
+/// maps logical `[start, end)` intervals to physical `.rcache` offsets in
+/// `<basePath>.rcache.idx`. All file mutations and index updates are serialized
+/// through an async lock so concurrent HTTP Range requests remain consistent
+/// and crash-safe.
 class RangeDiskCache {
   RangeDiskCache({
     required this.basePath,
     this.flushThresholdBytes = 256 * 1024,
     this.readChunkSize = 64 * 1024,
   });
+
+  static const int _formatVersion = 2;
 
   /// File path prefix without extension (e.g. `/cache/<sha256>`).
   final String basePath;
@@ -127,6 +163,8 @@ class RangeDiskCache {
   bool _loaded = false;
   int _totalLength = 0;
   String? _contentType;
+  int _dataFileLength = 0;
+  List<_CacheExtent> _extents = const [];
   List<ByteRange> _ranges = const [];
   int _bytesSinceFlush = 0;
   Future<void> _ioChain = Future<void>.value();
@@ -143,38 +181,63 @@ class RangeDiskCache {
     return completer.future;
   }
 
+  Future<void> _deleteFilesLocked() async {
+    _extents = const [];
+    _ranges = const [];
+    _totalLength = 0;
+    _contentType = null;
+    _dataFileLength = 0;
+    _bytesSinceFlush = 0;
+    for (final path in [dataPath, indexPath, '$indexPath.tmp']) {
+      try {
+        final f = File(path);
+        if (await f.exists()) await f.delete();
+      } catch (_) {}
+    }
+  }
+
   Future<void> _ensureLoaded() async {
     if (_loaded) return;
     _loaded = true;
     final idxFile = File(indexPath);
     final dataFile = File(dataPath);
     if (!await idxFile.exists() || !await dataFile.exists()) {
+      _extents = const [];
       _ranges = const [];
       _totalLength = 0;
+      _dataFileLength = 0;
       return;
     }
     try {
       final raw = jsonDecode(await idxFile.readAsString());
-      if (raw is! Map) return;
+      if (raw is! Map || raw['version'] != _formatVersion) {
+        // Legacy v1 caches written with FileMode.append + setPosition can have
+        // mis-offset bytes on POSIX/Android O_APPEND; purge and self-heal.
+        await _deleteFilesLocked();
+        return;
+      }
       final len = raw['length'];
       final type = raw['contentType'];
-      final rawRanges = raw['ranges'];
+      final rawExtents = raw['extents'];
       final fileLen = await dataFile.length();
-      final parsed = <ByteRange>[];
-      if (rawRanges is List) {
-        for (final entry in rawRanges) {
-          final r = ByteRange.fromJson(entry);
-          if (r != null && r.start < fileLen) {
-            parsed.add(ByteRange(r.start, math.min(r.end, fileLen)));
+      final parsed = <_CacheExtent>[];
+      if (rawExtents is List) {
+        for (final entry in rawExtents) {
+          final ext = _CacheExtent.fromJson(entry);
+          if (ext != null && ext.physicalOffset + ext.length <= fileLen) {
+            parsed.add(ext);
           }
         }
       }
       _totalLength = len is int && len > 0 ? len : 0;
       _contentType = type is String && type.isNotEmpty ? type : null;
-      _ranges = mergeByteRanges(parsed);
+      _dataFileLength = fileLen;
+      _extents = parsed;
+      _ranges = mergeByteRanges(
+        parsed.map((e) => ByteRange(e.start, e.end)).toList(growable: false),
+      );
     } catch (_) {
-      _ranges = const [];
-      _totalLength = 0;
+      await _deleteFilesLocked();
     }
   }
 
@@ -221,28 +284,80 @@ class RangeDiskCache {
         }
       });
 
-  /// Writes [bytes] at exact file [offset] and merges the covered interval.
+  /// Writes [bytes] at logical file [offset] without relying on `O_APPEND`
+  /// `lseek` behavior, appending only uncovered sub-intervals to `.rcache`.
   Future<void> writeBytes(int offset, Uint8List bytes) {
     if (bytes.isEmpty || offset < 0) return Future<void>.value();
     return _synchronized(() async {
       await _ensureLoaded();
       final dataFile = File(dataPath);
+      if (!await dataFile.exists() &&
+          (_extents.isNotEmpty || _ranges.isNotEmpty || _dataFileLength != 0)) {
+        _extents = const [];
+        _ranges = const [];
+        _dataFileLength = 0;
+      }
+      final uncovered = planByteSegments(
+        offset,
+        offset + bytes.length,
+        _ranges,
+      ).where((s) => !s.isCached).toList(growable: false);
+      if (uncovered.isEmpty) return;
+
       if (!await dataFile.parent.exists()) {
         await dataFile.parent.create(recursive: true);
       }
+      final existingLen =
+          await dataFile.exists() ? await dataFile.length() : 0;
+      if (_dataFileLength != existingLen) {
+        _dataFileLength = existingLen;
+      }
+
+      final nextExtents = List<_CacheExtent>.of(_extents);
+      var writtenBytes = 0;
       final raf = await dataFile.open(mode: FileMode.append);
       try {
-        await raf.setPosition(offset);
-        await raf.writeFrom(bytes);
+        for (final seg in uncovered) {
+          final sliceStart = seg.start - offset;
+          final sliceEnd = seg.end - offset;
+          final slice = Uint8List.sublistView(bytes, sliceStart, sliceEnd);
+          final physStart = _dataFileLength;
+          await raf.writeFrom(slice);
+          _dataFileLength += slice.length;
+          writtenBytes += slice.length;
+
+          if (nextExtents.isNotEmpty &&
+              nextExtents.last.end == seg.start &&
+              nextExtents.last.physicalOffset + nextExtents.last.length ==
+                  physStart) {
+            final prev = nextExtents.removeLast();
+            nextExtents.add(
+              _CacheExtent(
+                start: prev.start,
+                end: seg.end,
+                physicalOffset: prev.physicalOffset,
+              ),
+            );
+          } else {
+            nextExtents.add(
+              _CacheExtent(
+                start: seg.start,
+                end: seg.end,
+                physicalOffset: physStart,
+              ),
+            );
+          }
+        }
       } finally {
         await raf.close();
       }
-      final updated = <ByteRange>[
+
+      _extents = nextExtents;
+      _ranges = mergeByteRanges([
         ..._ranges,
-        ByteRange(offset, offset + bytes.length),
-      ];
-      _ranges = mergeByteRanges(updated);
-      _bytesSinceFlush += bytes.length;
+        for (final seg in uncovered) ByteRange(seg.start, seg.end),
+      ]);
+      _bytesSinceFlush += writtenBytes;
       if (_bytesSinceFlush >= flushThresholdBytes) {
         await _writeIndexLocked();
       }
@@ -253,22 +368,48 @@ class RangeDiskCache {
   Future<Uint8List> readSlice(int start, int end) => _synchronized(() async {
         await _ensureLoaded();
         final length = end - start;
-        if (length <= 0) return Uint8List(0);
+        if (length <= 0 || _extents.isEmpty) return Uint8List(0);
         final dataFile = File(dataPath);
+        if (!await dataFile.exists()) return Uint8List(0);
+
+        final out = Uint8List(length);
+        var cursor = start;
         final raf = await dataFile.open(mode: FileMode.read);
         try {
-          await raf.setPosition(start);
-          final out = Uint8List(length);
-          var readTotal = 0;
-          while (readTotal < length) {
-            final n = await raf.readInto(out, readTotal, length);
-            if (n <= 0) break;
-            readTotal += n;
+          while (cursor < end) {
+            _CacheExtent? match;
+            for (final ext in _extents) {
+              if (ext.start <= cursor && cursor < ext.end) {
+                match = ext;
+                break;
+              }
+            }
+            if (match == null) break;
+            final take = math.min(end - cursor, match.end - cursor);
+            final physPos = match.physicalOffset + (cursor - match.start);
+            await raf.setPosition(physPos);
+            final outOffset = cursor - start;
+            var readTotal = 0;
+            while (readTotal < take) {
+              final n = await raf.readInto(
+                out,
+                outOffset + readTotal,
+                outOffset + take,
+              );
+              if (n <= 0) break;
+              readTotal += n;
+            }
+            if (readTotal <= 0) break;
+            cursor += readTotal;
+            if (readTotal < take) break;
           }
-          return readTotal == length ? out : Uint8List.sublistView(out, 0, readTotal);
         } finally {
           await raf.close();
         }
+        final totalRead = cursor - start;
+        return totalRead == length
+            ? out
+            : Uint8List.sublistView(out, 0, totalRead);
       });
 
   /// Persists any pending interval index changes to disk.
@@ -283,9 +424,10 @@ class RangeDiskCache {
       await idxFile.parent.create(recursive: true);
     }
     final payload = jsonEncode({
+      'version': _formatVersion,
       'length': _totalLength,
       if (_contentType != null) 'contentType': _contentType,
-      'ranges': _ranges.map((r) => r.toJson()).toList(growable: false),
+      'extents': _extents.map((e) => e.toJson()).toList(growable: false),
       'updatedAt': DateTime.now().toIso8601String(),
     });
     final tmp = File('$indexPath.tmp');
@@ -295,17 +437,7 @@ class RangeDiskCache {
   }
 
   /// Removes both `.rcache` and `.rcache.idx` files from disk.
-  Future<void> delete() => _synchronized(() async {
-        _ranges = const [];
-        _totalLength = 0;
-        _bytesSinceFlush = 0;
-        for (final path in [dataPath, indexPath, '$indexPath.tmp']) {
-          try {
-            final f = File(path);
-            if (await f.exists()) await f.delete();
-          } catch (_) {}
-        }
-      });
+  Future<void> delete() => _synchronized(_deleteFilesLocked);
 }
 
 /// Decorates any [RandomAccessByteSource] with persistent interval-based disk
