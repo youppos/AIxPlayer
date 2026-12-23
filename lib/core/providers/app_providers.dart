@@ -27,6 +27,7 @@ import '../sources/media_source.dart';
 import '../sources/source_factory.dart';
 import '../storage/media_stats_repository.dart';
 import '../theme/app_themes.dart';
+import '../thumbnails/remote_thumbnail_matcher.dart';
 import '../thumbnails/thumbnail_service.dart';
 
 /// User deletion behavior when pressing Delete inside the player or library.
@@ -572,6 +573,19 @@ extension NetworkThumbnailPolicyX on NetworkThumbnailPolicy {
       };
 }
 
+/// Disk LRU cap for cached video thumbnails under `thumbnails/`.
+enum ThumbnailCacheMaxSize {
+  mb500(500 * 1024 * 1024, '500 MB'),
+  gb1(1024 * 1024 * 1024, '1 GB（默认）'),
+  gb2(2 * 1024 * 1024 * 1024, '2 GB'),
+  gb5(5 * 1024 * 1024 * 1024, '5 GB');
+
+  const ThumbnailCacheMaxSize(this.maxBytes, this.label);
+
+  final int maxBytes;
+  final String label;
+}
+
 /// Application preferences state managed by [AppPreferencesNotifier].
 class AppPreferences {
   const AppPreferences({
@@ -604,6 +618,9 @@ class AppPreferences {
     this.networkCacheRetention = NetworkCacheRetention.sevenDays,
     this.networkCacheMaxSize = NetworkCacheMaxSize.gb2,
     this.networkThumbnailPolicy = NetworkThumbnailPolicy.cachedOnly,
+    this.preferRemoteSidecarThumbnails = true,
+    this.remoteThumbnailFolderNames = kDefaultRemoteThumbnailFolders,
+    this.thumbnailCacheMaxSize = ThumbnailCacheMaxSize.gb1,
     this.favoriteIconStyle = FavoriteIconStyle.star,
     this.customFavoriteIconPath,
     this.tmdbApiKey = '',
@@ -690,6 +707,9 @@ class AppPreferences {
   final NetworkCacheRetention networkCacheRetention;
   final NetworkCacheMaxSize networkCacheMaxSize;
   final NetworkThumbnailPolicy networkThumbnailPolicy;
+  final bool preferRemoteSidecarThumbnails;
+  final String remoteThumbnailFolderNames;
+  final ThumbnailCacheMaxSize thumbnailCacheMaxSize;
   final FavoriteIconStyle favoriteIconStyle;
   final String? customFavoriteIconPath;
   final String tmdbApiKey;
@@ -788,6 +808,9 @@ class AppPreferences {
     NetworkCacheRetention? networkCacheRetention,
     NetworkCacheMaxSize? networkCacheMaxSize,
     NetworkThumbnailPolicy? networkThumbnailPolicy,
+    bool? preferRemoteSidecarThumbnails,
+    String? remoteThumbnailFolderNames,
+    ThumbnailCacheMaxSize? thumbnailCacheMaxSize,
     FavoriteIconStyle? favoriteIconStyle,
     String? customFavoriteIconPath,
     bool clearCustomFavoriteIcon = false,
@@ -856,6 +879,12 @@ class AppPreferences {
       networkCacheMaxSize: networkCacheMaxSize ?? this.networkCacheMaxSize,
       networkThumbnailPolicy:
           networkThumbnailPolicy ?? this.networkThumbnailPolicy,
+      preferRemoteSidecarThumbnails:
+          preferRemoteSidecarThumbnails ?? this.preferRemoteSidecarThumbnails,
+      remoteThumbnailFolderNames:
+          remoteThumbnailFolderNames ?? this.remoteThumbnailFolderNames,
+      thumbnailCacheMaxSize:
+          thumbnailCacheMaxSize ?? this.thumbnailCacheMaxSize,
       favoriteIconStyle: favoriteIconStyle ?? this.favoriteIconStyle,
       customFavoriteIconPath: clearCustomFavoriteIcon
           ? null
@@ -942,6 +971,12 @@ Future<AppPreferences> loadPersistedAppPreferences(
     final savedCacheMaxSize = await vault.readAppPref('network_cache_max_size');
     final savedNetworkThumbPolicy =
         await vault.readAppPref('network_thumbnail_policy');
+    final savedPreferRemoteSidecar =
+        await vault.readAppPref('prefer_remote_sidecar_thumbnails');
+    final savedRemoteThumbFolders =
+        await vault.readAppPref('remote_thumbnail_folder_names');
+    final savedThumbCacheMaxSize =
+        await vault.readAppPref('thumbnail_cache_max_size');
     final savedFavStyle = await vault.readAppPref('favorite_icon_style');
     final savedCustomFavPath =
         await vault.readAppPref('custom_favorite_icon_path');
@@ -1127,6 +1162,18 @@ Future<AppPreferences> loadPersistedAppPreferences(
               .where((e) => e.name == savedNetworkThumbPolicy)
               .firstOrNull ??
           prefs.networkThumbnailPolicy,
+      preferRemoteSidecarThumbnails: savedPreferRemoteSidecar != null
+          ? savedPreferRemoteSidecar == 'true'
+          : prefs.preferRemoteSidecarThumbnails,
+      remoteThumbnailFolderNames:
+          (savedRemoteThumbFolders != null &&
+                  savedRemoteThumbFolders.trim().isNotEmpty)
+              ? savedRemoteThumbFolders
+              : prefs.remoteThumbnailFolderNames,
+      thumbnailCacheMaxSize: ThumbnailCacheMaxSize.values
+              .where((e) => e.name == savedThumbCacheMaxSize)
+              .firstOrNull ??
+          prefs.thumbnailCacheMaxSize,
       iosDownloadSaveLocation: IosDownloadSaveLocation.values
               .where((e) => e.name == savedIosDownloadLocation)
               .firstOrNull ??
@@ -1380,6 +1427,25 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
   void setNetworkThumbnailPolicy(NetworkThumbnailPolicy policy) {
     state = state.copyWith(networkThumbnailPolicy: policy);
     unawaited(_savePref('network_thumbnail_policy', policy.name));
+  }
+
+  void setPreferRemoteSidecarThumbnails(bool enabled) {
+    state = state.copyWith(preferRemoteSidecarThumbnails: enabled);
+    unawaited(
+      _savePref('prefer_remote_sidecar_thumbnails', enabled ? 'true' : 'false'),
+    );
+  }
+
+  void setRemoteThumbnailFolderNames(String raw) {
+    final normalized =
+        raw.trim().isEmpty ? kDefaultRemoteThumbnailFolders : raw.trim();
+    state = state.copyWith(remoteThumbnailFolderNames: normalized);
+    unawaited(_savePref('remote_thumbnail_folder_names', normalized));
+  }
+
+  void setThumbnailCacheMaxSize(ThumbnailCacheMaxSize maxSize) {
+    state = state.copyWith(thumbnailCacheMaxSize: maxSize);
+    unawaited(_savePref('thumbnail_cache_max_size', maxSize.name));
   }
 
   void setIosDownloadSaveLocation(IosDownloadSaveLocation location) {
@@ -1833,7 +1899,16 @@ final hybridMetadataServiceProvider = Provider<HybridMetadataService>((ref) {
 
 final thumbnailServiceProvider = Provider<ThumbnailService>((ref) {
   final engine = ref.watch(videoEngineProvider);
-  final service = ThumbnailService(engine: engine);
+  final initialMaxBytes =
+      ref.read(appPreferencesProvider).thumbnailCacheMaxSize.maxBytes;
+  final service = ThumbnailService(
+    engine: engine,
+    maxCacheBytes: initialMaxBytes,
+  );
+  ref.listen<ThumbnailCacheMaxSize>(
+    appPreferencesProvider.select((p) => p.thumbnailCacheMaxSize),
+    (_, next) => service.setMaxCacheBytes(next.maxBytes),
+  );
   ref.onDispose(service.dispose);
   return service;
 });

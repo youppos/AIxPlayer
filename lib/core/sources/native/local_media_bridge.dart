@@ -430,4 +430,33 @@ class LocalMediaBridge {
     await walk(rootDir);
     return results;
   }
+
+  /// Decodes and resizes raw image [bytes] (JPG/PNG/WebP) to fit within
+  /// [maxDim] pixels on Android's native `BitmapFactory` and writes a compact
+  /// JPEG to [outputPath]. Returns `false` when unsupported or failed so
+  /// callers can fall back to writing raw bytes.
+  static Future<bool> resizeImageToJpeg({
+    required Uint8List bytes,
+    required String outputPath,
+    int maxDim = 480,
+    int quality = 82,
+  }) async {
+    if (!Platform.isAndroid || bytes.isEmpty || outputPath.isEmpty) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'resizeImageToJpeg',
+        {
+          'bytes': bytes,
+          'outputPath': outputPath,
+          'maxDim': maxDim,
+          'quality': quality,
+        },
+      );
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
 }

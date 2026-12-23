@@ -8,6 +8,7 @@ import 'package:aix_player/core/models/source_config.dart';
 import 'package:aix_player/core/player/video_engine.dart';
 import 'package:aix_player/core/providers/app_providers.dart';
 import 'package:aix_player/core/sources/remote/webdav_media_source.dart';
+import 'package:aix_player/core/thumbnails/remote_thumbnail_matcher.dart';
 import 'package:aix_player/core/thumbnails/thumbnail_service_io.dart';
 import 'package:aix_player/features/library/widgets/poster_placeholder_cover.dart';
 import 'package:flutter/material.dart';
@@ -146,7 +147,104 @@ void main() {
   test('AppPreferences defaults networkThumbnailPolicy to on-demand (cachedOnly)', () {
     const prefs = AppPreferences();
     expect(prefs.networkThumbnailPolicy, NetworkThumbnailPolicy.cachedOnly);
+    expect(prefs.preferRemoteSidecarThumbnails, isTrue);
+    expect(prefs.thumbnailCacheMaxSize, ThumbnailCacheMaxSize.gb1);
+    expect(
+      parseRemoteThumbnailFolderNames(prefs.remoteThumbnailFolderNames),
+      containsAll(['预览', '.thumbnails', 'thumbs', 'thumbnails']),
+    );
   });
+
+  test('RemoteThumbnailIndex matches sibling and preview subfolder images', () {
+    final index = RemoteThumbnailIndex()
+      ..addImage(relativePath: 'movies/a.jpg', remoteRef: '/movies/a.jpg')
+      ..addImage(
+        relativePath: 'movies/预览/b.jpg',
+        remoteRef: '/movies/预览/b.jpg',
+      )
+      ..addImage(
+        relativePath: 'shows/.thumbnails/ep01-poster.webp',
+        remoteRef: '/shows/.thumbnails/ep01-poster.webp',
+      );
+    final folders = parseRemoteThumbnailFolderNames(
+      kDefaultRemoteThumbnailFolders,
+    );
+
+    expect(
+      index.resolveForVideo(
+        videoRelativePath: 'movies/a.mp4',
+        previewFolderNames: folders,
+      ),
+      encodeRemoteSidecarThumbPath('/movies/a.jpg'),
+    );
+    expect(
+      index.resolveForVideo(
+        videoRelativePath: 'movies/b.mkv',
+        previewFolderNames: folders,
+      ),
+      encodeRemoteSidecarThumbPath('/movies/预览/b.jpg'),
+    );
+    expect(
+      index.resolveForVideo(
+        videoRelativePath: 'shows/ep01.mp4',
+        previewFolderNames: folders,
+      ),
+      encodeRemoteSidecarThumbPath('/shows/.thumbnails/ep01-poster.webp'),
+    );
+  });
+
+  test(
+    'ThumbnailService.requestRemoteSidecarThumbnail debounces rapid fling cancellations and caches hits',
+    () async {
+      final tempDir = await Directory.systemTemp.createTemp('aix_sidecar_');
+      final player = _StaleDimsMockPlayer();
+      final service = ThumbnailService(
+        engine: _SingleMockEngine(player),
+        cacheDirectoryOverride: tempDir,
+      );
+      try {
+        var fetchCalls = 0;
+        final flingItem = MediaItem(
+          id: 'fling_1',
+          sourceId: 'nas1',
+          sourceType: MediaSourceType.smb,
+          relativePath: 'a.mp4',
+          title: 'Fling',
+          uri: 'smb://nas/share/a.mp4',
+          sizeBytes: 1024,
+          thumbnailPath: encodeRemoteSidecarThumbPath('/share/预览/a.jpg'),
+        );
+        final cancelledFuture = service.requestRemoteSidecarThumbnail(
+          flingItem,
+          () async {
+            fetchCalls++;
+            return Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]);
+          },
+          debounce: const Duration(milliseconds: 80),
+        );
+        service.cancelPending(flingItem.id);
+        expect(await cancelledFuture, isNull);
+        await Future<void>.delayed(const Duration(milliseconds: 110));
+        expect(fetchCalls, 0);
+
+        final savedPath = await service.requestRemoteSidecarThumbnail(
+          flingItem,
+          () async {
+            fetchCalls++;
+            return Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]);
+          },
+          debounce: const Duration(milliseconds: 20),
+        );
+        expect(savedPath, isNotNull);
+        expect(fetchCalls, 1);
+        expect(await File(savedPath!).exists(), isTrue);
+      } finally {
+        await service.dispose();
+        await player.dispose();
+        await tempDir.delete(recursive: true);
+      }
+    },
+  );
 
   test(
     'ThumbnailService waits for fresh frame even when reused player retains stale dimensions',

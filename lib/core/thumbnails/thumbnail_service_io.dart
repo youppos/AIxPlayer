@@ -11,9 +11,14 @@ import 'package:path_provider/path_provider.dart';
 import '../models/media_item.dart';
 import '../player/video_engine.dart';
 import '../sources/native/local_media_bridge.dart';
+import 'remote_thumbnail_matcher.dart';
 
 /// Callback resolving a playable URI for thumbnail extraction.
 typedef ThumbnailUriResolver = Future<Uri?> Function(MediaItem item);
+
+/// Callback fetching raw image bytes for a pre-generated remote sidecar
+/// thumbnail stored on a NAS.
+typedef RemoteSidecarBytesFetcher = Future<Uint8List?> Function();
 
 /// Hybrid single-worker LIFO lazy thumbnail extraction service with `.nomedia`
 /// gallery isolation and a 500 MB LRU disk cache cap.
@@ -27,24 +32,46 @@ typedef ThumbnailUriResolver = Future<Uri?> Function(MediaItem item);
 class ThumbnailService {
   ThumbnailService({
     required this.engine,
-    this.maxCacheBytes = 500 * 1024 * 1024,
+    this.maxCacheBytes = 1024 * 1024 * 1024,
     this.interJobDelay = const Duration(milliseconds: 250),
     this.frameReadyTimeout = const Duration(seconds: 10),
+    this.maxSidecarConcurrency = 3,
     Directory? cacheDirectoryOverride,
   }) : _cacheDir = cacheDirectoryOverride;
 
   final VideoEngine engine;
-  final int maxCacheBytes;
+  int maxCacheBytes;
   final Duration interJobDelay;
   final Duration frameReadyTimeout;
+  final int maxSidecarConcurrency;
 
   final ListQueue<_ThumbJob> _queue = ListQueue<_ThumbJob>();
   final Map<String, _ThumbJob> _pendingById = {};
   final Set<String> _failedIds = <String>{};
+
+  // Independent 3-worker LIFO pool for fast remote sidecar thumbnail images
+  // (e.g. NAS `预览/` or sibling `.jpg`), with scroll-fling debounce.
+  final ListQueue<_SidecarJob> _sidecarQueue = ListQueue<_SidecarJob>();
+  final Map<String, _SidecarJob> _pendingSidecarById = {};
+  final Map<String, Timer> _sidecarDebounceTimers = {};
+  final Map<String, int> _cancelGenById = {};
+  final Set<String> _sidecarFailedIds = <String>{};
+  int _activeSidecarWorkers = 0;
+
   Directory? _cacheDir;
   VideoPlayerHandle? _workerPlayer;
   bool _processing = false;
   bool _disposed = false;
+
+  /// Updates the disk LRU cache size cap at runtime and trims excess files.
+  void setMaxCacheBytes(int bytes) {
+    if (bytes <= 0 || bytes == maxCacheBytes) return;
+    final shrunk = bytes < maxCacheBytes;
+    maxCacheBytes = bytes;
+    if (shrunk && !_disposed) {
+      unawaited(_ensureCacheDir().then(_enforceLruLimit));
+    }
+  }
 
   Future<Directory> _ensureCacheDir() async {
     if (_cacheDir != null) return _cacheDir!;
@@ -69,6 +96,7 @@ class ThumbnailService {
   /// failed items (e.g., after reconnecting to a NAS or manual refresh).
   void clearFailureCache() {
     _failedIds.clear();
+    _sidecarFailedIds.clear();
   }
 
   /// Returns cached thumbnail file path immediately if present on disk.
@@ -101,7 +129,9 @@ class ThumbnailService {
     VideoPlayerHandle player,
   ) async {
     if (_disposed || player.isDisposed) return null;
-    if (item.thumbnailPath != null && item.thumbnailPath!.isNotEmpty) {
+    if (item.thumbnailPath != null &&
+        item.thumbnailPath!.isNotEmpty &&
+        !isRemoteSidecarThumbPath(item.thumbnailPath)) {
       return item.thumbnailPath;
     }
     final existing = await getCachedPath(item.id);
@@ -147,14 +177,151 @@ class ThumbnailService {
     return job.completer.future;
   }
 
+  /// Downloads a pre-generated remote sidecar thumbnail image (e.g., from a
+  /// NAS sibling `.jpg` or `预览/` folder) using an independent concurrent pool.
+  ///
+  /// - Local disk cache hits return immediately with zero debounce.
+  /// - Cache misses wait [debounce] (default 100 ms) so rapid fling scrolling
+  ///   cancels off-screen cards before issuing any network request or resize.
+  /// - On Android, raw bytes are natively downscaled to <= 480 px JPEG (~30 KB)
+  ///   via `BitmapFactory` before persisting to `thumbnails/`.
+  Future<String?> requestRemoteSidecarThumbnail(
+    MediaItem item,
+    RemoteSidecarBytesFetcher fetchBytes, {
+    Duration debounce = const Duration(milliseconds: 100),
+  }) async {
+    if (_disposed) return null;
+    final reqGen = _cancelGenById[item.id] ?? 0;
+    final cached = await getCachedPath(item.id);
+    if (cached != null) return cached;
+    if (_disposed || (_cancelGenById[item.id] ?? 0) != reqGen) return null;
+    if (_sidecarFailedIds.contains(item.id)) return null;
+
+    final existing = _pendingSidecarById[item.id];
+    if (existing != null) {
+      return existing.completer.future;
+    }
+
+    final job = _SidecarJob(
+      item: item,
+      fetchBytes: fetchBytes,
+      completer: Completer<String?>(),
+    );
+    _pendingSidecarById[item.id] = job;
+
+    void enqueueNow() {
+      _sidecarDebounceTimers.remove(item.id);
+      if (_disposed || job.cancelled || job.completer.isCompleted) {
+        _pendingSidecarById.remove(item.id);
+        if (!job.completer.isCompleted) job.completer.complete(null);
+        return;
+      }
+      _sidecarQueue.addFirst(job);
+      _pumpSidecarWorkers();
+    }
+
+    if (debounce <= Duration.zero) {
+      enqueueNow();
+    } else {
+      _sidecarDebounceTimers[item.id] = Timer(debounce, enqueueNow);
+    }
+    return job.completer.future;
+  }
+
+  void _pumpSidecarWorkers() {
+    while (!_disposed &&
+        _activeSidecarWorkers < maxSidecarConcurrency &&
+        _sidecarQueue.isNotEmpty) {
+      final job = _sidecarQueue.removeFirst();
+      _pendingSidecarById.remove(job.item.id);
+      if (job.cancelled || job.completer.isCompleted) continue;
+      _activeSidecarWorkers++;
+      unawaited(_runSidecarJob(job).whenComplete(() {
+        _activeSidecarWorkers--;
+        _pumpSidecarWorkers();
+      }));
+    }
+  }
+
+  Future<void> _runSidecarJob(_SidecarJob job) async {
+    try {
+      final dir = await _ensureCacheDir();
+      final outPath = p.join(dir.path, '${_cacheKey(job.item.id)}.jpg');
+      Uint8List? bytes;
+      try {
+        bytes = await job.fetchBytes().timeout(const Duration(seconds: 10));
+      } on TimeoutException {
+        bytes = null;
+      }
+      if (_disposed || job.cancelled) {
+        if (!job.completer.isCompleted) job.completer.complete(null);
+        return;
+      }
+      if (bytes == null || bytes.isEmpty) {
+        _sidecarFailedIds.add(job.item.id);
+        if (!job.completer.isCompleted) job.completer.complete(null);
+        return;
+      }
+
+      var saved = await LocalMediaBridge.resizeImageToJpeg(
+        bytes: bytes,
+        outputPath: outPath,
+        maxDim: 480,
+        quality: 82,
+      );
+      if (!saved) {
+        final outFile = File(outPath);
+        await outFile.writeAsBytes(bytes, flush: true);
+        saved = await outFile.exists() && (await outFile.length()) > 0;
+      }
+      if (!saved || job.cancelled || _disposed) {
+        if (job.cancelled) {
+          try {
+            await File(outPath).delete();
+          } catch (_) {}
+        } else {
+          _sidecarFailedIds.add(job.item.id);
+        }
+        if (!job.completer.isCompleted) job.completer.complete(null);
+        return;
+      }
+
+      _sidecarFailedIds.remove(job.item.id);
+      _failedIds.remove(job.item.id);
+      await _enforceLruLimit(dir);
+      if (!job.completer.isCompleted) {
+        job.completer.complete(outPath);
+      }
+    } catch (e) {
+      debugPrint(
+        '[Thumb] sidecar fetch failed for "${job.item.title}": $e',
+      );
+      _sidecarFailedIds.add(job.item.id);
+      if (!job.completer.isCompleted) {
+        job.completer.complete(null);
+      }
+    }
+  }
+
   /// Cancels a queued (not yet started) thumbnail request when a card scrolls
   /// off-screen.
   void cancelPending(String itemId) {
+    _cancelGenById[itemId] = (_cancelGenById[itemId] ?? 0) + 1;
     final job = _pendingById.remove(itemId);
     if (job != null) {
       _queue.remove(job);
       if (!job.completer.isCompleted) {
         job.completer.complete(null);
+      }
+    }
+    final debounceTimer = _sidecarDebounceTimers.remove(itemId);
+    debounceTimer?.cancel();
+    final sidecarJob = _pendingSidecarById.remove(itemId);
+    if (sidecarJob != null) {
+      sidecarJob.cancelled = true;
+      _sidecarQueue.remove(sidecarJob);
+      if (!sidecarJob.completer.isCompleted) {
+        sidecarJob.completer.complete(null);
       }
     }
   }
@@ -481,6 +648,7 @@ class ThumbnailService {
   /// Clears all cached thumbnails while keeping `.nomedia` intact.
   Future<void> clearCache() async {
     _failedIds.clear();
+    _sidecarFailedIds.clear();
     final dir = await _ensureCacheDir();
     await for (final entity in dir.list(followLinks: false)) {
       if (entity is File && p.basename(entity.path) != '.nomedia') {
@@ -493,6 +661,25 @@ class ThumbnailService {
 
   Future<void> dispose() async {
     _disposed = true;
+    for (final timer in _sidecarDebounceTimers.values) {
+      timer.cancel();
+    }
+    _sidecarDebounceTimers.clear();
+    while (_sidecarQueue.isNotEmpty) {
+      final job = _sidecarQueue.removeFirst();
+      job.cancelled = true;
+      if (!job.completer.isCompleted) {
+        job.completer.complete(null);
+      }
+    }
+    for (final job in _pendingSidecarById.values) {
+      job.cancelled = true;
+      if (!job.completer.isCompleted) {
+        job.completer.complete(null);
+      }
+    }
+    _pendingSidecarById.clear();
+    _sidecarFailedIds.clear();
     while (_queue.isNotEmpty) {
       final job = _queue.removeFirst();
       if (!job.completer.isCompleted) {
@@ -504,6 +691,19 @@ class ThumbnailService {
     await _workerPlayer?.dispose();
     _workerPlayer = null;
   }
+}
+
+class _SidecarJob {
+  _SidecarJob({
+    required this.item,
+    required this.fetchBytes,
+    required this.completer,
+  });
+
+  bool cancelled = false;
+  final MediaItem item;
+  final RemoteSidecarBytesFetcher fetchBytes;
+  final Completer<String?> completer;
 }
 
 class _ThumbJob {

@@ -19,6 +19,7 @@ import '../../core/sources/media_source.dart';
 import '../../core/sources/remote/webdav_media_source.dart';
 import '../../core/theme/app_themes.dart';
 import '../../core/thumbnails/local_thumbnail_image.dart';
+import '../../core/thumbnails/remote_thumbnail_matcher.dart';
 import '../../core/thumbnails/thumbnail_service.dart';
 import '../../core/ui/quick_snackbar.dart';
 import '../feed/feed_controller.dart';
@@ -904,10 +905,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     });
     try {
       final repo = ref.read(mediaStatsRepositoryProvider);
+      final prefs = ref.read(appPreferencesProvider);
+      final previewFolders = prefs.preferRemoteSidecarThumbnails
+          ? parseRemoteThumbnailFolderNames(prefs.remoteThumbnailFolderNames)
+          : const <String>[];
       final List<MediaItem> discovered;
       if (source is WebDavMediaSource) {
         discovered = await source.scanMediaWithProgress(
           isCancelled: () => _cancelNetworkScan || !mounted,
+          previewFolderNames: previewFolders,
           onProgress: (progress) {
             if (!mounted) return;
             setState(
@@ -942,6 +948,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         final progressive = source as ProgressiveScanMediaSource;
         discovered = await progressive.scanMediaWithProgress(
           isCancelled: () => _cancelNetworkScan || !mounted,
+          previewFolderNames: previewFolders,
           onProgress: (progress) {
             if (!mounted) return;
             setState(() => _networkScanProgress = progress);
@@ -1257,11 +1264,25 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       return;
     }
     var totalDiscovered = 0;
+    final prefs = ref.read(appPreferencesProvider);
+    final previewFolders = prefs.preferRemoteSidecarThumbnails
+        ? parseRemoteThumbnailFolderNames(prefs.remoteThumbnailFolderNames)
+        : const <String>[];
     for (final config in targets) {
       try {
         final source =
             await ref.read(mediaSourceRegistryProvider).getOrCreate(config);
-        final discovered = await source.scanMedia();
+        final List<MediaItem> discovered;
+        if (source is WebDavMediaSource) {
+          discovered = await source.scanMediaWithProgress(
+            previewFolderNames: previewFolders,
+          );
+        } else if (source is ProgressiveScanMediaSource) {
+          discovered = await (source as ProgressiveScanMediaSource)
+              .scanMediaWithProgress(previewFolderNames: previewFolders);
+        } else {
+          discovered = await source.scanMedia();
+        }
         totalDiscovered += discovered.length;
         await ref
             .read(mediaStatsRepositoryProvider)
@@ -1490,6 +1511,22 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     if (cfg == null) return Uri.tryParse(item.uri);
     final src = await ref.read(mediaSourceRegistryProvider).getOrCreate(cfg);
     return src.resolvePlayableUri(item);
+  }
+
+  Future<Uint8List?> _fetchRemoteSidecarThumbnail(MediaItem item) async {
+    final prefs = ref.read(appPreferencesProvider);
+    if (!prefs.preferRemoteSidecarThumbnails) return null;
+    final raw = item.thumbnailPath;
+    if (!isRemoteSidecarThumbPath(raw)) return null;
+    final cfg = _sources.where((s) => s.id == item.sourceId).firstOrNull;
+    if (cfg == null) return null;
+    final src = await ref.read(mediaSourceRegistryProvider).getOrCreate(cfg);
+    if (src is SidecarThumbnailReadable) {
+      return (src as SidecarThumbnailReadable).readSidecarThumbnailBytes(
+        decodeRemoteSidecarThumbPath(raw!),
+      );
+    }
+    return null;
   }
 
   Future<void> _openAiSearchSheet() async {
@@ -3306,6 +3343,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                               item: item,
                               formattedSize: _formatSize(item.sizeBytes),
                               resolveUri: () => _resolveThumbUri(item),
+                              fetchSidecarBytes: () =>
+                                  _fetchRemoteSidecarThumbnail(item),
                               selectionMode: _selectionMode,
                               selected: isSelected,
                               onTap: _selectionMode
@@ -3343,6 +3382,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       item: item,
                       formattedSize: _formatSize(item.sizeBytes),
                       resolveUri: () => _resolveThumbUri(item),
+                      fetchSidecarBytes: () =>
+                          _fetchRemoteSidecarThumbnail(item),
                       selectionMode: _selectionMode,
                       selected: isSelected,
                       onTap: _selectionMode
@@ -3377,6 +3418,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           item: item,
                           formattedSize: _formatSize(item.sizeBytes),
                           resolveUri: () => _resolveThumbUri(item),
+                          fetchSidecarBytes: () =>
+                              _fetchRemoteSidecarThumbnail(item),
                           selectionMode: _selectionMode,
                           selected: isSelected,
                           onTap: _selectionMode
@@ -3593,6 +3636,7 @@ class _MediaCard extends ConsumerStatefulWidget {
     required this.item,
     required this.formattedSize,
     required this.resolveUri,
+    this.fetchSidecarBytes,
     required this.onTap,
     this.onLongPress,
     this.selectionMode = false,
@@ -3603,6 +3647,7 @@ class _MediaCard extends ConsumerStatefulWidget {
   final MediaItem item;
   final String formattedSize;
   final Future<Uri?> Function() resolveUri;
+  final RemoteSidecarBytesFetcher? fetchSidecarBytes;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final bool selectionMode;
@@ -3650,7 +3695,9 @@ class _MediaCardState extends ConsumerState<_MediaCard> {
 
   Future<void> _loadThumbnail() async {
     final preset = widget.item.thumbnailPath;
-    if (preset != null && preset.isNotEmpty) {
+    if (preset != null &&
+        preset.isNotEmpty &&
+        !isRemoteSidecarThumbPath(preset)) {
       if (mounted) setState(() => _thumbPath = preset);
       return;
     }
@@ -3658,6 +3705,20 @@ class _MediaCardState extends ConsumerState<_MediaCard> {
     if (cached != null) {
       if (mounted) setState(() => _thumbPath = cached);
       return;
+    }
+    final fetcher = widget.fetchSidecarBytes;
+    if (isRemoteSidecarThumbPath(preset) &&
+        fetcher != null &&
+        ref.read(appPreferencesProvider).preferRemoteSidecarThumbnails) {
+      final sidecarPath = await _thumbnailService.requestRemoteSidecarThumbnail(
+        widget.item,
+        fetcher,
+      );
+      if (sidecarPath != null) {
+        if (mounted) setState(() => _thumbPath = sidecarPath);
+        return;
+      }
+      if (!mounted) return;
     }
     final generated = await _thumbnailService.requestThumbnail(
       widget.item,
@@ -3862,6 +3923,7 @@ class _MediaListTile extends ConsumerStatefulWidget {
     required this.item,
     required this.formattedSize,
     required this.resolveUri,
+    this.fetchSidecarBytes,
     required this.selectionMode,
     required this.selected,
     required this.onTap,
@@ -3871,6 +3933,7 @@ class _MediaListTile extends ConsumerStatefulWidget {
   final MediaItem item;
   final String formattedSize;
   final Future<Uri?> Function() resolveUri;
+  final RemoteSidecarBytesFetcher? fetchSidecarBytes;
   final bool selectionMode;
   final bool selected;
   final VoidCallback onTap;
@@ -3917,7 +3980,9 @@ class _MediaListTileState extends ConsumerState<_MediaListTile> {
 
   Future<void> _loadThumbnail() async {
     final preset = widget.item.thumbnailPath;
-    if (preset != null && preset.isNotEmpty) {
+    if (preset != null &&
+        preset.isNotEmpty &&
+        !isRemoteSidecarThumbPath(preset)) {
       if (mounted) setState(() => _thumbPath = preset);
       return;
     }
@@ -3925,6 +3990,20 @@ class _MediaListTileState extends ConsumerState<_MediaListTile> {
     if (cached != null) {
       if (mounted) setState(() => _thumbPath = cached);
       return;
+    }
+    final fetcher = widget.fetchSidecarBytes;
+    if (isRemoteSidecarThumbPath(preset) &&
+        fetcher != null &&
+        ref.read(appPreferencesProvider).preferRemoteSidecarThumbnails) {
+      final sidecarPath = await _thumbnailService.requestRemoteSidecarThumbnail(
+        widget.item,
+        fetcher,
+      );
+      if (sidecarPath != null) {
+        if (mounted) setState(() => _thumbPath = sidecarPath);
+        return;
+      }
+      if (!mounted) return;
     }
     final generated = await _thumbnailService.requestThumbnail(
       widget.item,

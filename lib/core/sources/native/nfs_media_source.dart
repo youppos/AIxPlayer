@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../../metadata/nfo_parser.dart';
 import '../../models/media_item.dart';
 import '../../models/source_config.dart';
+import '../../thumbnails/remote_thumbnail_matcher.dart';
 import '../media_source.dart';
 import 'nfs_v3_client.dart';
 import 'random_access_byte_source.dart';
@@ -67,7 +68,7 @@ class NfsExtraConfig {
 /// streams, seeks, and caches NFS media smoothly across Android, iOS & Desktop.
 class NfsMediaSource
     with SequentialBatchTrash
-    implements MediaSource, ProgressiveScanMediaSource {
+    implements MediaSource, ProgressiveScanMediaSource, SidecarThumbnailReadable {
   NfsMediaSource({
     required this.config,
     required this.proxy,
@@ -213,7 +214,13 @@ class NfsMediaSource
     int maxDepth = 16,
     int maxItems = 50000,
     int batchSize = 60,
+    List<String>? previewFolderNames,
   }) async {
+    final effectivePreviewFolders = previewFolderNames ??
+        parseRemoteThumbnailFolderNames(kDefaultRemoteThumbnailFolders);
+    final collectSidecars =
+        previewFolderNames == null || effectivePreviewFolders.isNotEmpty;
+    final sidecarIndex = RemoteThumbnailIndex();
     lastScanErrors.clear();
     lastScanReachedLimit = false;
     _fileCache.clear();
@@ -318,9 +325,12 @@ class NfsMediaSource
       final subDirs = <NfsDirEntry>[];
 
       for (final entry in entries) {
-        if (entry.name.startsWith('.')) continue;
         final attr = entry.attr;
         if (attr == null) continue;
+        final allowPreviewHiddenDir = collectSidecars &&
+            attr.isDirectory &&
+            isConfiguredPreviewFolderName(entry.name, effectivePreviewFolders);
+        if (!allowPreviewHiddenDir && entry.name.startsWith('.')) continue;
         if (attr.isDirectory) {
           if (isIgnoredNasSystemFolderName(entry.name)) continue;
           subDirs.add(entry);
@@ -336,11 +346,19 @@ class NfsMediaSource
           break;
         }
         final ext = p.extension(entry.name).toLowerCase();
+        final rel =
+            task.prefix.isEmpty ? entry.name : '${task.prefix}/${entry.name}';
+        final attr = entry.attr!;
+        if (collectSidecars && kSupportedThumbnailImageExtensions.contains(ext)) {
+          if (entry.fileHandle != null) {
+            _fileCache[rel] = (fh: entry.fileHandle!, size: attr.size);
+          }
+          sidecarIndex.addImage(relativePath: rel, remoteRef: rel);
+          continue;
+        }
         if (!kSupportedVideoExtensions.contains(ext)) continue;
 
-        final rel = task.prefix.isEmpty ? entry.name : '${task.prefix}/${entry.name}';
         final uri = _buildItemUri(rel);
-        final attr = entry.attr!;
         if (entry.fileHandle != null) {
           _fileCache[rel] = (fh: entry.fileHandle!, size: attr.size);
         }
@@ -402,8 +420,47 @@ class NfsMediaSource
     if (batchFlushChain != null) {
       await batchFlushChain;
     }
+    var finalResults = results;
+    if (collectSidecars && !sidecarIndex.isEmpty && results.isNotEmpty) {
+      final attached = sidecarIndex.attachToItems(
+        results,
+        previewFolderNames: effectivePreviewFolders,
+      );
+      if (attached.updated.isNotEmpty) {
+        if (onBatch != null) {
+          await onBatch(attached.updated);
+        }
+        finalResults = attached.all;
+      }
+    }
     emitProgress('', force: true);
-    return results;
+    return finalResults;
+  }
+
+  @override
+  Future<Uint8List?> readSidecarThumbnailBytes(
+    String remoteRef, {
+    int maxBytes = 10 * 1024 * 1024,
+  }) async {
+    try {
+      final source = await openByteSource(remoteRef)
+          .timeout(const Duration(seconds: 10));
+      if (source == null) return null;
+      final totalLength =
+          await source.getLength().timeout(const Duration(seconds: 10));
+      if (totalLength <= 0 || totalLength > maxBytes) return null;
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in source
+          .openRange(0, totalLength)
+          .timeout(const Duration(seconds: 10))) {
+        builder.add(chunk);
+        if (builder.length > maxBytes) return null;
+      }
+      final bytes = builder.takeBytes();
+      return bytes.isEmpty ? null : bytes;
+    } catch (_) {
+      return null;
+    }
   }
 
   @override

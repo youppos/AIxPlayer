@@ -4,17 +4,24 @@ import '../models/media_item.dart';
 import '../player/video_engine.dart';
 
 typedef ThumbnailUriResolver = Future<Uri?> Function(MediaItem item);
+typedef RemoteSidecarBytesFetcher = Future<Uint8List?> Function();
 
 /// Web no-op [ThumbnailService] avoiding `dart:io` filesystem dependencies.
 class ThumbnailService {
   ThumbnailService({
     required VideoEngine engine,
-    this.maxCacheBytes = 500 * 1024 * 1024,
+    this.maxCacheBytes = 1024 * 1024 * 1024,
     this.interJobDelay = const Duration(milliseconds: 300),
+    this.maxSidecarConcurrency = 3,
   });
 
-  final int maxCacheBytes;
+  int maxCacheBytes;
   final Duration interJobDelay;
+  final int maxSidecarConcurrency;
+
+  void setMaxCacheBytes(int bytes) {
+    if (bytes > 0) maxCacheBytes = bytes;
+  }
 
   void clearFailureCache() {}
 
@@ -27,6 +34,13 @@ class ThumbnailService {
     MediaItem item,
     VideoPlayerHandle player,
   ) async =>
+      null;
+
+  Future<String?> requestRemoteSidecarThumbnail(
+    MediaItem item,
+    RemoteSidecarBytesFetcher fetchBytes, {
+    Duration debounce = const Duration(milliseconds: 100),
+  }) async =>
       null;
 
   Future<String?> requestThumbnail(

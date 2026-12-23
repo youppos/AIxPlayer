@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 
 import '../../models/media_item.dart';
 import '../../models/source_config.dart';
+import '../../thumbnails/remote_thumbnail_matcher.dart';
 import '../media_source.dart';
 
 /// Snapshot reported periodically while scanning a large WebDAV library.
@@ -30,7 +31,9 @@ class WebDavScanProgress {
 
 /// WebDAV media source supporting `PROPFIND` directory discovery and
 /// Basic-authenticated HTTP Range streaming.
-class WebDavMediaSource with SequentialBatchTrash implements MediaSource {
+class WebDavMediaSource
+    with SequentialBatchTrash
+    implements MediaSource, SidecarThumbnailReadable {
   WebDavMediaSource(
     this.config, {
     this.password = '',
@@ -132,7 +135,13 @@ class WebDavMediaSource with SequentialBatchTrash implements MediaSource {
     Future<void> Function(List<MediaItem> batch)? onBatch,
     bool Function()? isCancelled,
     int batchSize = 200,
+    List<String>? previewFolderNames,
   }) async {
+    final effectivePreviewFolders = previewFolderNames ??
+        parseRemoteThumbnailFolderNames(kDefaultRemoteThumbnailFolders);
+    final collectSidecars =
+        previewFolderNames == null || effectivePreviewFolders.isNotEmpty;
+    final sidecarIndex = RemoteThumbnailIndex();
     lastScanErrors.clear();
     final root = _buildRootUri();
     final results = <MediaItem>[];
@@ -283,9 +292,16 @@ class WebDavMediaSource with SequentialBatchTrash implements MediaSource {
         }
 
         final ext = p.extension(entry.uri.path).toLowerCase();
+        final rel = _relativePathFrom(root.path, entry.uri.path);
+        if (collectSidecars && kSupportedThumbnailImageExtensions.contains(ext)) {
+          sidecarIndex.addImage(
+            relativePath: rel,
+            remoteRef: entry.uri.toString(),
+          );
+          continue;
+        }
         if (!kSupportedVideoExtensions.contains(ext)) continue;
 
-        final rel = _relativePathFrom(root.path, entry.uri.path);
         final title =
             _safeDecodeComponent(p.basenameWithoutExtension(entry.uri.path));
         final item = MediaItem(
@@ -344,7 +360,42 @@ class WebDavMediaSource with SequentialBatchTrash implements MediaSource {
     if (rootError != null) {
       throw rootError!;
     }
+    if (collectSidecars && !sidecarIndex.isEmpty && results.isNotEmpty) {
+      final attached = sidecarIndex.attachToItems(
+        results,
+        previewFolderNames: effectivePreviewFolders,
+      );
+      if (attached.updated.isNotEmpty) {
+        if (onBatch != null) {
+          await onBatch(attached.updated);
+        }
+        return attached.all;
+      }
+    }
     return results;
+  }
+
+  @override
+  Future<Uint8List?> readSidecarThumbnailBytes(
+    String remoteRef, {
+    int maxBytes = 10 * 1024 * 1024,
+  }) async {
+    final uri = Uri.tryParse(remoteRef);
+    if (uri == null || (!uri.isScheme('http') && !uri.isScheme('https'))) {
+      return null;
+    }
+    try {
+      final resp = await _http
+          .get(uri, headers: _authHeaders)
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode < 200 || resp.statusCode >= 300) return null;
+      if (resp.bodyBytes.isEmpty || resp.bodyBytes.length > maxBytes) {
+        return null;
+      }
+      return resp.bodyBytes;
+    } catch (_) {
+      return null;
+    }
   }
 
   @override

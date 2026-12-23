@@ -6,6 +6,7 @@ import '../../core/models/media_item.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_themes.dart';
 import '../../core/thumbnails/local_thumbnail_image.dart';
+import '../../core/thumbnails/remote_thumbnail_matcher.dart';
 import '../../core/ui/quick_snackbar.dart';
 
 /// Interactive AI semantic search sheet supporting cross-library search
@@ -448,7 +449,8 @@ class _AiSearchResultTile extends StatelessWidget {
                   width: 72,
                   height: 54,
                   child: item.thumbnailPath != null &&
-                          item.thumbnailPath!.isNotEmpty
+                          item.thumbnailPath!.isNotEmpty &&
+                          !isRemoteSidecarThumbPath(item.thumbnailPath)
                       ? buildLocalThumbnailImage(
                           item.thumbnailPath!,
                           fit: BoxFit.cover,

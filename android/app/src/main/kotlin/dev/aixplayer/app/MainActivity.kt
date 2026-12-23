@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -167,6 +168,20 @@ class MainActivity : FlutterFragmentActivity() {
                             val ok = extractLocalThumbnail(videoPath, outputPath)
                             runOnUiThread { result.success(ok) }
                         }.start()
+                    }
+                    "resizeImageToJpeg" -> {
+                        val bytes = call.argument<ByteArray>("bytes")
+                        val outputPath = call.argument<String>("outputPath") ?: ""
+                        val maxDim = call.argument<Int>("maxDim") ?: 480
+                        val quality = call.argument<Int>("quality") ?: 82
+                        if (bytes == null || bytes.isEmpty() || outputPath.isEmpty()) {
+                            result.success(false)
+                        } else {
+                            Thread {
+                                val ok = resizeImageToJpeg(bytes, outputPath, maxDim, quality)
+                                runOnUiThread { result.success(ok) }
+                            }.start()
+                        }
                     }
                     "getAppVersion" -> {
                         try {
@@ -923,6 +938,58 @@ class MainActivity : FlutterFragmentActivity() {
             return outFile.exists() && outFile.length() > 0
         } catch (_: Exception) {
             return false
+        }
+    }
+
+    private fun resizeImageToJpeg(
+        bytes: ByteArray,
+        outputPath: String,
+        maxDim: Int,
+        quality: Int,
+    ): Boolean {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            if (srcW <= 0 || srcH <= 0) return false
+
+            var sampleSize = 1
+            val targetMax = maxOf(64, maxDim)
+            while ((srcW / (sampleSize * 2)) >= targetMax ||
+                (srcH / (sampleSize * 2)) >= targetMax
+            ) {
+                sampleSize *= 2
+            }
+
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                ?: return false
+            val scaled = if (decoded.width > targetMax || decoded.height > targetMax) {
+                val ratio = minOf(
+                    targetMax.toFloat() / decoded.width,
+                    targetMax.toFloat() / decoded.height,
+                )
+                val targetW = maxOf(1, (decoded.width * ratio).toInt())
+                val targetH = maxOf(1, (decoded.height * ratio).toInt())
+                Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
+            } else {
+                decoded
+            }
+
+            val outFile = File(outputPath)
+            outFile.parentFile?.mkdirs()
+            FileOutputStream(outFile).use { fos ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(50, 95), fos)
+            }
+            if (scaled !== decoded) scaled.recycle()
+            decoded.recycle()
+            outFile.exists() && outFile.length() > 0
+        } catch (_: Exception) {
+            false
         }
     }
 

@@ -31,6 +31,7 @@ import 'package:smb_connect/src/smb_constants.dart';
 import '../../metadata/nfo_parser.dart';
 import '../../models/media_item.dart';
 import '../../models/source_config.dart';
+import '../../thumbnails/remote_thumbnail_matcher.dart';
 import '../media_source.dart';
 import 'fast_smb_transport.dart';
 import 'random_access_byte_source.dart';
@@ -71,7 +72,7 @@ String extractSmbErrorMessage(Object error) {
 /// [SmbStreamProxy] so `media_kit` streams and seeks smoothly on Android & iOS.
 class SmbMediaSource
     with SequentialBatchTrash
-    implements MediaSource, ProgressiveScanMediaSource {
+    implements MediaSource, ProgressiveScanMediaSource, SidecarThumbnailReadable {
   SmbMediaSource({
     required this.config,
     required this.password,
@@ -393,7 +394,13 @@ class SmbMediaSource
     int maxDepth = 16,
     int maxItems = 50000,
     int batchSize = 60,
+    List<String>? previewFolderNames,
   }) async {
+    final effectivePreviewFolders = previewFolderNames ??
+        parseRemoteThumbnailFolderNames(kDefaultRemoteThumbnailFolders);
+    final collectSidecars =
+        previewFolderNames == null || effectivePreviewFolders.isNotEmpty;
+    final sidecarIndex = RemoteThumbnailIndex();
     lastScanErrors.clear();
     lastScanReachedLimit = false;
     _fileCache.clear();
@@ -571,7 +578,13 @@ class SmbMediaSource
       final subDirs = <SmbFile>[];
 
       for (final entry in entries) {
-        if (entry.name.startsWith('.') || entry.isHidden()) continue;
+        final allowPreviewHiddenDir = collectSidecars &&
+            entry.isDirectory() &&
+            isConfiguredPreviewFolderName(entry.name, effectivePreviewFolders);
+        if (!allowPreviewHiddenDir &&
+            (entry.name.startsWith('.') || entry.isHidden())) {
+          continue;
+        }
         if (entry.isDirectory()) {
           if (isIgnoredNasSystemFolderName(entry.name)) continue;
           subDirs.add(entry);
@@ -587,8 +600,14 @@ class SmbMediaSource
           break;
         }
         final ext = p.extension(entry.name).toLowerCase();
+        final rel =
+            task.prefix.isEmpty ? entry.name : '${task.prefix}/${entry.name}';
+        if (collectSidecars && kSupportedThumbnailImageExtensions.contains(ext)) {
+          _fileCache[entry.path] = entry;
+          sidecarIndex.addImage(relativePath: rel, remoteRef: entry.path);
+          continue;
+        }
         if (!kSupportedVideoExtensions.contains(ext)) continue;
-        final rel = task.prefix.isEmpty ? entry.name : '${task.prefix}/${entry.name}';
         _fileCache[entry.path] = entry;
 
         var title = p.basenameWithoutExtension(entry.name);
@@ -652,8 +671,53 @@ class SmbMediaSource
     if (batchFlushChain != null) {
       await batchFlushChain;
     }
+    var finalResults = results;
+    if (collectSidecars && !sidecarIndex.isEmpty && results.isNotEmpty) {
+      final attached = sidecarIndex.attachToItems(
+        results,
+        previewFolderNames: effectivePreviewFolders,
+      );
+      if (attached.updated.isNotEmpty) {
+        if (onBatch != null) {
+          await onBatch(attached.updated);
+        }
+        finalResults = attached.all;
+      }
+    }
     emitProgress('', force: true);
-    return results;
+    return finalResults;
+  }
+
+  @override
+  Future<Uint8List?> readSidecarThumbnailBytes(
+    String remoteRef, {
+    int maxBytes = 10 * 1024 * 1024,
+  }) async {
+    try {
+      return await _withReconnectRetry((conn) async {
+        final smbPath =
+            remoteRef.startsWith('/') ? remoteRef : _fullSmbPath(remoteRef);
+        final cached = _fileCache[smbPath];
+        final smbFile = (cached != null && cached.isExists && cached.isFile())
+            ? cached
+            : await conn.file(smbPath).timeout(const Duration(seconds: 10));
+        if (!smbFile.isExists || !smbFile.isFile()) return null;
+        if (smbFile.size <= 0 || smbFile.size > maxBytes) return null;
+        _fileCache[smbPath] = smbFile;
+        final stream = await conn
+            .openRead(smbFile, 0, smbFile.size)
+            .timeout(const Duration(seconds: 10));
+        final builder = BytesBuilder(copy: false);
+        await for (final chunk in stream.timeout(const Duration(seconds: 10))) {
+          builder.add(chunk);
+          if (builder.length > maxBytes) return null;
+        }
+        final bytes = builder.takeBytes();
+        return bytes.isEmpty ? null : bytes;
+      });
+    } catch (_) {
+      return null;
+    }
   }
 
   @override

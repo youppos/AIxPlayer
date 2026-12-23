@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
@@ -124,6 +125,16 @@ abstract interface class ProgressiveScanMediaSource {
     int maxDepth = 16,
     int maxItems = 50000,
     int batchSize = 60,
+    List<String>? previewFolderNames,
+  });
+}
+
+/// Optional capability interface for remote [MediaSource] backends that can
+/// download pre-generated sidecar thumbnail images directly.
+abstract interface class SidecarThumbnailReadable {
+  Future<Uint8List?> readSidecarThumbnailBytes(
+    String remoteRef, {
+    int maxBytes = 10 * 1024 * 1024,
   });
 }
 
