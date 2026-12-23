@@ -30,6 +30,7 @@ class AddSourceDialog extends StatefulWidget {
     this.defaultType = MediaSourceType.local,
     this.lockType = false,
     this.onTestSmbConnection,
+    this.onListSmbShares,
   });
 
   final SourceConfig? initialConfig;
@@ -37,6 +38,8 @@ class AddSourceDialog extends StatefulWidget {
   final bool lockType;
   final Future<String?> Function(SourceConfig config, String password)?
       onTestSmbConnection;
+  final Future<List<String>> Function(SourceConfig config, String password)?
+      onListSmbShares;
 
   @override
   State<AddSourceDialog> createState() => _AddSourceDialogState();
@@ -55,36 +58,156 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
   late final TextEditingController _refererCtrl;
   String _feedFormat = 'auto';
   bool _testing = false;
+  bool _browsingShares = false;
   String? _testStatus;
   bool _testSuccess = false;
 
   bool get _isEditing => widget.initialConfig != null;
 
+  List<String> get _parsedShares =>
+      SourceConfig.parseSmbShareInput(_shareCtrl.text);
+
+  InputDecoration _fieldDecoration({
+    required String labelText,
+    String? hintText,
+    String? helperText,
+    int? helperMaxLines,
+    bool enabled = true,
+  }) {
+    return InputDecoration(
+      labelText: labelText,
+      hintText: hintText,
+      helperText: helperText,
+      helperMaxLines: helperMaxLines,
+      enabled: enabled,
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      labelStyle: const TextStyle(fontSize: 13),
+      hintStyle: const TextStyle(fontSize: 13),
+      helperStyle: const TextStyle(fontSize: 11.5),
+      border: const OutlineInputBorder(),
+    );
+  }
+
+  Future<bool> _browseSmbShares() async {
+    final host = _hostCtrl.text.trim();
+    if (host.isEmpty || widget.onListSmbShares == null) {
+      setState(() {
+        _testStatus = '请先填写主机 / IP 地址';
+        _testSuccess = false;
+      });
+      return false;
+    }
+    setState(() {
+      _browsingShares = true;
+      _testStatus = '正在获取共享文件夹列表…';
+      _testSuccess = false;
+    });
+    final cfg = SourceConfig(
+      id: widget.initialConfig?.id ?? 'test_smb',
+      name: host,
+      type: MediaSourceType.smb,
+      host: host,
+      port: int.tryParse(_portCtrl.text.trim()) ?? 445,
+      shareName: _shareCtrl.text.trim(),
+      rootPath: '',
+      username: _userCtrl.text.trim(),
+      domain: _domainCtrl.text.trim(),
+    );
+    try {
+      final shares = await widget.onListSmbShares!(cfg, _passCtrl.text);
+      if (!mounted) return false;
+      if (shares.isEmpty) {
+        setState(() {
+          _browsingShares = false;
+          _testSuccess = false;
+          _testStatus = '连接成功，但未发现可见共享文件夹，请手动输入或检查账号权限';
+        });
+        return false;
+      }
+      setState(() {
+        _browsingShares = false;
+        _testSuccess = true;
+        _testStatus = '发现 ${shares.length} 个共享文件夹，请勾选';
+      });
+      final initialSelected = _parsedShares.toSet();
+      final picked = await showDialog<List<String>>(
+        context: context,
+        builder: (_) => _SmbShareMultiSelectDialog(
+          host: host,
+          availableShares: shares,
+          initialSelected: initialSelected,
+        ),
+      );
+      if (!mounted || picked == null || picked.isEmpty) return false;
+      setState(() {
+        _shareCtrl.text = picked.join(', ');
+        if (_nameCtrl.text.trim().isEmpty) {
+          _nameCtrl.text = picked.length == 1
+              ? '$host/${picked.first}'
+              : '$host (${picked.length}个共享)';
+        }
+        _testSuccess = true;
+        _testStatus = picked.length == 1
+            ? '已选择共享：${picked.first}'
+            : '已选择 ${picked.length} 个共享：${picked.join(', ')}';
+      });
+      return true;
+    } catch (e) {
+      if (!mounted) return false;
+      setState(() {
+        _browsingShares = false;
+        _testSuccess = false;
+        _testStatus = '获取共享列表失败：${formatSmbErrorMessage(e)}';
+      });
+      return false;
+    }
+  }
+
   Future<void> _runConnectionTest() async {
     final host = _hostCtrl.text.trim();
-    final share = _shareCtrl.text.trim();
-    if (host.isEmpty || share.isEmpty || widget.onTestSmbConnection == null) {
+    if (host.isEmpty || widget.onTestSmbConnection == null) {
       setState(() {
-        _testStatus = '请先填写主机地址和共享名';
+        _testStatus = '请先填写主机地址并选择共享文件夹';
         _testSuccess = false;
       });
       return;
+    }
+    var shares = _parsedShares;
+    if (shares.isEmpty) {
+      if (widget.onListSmbShares != null) {
+        final ok = await _browseSmbShares();
+        if (!mounted || !ok) return;
+        shares = _parsedShares;
+      }
+      if (shares.isEmpty) {
+        setState(() {
+          _testStatus = '请先填写主机地址并选择共享文件夹';
+          _testSuccess = false;
+        });
+        return;
+      }
     }
     setState(() {
       _testing = true;
       _testStatus = '正在测试连接…';
       _testSuccess = false;
     });
+    final shareText = shares.join(', ');
     final cfg = SourceConfig(
       id: widget.initialConfig?.id ?? 'test_smb',
-      name: _nameCtrl.text.trim().isEmpty ? '$host/$share' : _nameCtrl.text.trim(),
+      name: _nameCtrl.text.trim().isEmpty ? '$host/$shareText' : _nameCtrl.text.trim(),
       type: MediaSourceType.smb,
       host: host,
       port: int.tryParse(_portCtrl.text.trim()) ?? 445,
-      shareName: share,
-      rootPath: _pathCtrl.text.trim(),
+      shareName: shareText,
+      rootPath: shares.length > 1 ? '' : _pathCtrl.text.trim(),
       username: _userCtrl.text.trim(),
       domain: _domainCtrl.text.trim(),
+      extraConfigJson: SourceConfig.encodeSmbSharesExtraJson(
+        shares,
+        existingExtraJson: widget.initialConfig?.extraConfigJson ?? '',
+      ),
     );
     final error = await widget.onTestSmbConnection!(cfg, _passCtrl.text);
     if (!mounted) return;
@@ -188,7 +311,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
     return raw;
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     final existing = widget.initialConfig;
     final sourceId = existing?.id ?? 'src_${DateTime.now().millisecondsSinceEpoch}';
     final createdAt = existing?.createdAt ?? DateTime.now();
@@ -258,9 +381,33 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
     }
 
     final host = _hostCtrl.text.trim();
-    final share = _shareCtrl.text.trim();
-    if (host.isEmpty || share.isEmpty) return;
-    final name = _nameCtrl.text.trim().isEmpty ? '$host/$share' : _nameCtrl.text.trim();
+    if (host.isEmpty) {
+      setState(() {
+        _testStatus = '请先填写主机 / IP 地址';
+        _testSuccess = false;
+      });
+      return;
+    }
+    var shares = _parsedShares;
+    if (shares.isEmpty) {
+      if (widget.onListSmbShares != null) {
+        final picked = await _browseSmbShares();
+        if (!mounted || !picked) return;
+        shares = _parsedShares;
+      }
+      if (shares.isEmpty) {
+        setState(() {
+          _testStatus = '请先填写或勾选共享文件夹';
+          _testSuccess = false;
+        });
+        return;
+      }
+    }
+    final shareText = shares.join(', ');
+    final defaultName = shares.length == 1
+        ? '$host/${shares.first}'
+        : '$host (${shares.length}个共享)';
+    final name = _nameCtrl.text.trim().isEmpty ? defaultName : _nameCtrl.text.trim();
     final port = int.tryParse(_portCtrl.text.trim()) ?? 445;
     final enteredPass = _passCtrl.text;
     Navigator.of(context).pop(
@@ -271,10 +418,14 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
           type: MediaSourceType.smb,
           host: host,
           port: port,
-          shareName: share,
-          rootPath: _pathCtrl.text.trim(),
+          shareName: shareText,
+          rootPath: shares.length > 1 ? '' : _pathCtrl.text.trim(),
           username: _userCtrl.text.trim(),
           domain: _domainCtrl.text.trim(),
+          extraConfigJson: SourceConfig.encodeSmbSharesExtraJson(
+            shares,
+            existingExtraJson: existing?.extraConfigJson ?? '',
+          ),
           createdAt: createdAt,
         ),
         password: _isEditing && enteredPass.isEmpty ? null : enteredPass,
@@ -309,7 +460,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                     ButtonSegment(
                       value: MediaSourceType.smb,
                       icon: Icon(Icons.dns_outlined),
-                      label: Text('SMB / NAS'),
+                      label: Text('SMB'),
                     ),
                   ],
                   selected: {_type},
@@ -318,80 +469,70 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                 const SizedBox(height: 16),
               ],
               if (_type != MediaSourceType.local && !_isEditing) ...[
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    ChoiceChip(
-                      label: const Text('SMB / NAS'),
-                      selected: _type == MediaSourceType.smb,
-                      onSelected: (_) => setState(() => _type = MediaSourceType.smb),
+                DropdownButtonFormField<MediaSourceType>(
+                  key: ValueKey('add_source_protocol_dropdown_$_type'),
+                  initialValue: _type,
+                  isExpanded: true,
+                  decoration: _fieldDecoration(labelText: '协议类型'),
+                  items: const [
+                    DropdownMenuItem(
+                      value: MediaSourceType.smb,
+                      child: Text('SMB'),
                     ),
-                    ChoiceChip(
-                      label: const Text('WebDAV'),
-                      selected: _type == MediaSourceType.webdav,
-                      onSelected: (_) => setState(() => _type = MediaSourceType.webdav),
+                    DropdownMenuItem(
+                      value: MediaSourceType.webdav,
+                      child: Text('WebDAV'),
                     ),
-                    ChoiceChip(
-                      label: const Text('M3U/JSON 订阅'),
-                      selected: _type == MediaSourceType.remoteFeed,
-                      onSelected: (_) =>
-                          setState(() => _type = MediaSourceType.remoteFeed),
+                    DropdownMenuItem(
+                      value: MediaSourceType.remoteFeed,
+                      child: Text('M3U / JSON 订阅'),
                     ),
                   ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _type = v);
+                  },
                 ),
                 const SizedBox(height: 12),
               ],
               TextField(
                 controller: _nameCtrl,
-                decoration: const InputDecoration(
-                  labelText: '显示名称（可选）',
-                  border: OutlineInputBorder(),
-                ),
+                decoration: _fieldDecoration(labelText: '显示名称（可选）'),
               ),
               const SizedBox(height: 12),
               if (_type == MediaSourceType.webdav) ...[
                 TextField(
                   controller: _pathCtrl,
-                  decoration: const InputDecoration(
+                  decoration: _fieldDecoration(
                     labelText: 'WebDAV 地址',
                     hintText: 'https://pan.example.com/dav',
-                    border: OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _userCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '用户名（可选）',
-                    border: OutlineInputBorder(),
-                  ),
+                  decoration: _fieldDecoration(labelText: '用户名（可选）'),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _passCtrl,
                   obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: _isEditing ? '密码（留空保留原密码）' : '密码（可选）',
-                    border: const OutlineInputBorder(),
+                  decoration: _fieldDecoration(
+                    labelText: _isEditing ? '密码（留空保留）' : '密码（可选）',
                   ),
                 ),
               ] else if (_type == MediaSourceType.remoteFeed) ...[
                 TextField(
                   controller: _pathCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '订阅 URL (M3U / JSON API)',
+                  decoration: _fieldDecoration(
+                    labelText: '订阅 URL',
                     hintText: 'https://example.com/feed.m3u',
-                    border: OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   initialValue: _feedFormat,
-                  decoration: const InputDecoration(
-                    labelText: '订阅格式',
-                    border: OutlineInputBorder(),
-                  ),
+                  isExpanded: true,
+                  decoration: _fieldDecoration(labelText: '订阅格式'),
                   items: const [
                     DropdownMenuItem(value: 'auto', child: Text('自动识别 (M3U/JSON)')),
                     DropdownMenuItem(value: 'm3u', child: Text('M3U / M3U8 列表')),
@@ -404,10 +545,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: _refererCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Referer 请求头（可选）',
-                    border: OutlineInputBorder(),
-                  ),
+                  decoration: _fieldDecoration(labelText: 'Referer（可选）'),
                 ),
               ] else if (_type == MediaSourceType.local) ...[
                 Wrap(
@@ -480,46 +618,82 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                 Row(
                   children: [
                     Expanded(
-                      flex: 3,
                       child: TextField(
                         controller: _hostCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'NAS / 电脑 IP 或主机名 *',
+                        decoration: _fieldDecoration(
+                          labelText: '主机 / IP 地址 *',
                           hintText: '192.168.1.100',
-                          border: OutlineInputBorder(),
                         ),
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Expanded(
+                    SizedBox(
+                      width: 86,
                       child: TextField(
                         controller: _portCtrl,
                         keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: '端口',
-                          border: OutlineInputBorder(),
-                        ),
+                        decoration: _fieldDecoration(labelText: '端口'),
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 12),
-                TextField(
-                  controller: _shareCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '共享名 (Share Name) *',
-                    hintText: 'movies',
-                    helperText: '填文件管理器里看到的共享文件夹名，勿含 /',
-                    border: OutlineInputBorder(),
-                  ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _shareCtrl,
+                        onChanged: (_) => setState(() {}),
+                        decoration: _fieldDecoration(
+                          labelText: '共享文件夹 *',
+                          hintText: 'movies 或点右侧多选',
+                          helperText: '点「浏览」可勾选多个共享，勿含 /',
+                          helperMaxLines: 2,
+                        ),
+                      ),
+                    ),
+                    if (widget.onListSmbShares != null) ...[
+                      const SizedBox(width: 8),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: FilledButton.tonalIcon(
+                          key: const Key('add_source_browse_smb_shares'),
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 11,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed:
+                              _browsingShares ? null : _browseSmbShares,
+                          icon: _browsingShares
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.folder_shared_outlined, size: 17),
+                          label: const Text('浏览'),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _pathCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '子目录路径（可选，默认共享根目录）',
-                    hintText: '/collection',
-                    border: OutlineInputBorder(),
+                  enabled: _parsedShares.length <= 1,
+                  decoration: _fieldDecoration(
+                    labelText: '子目录（可选）',
+                    hintText: '/movies',
+                    helperText: _parsedShares.length > 1
+                        ? '多共享模式下默认扫描各共享根目录'
+                        : null,
+                    enabled: _parsedShares.length <= 1,
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -528,10 +702,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                     Expanded(
                       child: TextField(
                         controller: _userCtrl,
-                        decoration: const InputDecoration(
-                          labelText: '用户名（匿名留空）',
-                          border: OutlineInputBorder(),
-                        ),
+                        decoration: _fieldDecoration(labelText: '用户名（可选）'),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -539,10 +710,8 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                       child: TextField(
                         controller: _passCtrl,
                         obscureText: true,
-                        decoration: InputDecoration(
-                          labelText: _isEditing ? '密码（留空不修改）' : '密码（加密存储）',
-                          hintText: _isEditing ? '留空则保留原密码' : null,
-                          border: const OutlineInputBorder(),
+                        decoration: _fieldDecoration(
+                          labelText: _isEditing ? '密码（留空保留）' : '密码（可选）',
                         ),
                       ),
                     ),
@@ -551,17 +720,14 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: _domainCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '工作组 / 域（可选）',
-                    border: OutlineInputBorder(),
-                  ),
+                  decoration: _fieldDecoration(labelText: '工作组 / 域（可选）'),
                 ),
                 if (_testStatus != null) ...[
                   const SizedBox(height: 10),
                   Text(
                     _testStatus!,
                     style: TextStyle(
-                      fontSize: 12.5,
+                      fontSize: 12,
                       color: _testSuccess
                           ? Colors.green
                           : Theme.of(context).colorScheme.error,
@@ -592,8 +758,143 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
           child: const Text('取消'),
         ),
         FilledButton(
-          onPressed: _submit,
+          onPressed: _browsingShares ? null : _submit,
           child: const Text('保存并扫描'),
+        ),
+      ],
+    );
+  }
+}
+
+class _SmbShareMultiSelectDialog extends StatefulWidget {
+  const _SmbShareMultiSelectDialog({
+    required this.host,
+    required this.availableShares,
+    required this.initialSelected,
+  });
+
+  final String host;
+  final List<String> availableShares;
+  final Set<String> initialSelected;
+
+  @override
+  State<_SmbShareMultiSelectDialog> createState() =>
+      _SmbShareMultiSelectDialogState();
+}
+
+class _SmbShareMultiSelectDialogState extends State<_SmbShareMultiSelectDialog> {
+  late final Set<String> _selected;
+
+  @override
+  void initState() {
+    super.initState();
+    final matched = widget.availableShares
+        .where(widget.initialSelected.contains)
+        .toSet();
+    if (matched.isNotEmpty) {
+      _selected = matched;
+    } else if (widget.availableShares.length == 1) {
+      _selected = {widget.availableShares.first};
+    } else {
+      _selected = <String>{};
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final allSelected = _selected.length == widget.availableShares.length;
+    return AlertDialog(
+      title: Text(
+        '选择共享文件夹 (${widget.host})',
+        style: const TextStyle(fontSize: 18),
+      ),
+      content: SizedBox(
+        width: 360,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Text(
+                  '已选 ${_selected.length} / ${widget.availableShares.length}',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const Spacer(),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      if (allSelected) {
+                        _selected.clear();
+                      } else {
+                        _selected.addAll(widget.availableShares);
+                      }
+                    });
+                  },
+                  child: Text(allSelected ? '清空' : '全选'),
+                ),
+              ],
+            ),
+            const Divider(height: 1),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: widget.availableShares.length,
+                itemBuilder: (context, index) {
+                  final share = widget.availableShares[index];
+                  final checked = _selected.contains(share);
+                  return CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    secondary: const Icon(
+                      Icons.folder_shared_outlined,
+                      size: 20,
+                    ),
+                    title: Text(
+                      share,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    value: checked,
+                    onChanged: (v) {
+                      setState(() {
+                        if (v == true) {
+                          _selected.add(share);
+                        } else {
+                          _selected.remove(share);
+                        }
+                      });
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _selected.isEmpty
+              ? null
+              : () {
+                  final ordered = widget.availableShares
+                      .where(_selected.contains)
+                      .toList();
+                  Navigator.of(context).pop(ordered);
+                },
+          child: Text('确定 (${_selected.length})'),
         ),
       ],
     );

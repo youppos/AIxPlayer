@@ -71,8 +71,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   bool _notifiedOfflineThisSession = false;
   bool _offlineBannerDismissed = false;
   int _networkCheckGeneration = 0;
-  WebDavScanProgress? _webDavScanProgress;
-  bool _cancelWebDavScan = false;
+  NetworkScanProgress? _networkScanProgress;
+  bool _cancelNetworkScan = false;
   bool get _iosLocal => widget.scope == LibraryScope.local &&
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
   final Set<String> _selectedItemIds = {};
@@ -649,6 +649,18 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     return ref.read(mediaSourceRegistryProvider).testSmbConnection(cfg, pwd);
   }
 
+  Future<List<String>> _listSmbShares(
+    SourceConfig cfg,
+    String enteredPassword,
+  ) async {
+    var pwd = enteredPassword;
+    if (pwd.isEmpty && cfg.id != 'test_smb') {
+      pwd = await ref.read(credentialVaultProvider).readSourcePassword(cfg.id) ??
+          '';
+    }
+    return ref.read(mediaSourceRegistryProvider).listSmbShares(cfg, pwd);
+  }
+
   Future<void> _addSource() async {
     final result = await showDialog<AddSourceResult>(
       context: context,
@@ -656,6 +668,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         defaultType: _scopedSourceType,
         lockType: true,
         onTestSmbConnection: _testSmbConnection,
+        onListSmbShares: _listSmbShares,
       ),
     );
     if (result == null) return;
@@ -676,6 +689,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       builder: (_) => AddSourceDialog(
         initialConfig: config,
         onTestSmbConnection: _testSmbConnection,
+        onListSmbShares: _listSmbShares,
       ),
     );
     if (result == null) return;
@@ -842,14 +856,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final source =
         await ref.read(mediaSourceRegistryProvider).getOrCreate(config);
     final isWebDav = source is WebDavMediaSource;
+    final isProgressive = source is ProgressiveScanMediaSource;
     setState(() {
-      if (isWebDav) {
-        _cancelWebDavScan = false;
-        _webDavScanProgress = const WebDavScanProgress(
+      if (isWebDav || isProgressive) {
+        _cancelNetworkScan = false;
+        _networkScanProgress = NetworkScanProgress(
+          protocolLabel: isWebDav ? 'WebDAV' : 'SMB',
           scannedDirs: 0,
           discoveredVideos: 0,
           skippedDirs: 0,
-          concurrency: 3,
+          concurrency: isWebDav ? 3 : 1,
           currentDir: '/',
         );
       } else {
@@ -861,10 +877,19 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       final List<MediaItem> discovered;
       if (source is WebDavMediaSource) {
         discovered = await source.scanMediaWithProgress(
-          isCancelled: () => _cancelWebDavScan || !mounted,
+          isCancelled: () => _cancelNetworkScan || !mounted,
           onProgress: (progress) {
             if (!mounted) return;
-            setState(() => _webDavScanProgress = progress);
+            setState(
+              () => _networkScanProgress = NetworkScanProgress(
+                protocolLabel: 'WebDAV',
+                scannedDirs: progress.scannedDirs,
+                discoveredVideos: progress.discoveredVideos,
+                skippedDirs: progress.skippedDirs,
+                concurrency: progress.concurrency,
+                currentDir: progress.currentDir,
+              ),
+            );
           },
           onBatch: (batch) async {
             await repo.upsertDiscoveredItems(batch);
@@ -876,10 +901,38 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         await repo.upsertDiscoveredItems(discovered);
         await ref.read(feedControllerProvider.notifier).reloadFromRepository();
         final skipped = source.lastScanErrors.length;
-        final cancelledNote = _cancelWebDavScan ? '（已手动停止，保留已扫描内容）' : '';
+        final cancelledNote = _cancelNetworkScan ? '（已手动停止，保留已扫描内容）' : '';
         final skipNote = skipped > 0 ? '，跳过 $skipped 个异常目录' : '';
         _showSnack(
           '扫描完成：在「${config.name}」发现 ${discovered.length} 个视频$skipNote$cancelledNote',
+        );
+        return;
+      }
+      if (source is ProgressiveScanMediaSource) {
+        final progressive = source as ProgressiveScanMediaSource;
+        discovered = await progressive.scanMediaWithProgress(
+          isCancelled: () => _cancelNetworkScan || !mounted,
+          onProgress: (progress) {
+            if (!mounted) return;
+            setState(() => _networkScanProgress = progress);
+          },
+          onBatch: (batch) async {
+            await repo.upsertDiscoveredItems(batch);
+            if (mounted) {
+              unawaited(_loadData(silent: true));
+            }
+          },
+        );
+        await repo.upsertDiscoveredItems(discovered);
+        await ref.read(feedControllerProvider.notifier).reloadFromRepository();
+        final skipped = progressive.lastScanErrors.length;
+        final cancelledNote = _cancelNetworkScan ? '（已手动停止，保留已扫描内容）' : '';
+        final limitNote = progressive.lastScanReachedLimit
+            ? '（已达单次扫描上限，建议指定子目录精准扫描）'
+            : '';
+        final skipNote = skipped > 0 ? '，跳过 $skipped 个异常目录' : '';
+        _showSnack(
+          '扫描完成：在「${config.name}」发现 ${discovered.length} 个视频$skipNote$limitNote$cancelledNote',
         );
         return;
       }
@@ -926,10 +979,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           : '$e';
       _showSnack('扫描失败：$msg');
     } finally {
-      if (mounted && _webDavScanProgress != null) {
+      if (mounted && _networkScanProgress != null) {
         setState(() {
-          _webDavScanProgress = null;
-          _cancelWebDavScan = false;
+          _networkScanProgress = null;
+          _cancelNetworkScan = false;
         });
       }
       await _loadData();
@@ -3006,7 +3059,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   ),
                 ),
               ),
-              if (_webDavScanProgress != null)
+              if (_networkScanProgress != null)
                 SliverToBoxAdapter(
                   child: Container(
                     key: const Key('library_webdav_scan_progress_banner'),
@@ -3035,9 +3088,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            '正在扫描 WebDAV：已扫 ${_webDavScanProgress!.scannedDirs} 个目录 · '
-                            '发现 ${_webDavScanProgress!.discoveredVideos} 个视频 · '
-                            '并发 ${_webDavScanProgress!.concurrency}',
+                            _networkScanProgress!.protocolLabel == 'WebDAV'
+                                ? '正在扫描 WebDAV：已扫 ${_networkScanProgress!.scannedDirs} 个目录 · '
+                                    '发现 ${_networkScanProgress!.discoveredVideos} 个视频 · '
+                                    '并发 ${_networkScanProgress!.concurrency}'
+                                : '正在扫描 SMB：已扫 ${_networkScanProgress!.scannedDirs} 个目录 · '
+                                    '发现 ${_networkScanProgress!.discoveredVideos} 个视频'
+                                    '${_networkScanProgress!.skippedDirs > 0 ? ' · 跳过 ${_networkScanProgress!.skippedDirs}' : ''}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -3054,7 +3111,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                             ),
                           ),
                           onPressed: () =>
-                              setState(() => _cancelWebDavScan = true),
+                              setState(() => _cancelNetworkScan = true),
                           child: const Text('停止'),
                         ),
                       ],

@@ -817,11 +817,11 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.enterText(
-        find.widgetWithText(TextField, 'NAS / 电脑 IP 或主机名 *'),
+        find.widgetWithText(TextField, '主机 / IP 地址 *'),
         '192.168.1.88',
       );
       await tester.enterText(
-        find.widgetWithText(TextField, '共享名 (Share Name) *'),
+        find.widgetWithText(TextField, '共享文件夹 *'),
         'movies',
       );
       await tester.tap(find.byKey(const Key('add_source_test_connection')));

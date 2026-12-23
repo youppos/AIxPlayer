@@ -36,9 +36,42 @@ import 'fast_smb_transport.dart';
 import 'random_access_byte_source.dart';
 import 'smb_stream_proxy.dart';
 
+/// Exception wrapper that preserves the actual `message` field from
+/// `smb_connect`'s [SmbException] / [SmbAuthException] / [SmbConnectException]
+/// (which extend `Error` without overriding `toString()`).
+class SmbReadableException implements Exception {
+  const SmbReadableException(this.message, {this.original});
+
+  final String message;
+  final Object? original;
+
+  @override
+  String toString() => message;
+}
+
+/// Extracts a human-readable diagnostic string from raw `smb_connect` errors.
+String extractSmbErrorMessage(Object error) {
+  if (error is SmbReadableException) return error.message;
+  if (error is SmbAuthException) {
+    final msg = error.message.trim();
+    return msg.isEmpty ? 'SmbAuthException' : 'SmbAuthException: $msg';
+  }
+  if (error is SmbException) {
+    final msg = error.message.trim();
+    return msg.isEmpty ? 'SmbException' : 'SmbException: $msg';
+  }
+  if (error is SmbConnectException) {
+    final msg = error.message.trim();
+    return msg.isEmpty ? 'SmbConnectException' : 'SmbConnectException: $msg';
+  }
+  return error.toString().trim();
+}
+
 /// SMB v2/v3 [MediaSource] powered by pure-Dart `smb_connect` and backed by
 /// [SmbStreamProxy] so `media_kit` streams and seeks smoothly on Android & iOS.
-class SmbMediaSource with SequentialBatchTrash implements MediaSource {
+class SmbMediaSource
+    with SequentialBatchTrash
+    implements MediaSource, ProgressiveScanMediaSource {
   SmbMediaSource({
     required this.config,
     required this.password,
@@ -52,6 +85,12 @@ class SmbMediaSource with SequentialBatchTrash implements MediaSource {
   final String password;
   final SmbStreamProxy proxy;
   final void Function(int bytes)? onNetworkBytes;
+
+  @override
+  final List<String> lastScanErrors = <String>[];
+
+  @override
+  bool lastScanReachedLimit = false;
 
   SmbConnect? _connection;
   Future<SmbConnect>? _connectingFuture;
@@ -71,37 +110,63 @@ class SmbMediaSource with SequentialBatchTrash implements MediaSource {
   @override
   MediaSourceType get type => MediaSourceType.smb;
 
+  List<String> get _configuredShares => config.smbShareNames;
+
+  bool get _isMultiShare => _configuredShares.length > 1;
+
   String get _baseSmbPath {
-    final share = config.shareName.replaceAll(RegExp(r'^/+|/+$'), '');
-    final sub = config.rootPath.replaceAll('\\', '/').replaceAll(RegExp(r'^/+|/+$'), '');
+    final share = _configuredShares.isEmpty ? '' : _configuredShares.first;
+    final sub = config.rootPath
+        .replaceAll('\\', '/')
+        .replaceAll(RegExp(r'^/+|/+$'), '');
     if (sub.isEmpty) return '/$share';
     return '/$share/$sub';
   }
 
   String _fullSmbPath(String relativePath) {
-    final cleaned = relativePath.replaceAll('\\', '/').replaceAll(RegExp(r'^/+'), '');
+    final cleaned =
+        relativePath.replaceAll('\\', '/').replaceAll(RegExp(r'^/+'), '');
+    if (_isMultiShare) {
+      if (cleaned.isEmpty) return '/${_configuredShares.first}';
+      final firstSegment = cleaned.split('/').first;
+      if (_configuredShares.contains(firstSegment)) {
+        return '/$cleaned';
+      }
+      return '/${_configuredShares.first}/$cleaned';
+    }
     return '$_baseSmbPath/$cleaned';
   }
 
   String get _trashSmbPath => '$_baseSmbPath/$kSwipeTrashFolderName';
 
-  Future<SmbConnect> _createSocketConnection() async {
-    final creds = (config.username.isNotEmpty || password.isNotEmpty)
-        ? NtlmPasswordAuthenticator(
-            type: AuthenticationType.USER,
-            domain: config.domain,
-            username: config.username,
-            password: password,
-          )
-        : NtlmPasswordAuthenticator();
+  String _trashSmbPathForItem(MediaItem item) {
+    if (!_isMultiShare) return _trashSmbPath;
+    final candidate = item.relativePath.isNotEmpty ? item.relativePath : item.uri;
+    final cleaned =
+        candidate.replaceAll('\\', '/').replaceAll(RegExp(r'^/+'), '');
+    final firstSegment = cleaned.isEmpty ? '' : cleaned.split('/').first;
+    final share = _configuredShares.contains(firstSegment)
+        ? firstSegment
+        : _configuredShares.first;
+    return '/$share/$kSwipeTrashFolderName';
+  }
+
+  bool get _isGuestEmptyPassword =>
+      config.username.trim().toLowerCase() == 'guest' && password.isEmpty;
+
+  Future<SmbConnect> _openSocketWithCredentials(
+    NtlmPasswordAuthenticator creds, {
+    required String username,
+    required String passwordValue,
+  }) async {
     final cfg = BaseConfiguration(
       credentials: creds,
-      username: config.username,
-      password: password,
+      username: username,
+      password: passwordValue,
       domain: config.domain,
       bufferCacheSize: 16,
-      maximumVersion: DialectVersion.SMB210,
-      // Raise smb_connect's default 64 KB buffer ceiling to 1 MB so SMB 2.1
+      maximumVersion: DialectVersion.SMB302,
+      // Raise smb_connect's default 64 KB buffer ceiling to 1 MB so SMB 2.1+
       // Large-MTU reads complete in ~8x fewer round-trips.
       maximumBufferSize: 1024 * 1024 + 4096,
       transactionBufferSize: 1024 * 1024 + 4096,
@@ -109,23 +174,62 @@ class SmbMediaSource with SequentialBatchTrash implements MediaSource {
     );
     final port = config.port > 0 ? config.port : 445;
     final transport = FastSmbTransport(cfg, config.host, port);
-    final ok = await transport.ensureConnected();
-    if (!ok) {
-      await transport.close().catchError((_) {});
-      throw SmbConnectException("Can't connect to ${config.host}:$port");
-    }
-    final SmbConnect created = transport.isSMB2()
-        ? _FastSmb2Connect(cfg, transport)
-        : Smb1Connect(cfg, transport);
-    final session = created.initSession();
-    await session.setup();
-    transport.onDisconnect = (_) {
-      if (identical(_connection, created)) {
-        _connection = null;
+    try {
+      final ok = await transport.ensureConnected();
+      if (!ok) {
+        await transport.close().catchError((_) {});
+        throw SmbConnectException("Can't connect to ${config.host}:$port");
       }
-      _readWorkers.remove(created);
-    };
-    return created;
+      final SmbConnect created = transport.isSMB2()
+          ? _FastSmb2Connect(cfg, transport)
+          : Smb1Connect(cfg, transport);
+      final session = created.initSession();
+      await session.setup();
+      transport.onDisconnect = (_) {
+        if (identical(_connection, created)) {
+          _connection = null;
+        }
+        _readWorkers.remove(created);
+      };
+      return created;
+    } catch (_) {
+      await transport.close().catchError((_) {});
+      rethrow;
+    }
+  }
+
+  Future<SmbConnect> _createSocketConnection() async {
+    final trimmedUser = config.username.trim();
+    try {
+      if (_isGuestEmptyPassword) {
+        // `smb_connect`'s `AuthenticationType.GUEST` triggers an internal null
+        // check error on Samba 4.x; anonymous NTLM credentials negotiate guest
+        // sessions cleanly on shares with `guest ok = yes`.
+        return await _openSocketWithCredentials(
+          NtlmPasswordAuthenticator(),
+          username: '',
+          passwordValue: '',
+        );
+      }
+      final creds = (trimmedUser.isNotEmpty || password.isNotEmpty)
+          ? NtlmPasswordAuthenticator(
+              type: AuthenticationType.USER,
+              domain: config.domain,
+              username: trimmedUser,
+              password: password,
+            )
+          : NtlmPasswordAuthenticator();
+      return await _openSocketWithCredentials(
+        creds,
+        username: trimmedUser,
+        passwordValue: password,
+      );
+    } catch (e) {
+      if (e is SmbException || e is SmbConnectException) {
+        throw SmbReadableException(extractSmbErrorMessage(e), original: e);
+      }
+      rethrow;
+    }
   }
 
   Future<SmbConnect> _ensureConnected() async {
@@ -223,73 +327,297 @@ class SmbMediaSource with SequentialBatchTrash implements MediaSource {
 
   /// Verifies host reachability, authentication, and share directory access.
   Future<void> testConnection() async {
-    await _withReconnectRetry((conn) async {
-      final rootFolder = await conn.file(_baseSmbPath);
-      if (!rootFolder.isExists) {
-        throw StateError('共享目录不存在或无访问权限：$_baseSmbPath');
+    final shares = _configuredShares;
+    if (shares.isEmpty) {
+      throw StateError('请至少填写或选择一个共享文件夹');
+    }
+    try {
+      await _withReconnectRetry((conn) async {
+        if (!_isMultiShare) {
+          final rootFolder = await conn.file(_baseSmbPath);
+          if (!rootFolder.isExists) {
+            throw StateError('共享目录不存在或无访问权限：$_baseSmbPath');
+          }
+          return;
+        }
+        for (final share in shares) {
+          final sharePath = '/$share';
+          final rootFolder = await conn.file(sharePath);
+          if (!rootFolder.isExists) {
+            throw StateError('共享目录不存在或无访问权限：$sharePath');
+          }
+        }
+      });
+    } catch (e) {
+      if (e is SmbException || e is SmbConnectException) {
+        throw SmbReadableException(extractSmbErrorMessage(e), original: e);
       }
-    });
+      rethrow;
+    }
+  }
+
+  /// Enumerates visible (non-administrative) share names exposed by the SMB
+  /// server via `IPC$` / MSRPC ShareEnum.
+  Future<List<String>> listShares() async {
+    try {
+      return await _withReconnectRetry((conn) async {
+        final rawShares = await conn.listShares();
+        final visible = <String>{};
+        for (final share in rawShares) {
+          final name = share.name.replaceAll(RegExp(r'^/+|/+$'), '').trim();
+          if (name.isEmpty) continue;
+          // Skip hidden/administrative shares such as IPC$, ADMIN$, C$, print$.
+          if (name.endsWith(r'$')) continue;
+          visible.add(name);
+        }
+        final sorted = visible.toList()
+          ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+        return sorted;
+      });
+    } catch (e) {
+      if (e is SmbException || e is SmbConnectException) {
+        throw SmbReadableException(extractSmbErrorMessage(e), original: e);
+      }
+      rethrow;
+    }
   }
 
   @override
-  Future<List<MediaItem>> scanMedia() async {
-    return _withReconnectRetry((conn) async {
-      _fileCache.clear();
-      final rootFolder = await conn.file(_baseSmbPath);
-      final results = <MediaItem>[];
-      await _walkFolder(conn, rootFolder, '', results);
-      return results;
-    });
-  }
+  Future<List<MediaItem>> scanMedia() => scanMediaWithProgress();
 
-  Future<void> _walkFolder(
-    SmbConnect conn,
-    SmbFile folder,
-    String prefix,
-    List<MediaItem> out,
-  ) async {
-    final entries = await conn.listFiles(folder);
-    final siblingFiles = <String, SmbFile>{};
-    final subDirs = <SmbFile>[];
-    for (final entry in entries) {
-      if (entry.name.startsWith('.') || entry.isHidden()) continue;
-      if (entry.isDirectory()) {
-        subDirs.add(entry);
-      } else if (entry.isFile()) {
-        siblingFiles[entry.name] = entry;
+  @override
+  Future<List<MediaItem>> scanMediaWithProgress({
+    bool Function()? isCancelled,
+    void Function(NetworkScanProgress progress)? onProgress,
+    Future<void> Function(List<MediaItem> batch)? onBatch,
+    int maxDepth = 16,
+    int maxItems = 50000,
+    int batchSize = 60,
+  }) async {
+    lastScanErrors.clear();
+    lastScanReachedLimit = false;
+    _fileCache.clear();
+
+    final shares = _configuredShares;
+    if (shares.isEmpty) {
+      throw StateError('请至少填写或选择一个共享文件夹');
+    }
+
+    late SmbConnect conn;
+    final queue = Queue<({SmbFile folder, String prefix, int depth})>();
+    final visited = <String>{};
+
+    Future<SmbFile> openFolderWithRetry(String smbPath) async {
+      try {
+        return await conn.file(smbPath).timeout(const Duration(seconds: 20));
+      } catch (e) {
+        if (!_isStaleSessionError(e)) rethrow;
+        await dispose();
+        conn = await _ensureConnected();
+        return await conn.file(smbPath).timeout(const Duration(seconds: 20));
       }
     }
 
-    for (final entry in siblingFiles.values) {
-      final ext = p.extension(entry.name).toLowerCase();
-      if (!kSupportedVideoExtensions.contains(ext)) continue;
-      final rel = prefix.isEmpty ? entry.name : '$prefix/${entry.name}';
-      _fileCache[entry.path] = entry;
-
-      var title = p.basenameWithoutExtension(entry.name);
-      var summary = '';
-      var tags = const <String>[];
-      final nfoName = NfoParser.findNfoFileName(entry.name, siblingFiles.keys);
-      if (nfoName != null) {
-        final nfoEntry = siblingFiles[nfoName];
-        if (nfoEntry != null && nfoEntry.size > 0 && nfoEntry.size <= 512 * 1024) {
+    try {
+      conn = await _ensureConnected();
+      if (!_isMultiShare) {
+        final rootFolder = await openFolderWithRetry(_baseSmbPath);
+        if (!rootFolder.isExists) {
+          throw StateError('共享目录不存在或无访问权限：$_baseSmbPath');
+        }
+        queue.add((folder: rootFolder, prefix: '', depth: 0));
+        visited.add(rootFolder.path);
+      } else {
+        Object? firstRootError;
+        for (final share in shares) {
+          final sharePath = '/$share';
           try {
-            final stream = await conn.openRead(nfoEntry, 0, nfoEntry.size);
-            final chunks = <int>[];
-            await for (final chunk in stream) {
-              chunks.addAll(chunk);
+            final shareFolder = await openFolderWithRetry(sharePath);
+            if (!shareFolder.isExists) {
+              final err = StateError('共享目录不存在或无访问权限：$sharePath');
+              firstRootError ??= err;
+              lastScanErrors.add('SMB 跳过不可访问共享 $sharePath');
+              continue;
             }
-            final xml = utf8.decode(chunks, allowMalformed: true);
-            final parsed = NfoParser.parse(xml);
-            if (parsed.title.isNotEmpty) title = parsed.title;
-            summary = parsed.summary;
-            tags = parsed.tags;
-          } catch (_) {}
+            if (visited.add(shareFolder.path)) {
+              queue.add((folder: shareFolder, prefix: share, depth: 0));
+            }
+          } catch (e) {
+            firstRootError ??= e;
+            lastScanErrors.add(
+              'SMB 跳过不可访问共享 $sharePath: ${extractSmbErrorMessage(e)}',
+            );
+          }
+        }
+        if (queue.isEmpty) {
+          throw firstRootError ?? StateError('所选共享目录均无法访问');
+        }
+      }
+    } catch (e) {
+      if (e is SmbException || e is SmbConnectException) {
+        throw SmbReadableException(extractSmbErrorMessage(e), original: e);
+      }
+      rethrow;
+    }
+
+    final results = <MediaItem>[];
+    final pendingBatch = <MediaItem>[];
+
+    var scannedDirs = 0;
+    var lastProgressMs = 0;
+    var lastFlushMs = DateTime.now().millisecondsSinceEpoch;
+    Future<void>? batchFlushChain;
+
+    void emitProgress(String currentDir, {bool force = false}) {
+      if (onProgress == null) return;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (!force && now - lastProgressMs < 150) return;
+      lastProgressMs = now;
+      onProgress(
+        NetworkScanProgress(
+          protocolLabel: 'SMB',
+          scannedDirs: scannedDirs,
+          discoveredVideos: results.length,
+          skippedDirs: lastScanErrors.length,
+          concurrency: 1,
+          currentDir: currentDir.isEmpty ? '/' : '/$currentDir',
+          reachedLimit: lastScanReachedLimit,
+        ),
+      );
+    }
+
+    Future<void> flushBatch({bool force = false}) async {
+      if (onBatch == null || pendingBatch.isEmpty) return;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (!force &&
+          pendingBatch.length < batchSize &&
+          now - lastFlushMs < 2000) {
+        return;
+      }
+      final chunk = List<MediaItem>.of(pendingBatch);
+      pendingBatch.clear();
+      lastFlushMs = now;
+      final prev = batchFlushChain;
+      final next = () async {
+        if (prev != null) await prev;
+        await onBatch(chunk);
+      }();
+      batchFlushChain = next;
+      await next;
+    }
+
+    emitProgress('', force: true);
+
+    while (queue.isNotEmpty) {
+      if (isCancelled?.call() == true) break;
+      if (results.length >= maxItems) {
+        lastScanReachedLimit = true;
+        break;
+      }
+
+      final task = queue.removeFirst();
+      List<SmbFile>? entries;
+      Object? lastErr;
+
+      for (var attempt = 0; attempt < 2; attempt++) {
+        if (isCancelled?.call() == true) break;
+        try {
+          final targetFolder = attempt == 0
+              ? task.folder
+              : await conn
+                  .file(task.folder.path)
+                  .timeout(const Duration(seconds: 20));
+          entries = await conn
+              .listFiles(targetFolder)
+              .timeout(const Duration(seconds: 20));
+          lastErr = null;
+          break;
+        } catch (e) {
+          lastErr = e;
+          if (attempt == 0 && _isStaleSessionError(e)) {
+            await dispose();
+            try {
+              conn = await _ensureConnected();
+              continue;
+            } catch (reconnectErr) {
+              lastErr = reconnectErr;
+              break;
+            }
+          }
+          break;
         }
       }
 
-      out.add(
-        MediaItem(
+      if (entries == null) {
+        if (task.depth == 0 &&
+            (!_isMultiShare || (queue.isEmpty && scannedDirs == 0))) {
+          final err = lastErr ?? StateError('SMB 根目录扫描失败');
+          if (err is SmbException || err is SmbConnectException) {
+            throw SmbReadableException(
+              extractSmbErrorMessage(err),
+              original: err,
+            );
+          }
+          throw err;
+        }
+        final errMsg = extractSmbErrorMessage(lastErr ?? 'unknown');
+        lastScanErrors.add('SMB 跳过子目录 /${task.prefix}: $errMsg');
+        emitProgress(task.prefix);
+        continue;
+      }
+
+      scannedDirs++;
+      final siblingFiles = <String, SmbFile>{};
+      final subDirs = <SmbFile>[];
+
+      for (final entry in entries) {
+        if (entry.name.startsWith('.') || entry.isHidden()) continue;
+        if (entry.isDirectory()) {
+          if (isIgnoredNasSystemFolderName(entry.name)) continue;
+          subDirs.add(entry);
+        } else if (entry.isFile()) {
+          siblingFiles[entry.name] = entry;
+        }
+      }
+
+      for (final entry in siblingFiles.values) {
+        if (isCancelled?.call() == true) break;
+        if (results.length >= maxItems) {
+          lastScanReachedLimit = true;
+          break;
+        }
+        final ext = p.extension(entry.name).toLowerCase();
+        if (!kSupportedVideoExtensions.contains(ext)) continue;
+        final rel = task.prefix.isEmpty ? entry.name : '${task.prefix}/${entry.name}';
+        _fileCache[entry.path] = entry;
+
+        var title = p.basenameWithoutExtension(entry.name);
+        var summary = '';
+        var tags = const <String>[];
+        final nfoName = NfoParser.findNfoFileName(entry.name, siblingFiles.keys);
+        if (nfoName != null) {
+          final nfoEntry = siblingFiles[nfoName];
+          if (nfoEntry != null &&
+              nfoEntry.size > 0 &&
+              nfoEntry.size <= 512 * 1024) {
+            try {
+              final stream = await conn
+                  .openRead(nfoEntry, 0, nfoEntry.size)
+                  .timeout(const Duration(seconds: 10));
+              final chunks = <int>[];
+              await for (final chunk in stream) {
+                chunks.addAll(chunk);
+              }
+              final xml = utf8.decode(chunks, allowMalformed: true);
+              final parsed = NfoParser.parse(xml);
+              if (parsed.title.isNotEmpty) title = parsed.title;
+              summary = parsed.summary;
+              tags = parsed.tags;
+            } catch (_) {}
+          }
+        }
+
+        final item = MediaItem(
           id: computeMediaId(id, rel),
           sourceId: id,
           sourceType: MediaSourceType.smb,
@@ -302,14 +630,30 @@ class SmbMediaSource with SequentialBatchTrash implements MediaSource {
           updatedAt: entry.lastModified > 0
               ? DateTime.fromMillisecondsSinceEpoch(entry.lastModified)
               : null,
-        ),
-      );
+        );
+        results.add(item);
+        pendingBatch.add(item);
+      }
+
+      if (task.depth < maxDepth && !lastScanReachedLimit) {
+        for (final sub in subDirs) {
+          if (visited.add(sub.path)) {
+            final rel = task.prefix.isEmpty ? sub.name : '${task.prefix}/${sub.name}';
+            queue.add((folder: sub, prefix: rel, depth: task.depth + 1));
+          }
+        }
+      }
+
+      emitProgress(task.prefix);
+      await flushBatch();
     }
 
-    for (final sub in subDirs) {
-      final rel = prefix.isEmpty ? sub.name : '$prefix/${sub.name}';
-      await _walkFolder(conn, sub, rel, out);
+    await flushBatch(force: true);
+    if (batchFlushChain != null) {
+      await batchFlushChain;
     }
+    emitProgress('', force: true);
+    return results;
   }
 
   @override
@@ -356,9 +700,10 @@ class SmbMediaSource with SequentialBatchTrash implements MediaSource {
   @override
   Future<String> moveToTrash(MediaItem item) async {
     final conn = await _ensureConnected();
-    final trashFolder = await conn.file(_trashSmbPath);
+    final trashPath = _trashSmbPathForItem(item);
+    final trashFolder = await conn.file(trashPath);
     if (!trashFolder.isExists) {
-      await conn.createFolder(_trashSmbPath);
+      await conn.createFolder(trashPath);
     }
     final srcPath = item.uri.startsWith('/') ? item.uri : _fullSmbPath(item.relativePath);
     final srcFile = await conn.file(srcPath);
@@ -367,7 +712,7 @@ class SmbMediaSource with SequentialBatchTrash implements MediaSource {
     final stamp = DateTime.now().millisecondsSinceEpoch;
     final stem = p.basenameWithoutExtension(srcFile.name);
     final ext = p.extension(srcFile.name);
-    final dstPath = '$_trashSmbPath/${stem}_$stamp$ext';
+    final dstPath = '$trashPath/${stem}_$stamp$ext';
     await conn.rename(srcFile, dstPath, replace: true);
     _fileCache.remove(srcPath);
     return dstPath;
@@ -402,16 +747,21 @@ class SmbMediaSource with SequentialBatchTrash implements MediaSource {
 
   @override
   Future<int> emptyTrash() async {
-    final conn = await _ensureConnected();
-    final trashFolder = await conn.file(_trashSmbPath);
-    if (!trashFolder.isExists) return 0;
-    final entries = await conn.listFiles(trashFolder);
+    final trashPaths = _isMultiShare
+        ? [for (final share in _configuredShares) '/$share/$kSwipeTrashFolderName']
+        : <String>[_trashSmbPath];
     var removed = 0;
-    for (final entry in entries) {
-      if (entry.isFile()) {
-        await _deleteWithReconnectRetry(await _ensureConnected(), entry);
-        _fileCache.remove(entry.path);
-        removed++;
+    for (final trashPath in trashPaths) {
+      final conn = await _ensureConnected();
+      final trashFolder = await conn.file(trashPath);
+      if (!trashFolder.isExists) continue;
+      final entries = await conn.listFiles(trashFolder);
+      for (final entry in entries) {
+        if (entry.isFile()) {
+          await _deleteWithReconnectRetry(await _ensureConnected(), entry);
+          _fileCache.remove(entry.path);
+          removed++;
+        }
       }
     }
     return removed;

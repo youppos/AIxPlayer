@@ -374,7 +374,26 @@ class MediaSourceRegistry {
       await temp.testConnection().timeout(const Duration(seconds: 8));
       return null;
     } catch (e) {
-      return '$e';
+      return extractSmbErrorMessage(e);
+    } finally {
+      await temp.dispose();
+    }
+  }
+
+  /// Enumerates visible SMB share names exposed by the host.
+  Future<List<String>> listSmbShares(
+    SourceConfig config,
+    String password,
+  ) async {
+    final temp = SmbMediaSource(
+      config: config,
+      password: password,
+      proxy: _proxy,
+    );
+    try {
+      return await temp.listShares().timeout(const Duration(seconds: 10));
+    } catch (e) {
+      throw SmbReadableException(extractSmbErrorMessage(e), original: e);
     } finally {
       await temp.dispose();
     }

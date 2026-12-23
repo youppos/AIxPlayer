@@ -55,6 +55,78 @@ class NetworkSpeedTestResult {
   }
 }
 
+/// Common NAS / OS system folders that contain recycle bins, thumbnail indices,
+/// or metadata caches (often hundreds of thousands of tiny files) and should be
+/// skipped during recursive media scans.
+const Set<String> kIgnoredNasSystemFolders = {
+  '#recycle',
+  '#snapshot',
+  '@eadir',
+  '@recycle',
+  '@tmp',
+  '@snapshot',
+  r'$recycle.bin',
+  'system volume information',
+  'lost+found',
+  '__macosx',
+  '.trash',
+  '.trashes',
+  '.spotlight-v100',
+  '.fseventsd',
+};
+
+/// Returns `true` when [folderName] is a well-known NAS / OS system directory
+/// that should be skipped during recursive scans.
+bool isIgnoredNasSystemFolderName(String folderName) {
+  final lower = folderName.trim().toLowerCase();
+  if (lower.isEmpty) return true;
+  if (lower.startsWith('.trash')) return true;
+  return kIgnoredNasSystemFolders.contains(lower);
+}
+
+/// Real-time progress snapshot emitted by [ProgressiveScanMediaSource]
+/// implementations (such as SMB and WebDAV).
+class NetworkScanProgress {
+  const NetworkScanProgress({
+    required this.protocolLabel,
+    required this.scannedDirs,
+    required this.discoveredVideos,
+    required this.skippedDirs,
+    required this.concurrency,
+    required this.currentDir,
+    this.reachedLimit = false,
+  });
+
+  final String protocolLabel;
+  final int scannedDirs;
+  final int discoveredVideos;
+  final int skippedDirs;
+  final int concurrency;
+  final String currentDir;
+  final bool reachedLimit;
+}
+
+/// Optional capability interface for [MediaSource] backends that support
+/// incremental, cancellable directory scanning with batch persistence.
+abstract interface class ProgressiveScanMediaSource {
+  /// Non-fatal subdirectory errors recorded during the most recent scan.
+  List<String> get lastScanErrors;
+
+  /// Whether the most recent scan stopped early because of safety caps.
+  bool get lastScanReachedLimit;
+
+  /// Scans media incrementally, reporting progress via [onProgress] and
+  /// flushing batches of discovered items via [onBatch].
+  Future<List<MediaItem>> scanMediaWithProgress({
+    bool Function()? isCancelled,
+    void Function(NetworkScanProgress progress)? onProgress,
+    Future<void> Function(List<MediaItem> batch)? onBatch,
+    int maxDepth = 16,
+    int maxItems = 50000,
+    int batchSize = 60,
+  });
+}
+
 /// Deterministic SHA-256 media ID derived from [sourceId] and [relativePath].
 String computeMediaId(String sourceId, String relativePath) {
   final normalized = relativePath.replaceAll('\\', '/');
@@ -68,23 +140,36 @@ String formatSmbErrorMessage(Object error) {
   final lower = raw.toLowerCase();
   if (lower.contains('network name is no longer available') ||
       lower.contains('0xc00000c9')) {
-    return '共享会话已断开或共享名不可用。请确认共享名与文件管理器中看到的一致（勿含 /），并确保设备与 NAS 在同一局域网。';
+    return '共享会话已断开或共享名不可用。请点「浏览」确认一级共享名（勿含 /），并确保设备与 NAS 在同一局域网。';
   }
   if (lower.contains('network name cannot be found') ||
-      lower.contains('0xc00000cc')) {
-    return '找不到指定的共享名。请核对大小写及共享文件夹名称（勿把子目录填进共享名）。';
+      lower.contains('0xc00000cc') ||
+      lower.contains('bad_network_name')) {
+    return '找不到指定的共享名。请点「浏览」选择准确的共享文件夹名称（勿把子目录填进共享名）。';
   }
-  if (lower.contains('logon failure') ||
+  if (lower.contains('smbauthexception') ||
+      lower.contains('logon failure') ||
+      lower.contains('0xc000006d') ||
       lower.contains('access is denied') ||
+      lower.contains('0xc0000022') ||
       lower.contains('network access is denied') ||
+      lower.contains('bad password') ||
       lower.contains('account')) {
-    return '账号或密码校验失败；若连接的是使用手机号/微软账号登录的 Windows 电脑，请改用本地账户名。';
+    return '账号或密码校验失败；匿名访问请留空用户名和密码，若连接使用手机号/微软账号登录的 Windows 电脑，请改用本地账户名。';
+  }
+  if (lower.contains('not compatible') ||
+      lower.contains('invalid dialect') ||
+      lower.contains('dialect') ||
+      lower.contains('encrypt') ||
+      lower.contains('0xc00000bb') ||
+      lower.contains('does not support smb2')) {
+    return 'SMB 协议或加密方式不兼容：若 NAS 开启了「强制 SMB 加密」或仅允许 SMB1，请在 NAS 设置中关闭强制加密并开启 SMB2/SMB3 自动协商。';
   }
   if (lower.contains('connection refused') ||
       lower.contains('socketexception') ||
       lower.contains('timed out') ||
       lower.contains("can't connect to")) {
-    return '无法连接到服务器 445 端口。请检查 IP 地址、路由器 SMB 开关及防火墙设置。';
+    return '无法连接到服务器 SMB 端口（默认 445）。请检查 IP 地址、端口号、NAS SMB 开关及防火墙设置。';
   }
   return raw;
 }

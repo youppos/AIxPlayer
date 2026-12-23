@@ -62,6 +62,12 @@ class MediaSourceRegistry {
   ) async =>
       'Web 预览不支持 SMB 直连测试';
 
+  Future<List<String>> listSmbShares(
+    SourceConfig config,
+    String password,
+  ) async =>
+      throw UnsupportedError('Web 预览不支持 SMB 共享列表浏览');
+
   Future<Stream<List<int>>?> openDownloadStream(
     SourceConfig config,
     MediaItem item,
