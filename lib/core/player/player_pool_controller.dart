@@ -70,7 +70,9 @@ class PlayerPoolController {
   }
 
   /// Activates [index], recycles handles outside `[index - 1, index + 1]`,
-  /// pauses neighbors, optionally starts playing [index], and silently preloads `index + 1`.
+  /// pauses neighbors, optionally starts playing [index], and silently preloads
+  /// adjacent slots inside the 3-slot window (`index + 1` and `index - 1`),
+  /// prioritizing the current swipe direction.
   ///
   /// When [restartIfCached] is `true` and [index] is already cached inside the
   /// sliding window with a non-zero position (e.g. swiping back up with
@@ -82,6 +84,8 @@ class PlayerPoolController {
   }) async {
     if (_disposed || _items.isEmpty) return;
     if (index < 0 || index >= _items.length) return;
+    final previousIndex = _activeIndex;
+    final movingBackward = previousIndex > index;
     _activeIndex = index;
     final epoch = _playlistEpoch;
 
@@ -129,28 +133,45 @@ class PlayerPoolController {
       }
     }
 
-    // 4. Silently preload next item (index + 1) paused & muted.
-    // Only stagger network/SMB preloads so local videos are ready immediately
-    // before the user begins swiping.
-    final nextIndex = index + 1;
-    if (nextIndex < _items.length && !_slots.containsKey(nextIndex)) {
-      final shouldDelay =
-          preloadDelay > Duration.zero &&
-          _items[nextIndex].sourceType.isNetworkSource;
+    // 4. Silently preload adjacent items inside `[index - 1, index + 1]`
+    // paused & muted, prioritizing the current swipe direction so swiping
+    // back up (e.g. 2 -> 1 -> 0) warms `index - 1` before the next swipe.
+    // Network/SMB sources are limited to 1 delayed preload per activation to
+    // avoid competing for bandwidth with the active stream.
+    final preloadOrder = movingBackward
+        ? <int>[index - 1, index + 1]
+        : <int>[index + 1, index - 1];
+    var scheduledNetworkPreload = false;
+    for (final targetIndex in preloadOrder) {
+      if (_disposed || epoch != _playlistEpoch || _activeIndex != index) return;
+      if (targetIndex < 0 ||
+          targetIndex >= _items.length ||
+          _slots.containsKey(targetIndex)) {
+        continue;
+      }
+      final isNetwork = _items[targetIndex].sourceType.isNetworkSource;
+      if (isNetwork) {
+        if (scheduledNetworkPreload) continue;
+        scheduledNetworkPreload = true;
+      }
+      final shouldDelay = preloadDelay > Duration.zero && isNetwork;
       if (shouldDelay) {
         unawaited(
           Future<void>.delayed(preloadDelay, () async {
             if (_disposed || epoch != _playlistEpoch || _activeIndex != index) {
               return;
             }
-            final loaded = await _ensureLoaded(nextIndex, autoPlay: false);
+            final loaded = await _ensureLoaded(targetIndex, autoPlay: false);
             if (loaded != null && !_disposed && epoch == _playlistEpoch) {
-              onSlotChanged?.call(nextIndex);
+              onSlotChanged?.call(targetIndex);
             }
           }),
         );
       } else {
-        await _ensureLoaded(nextIndex, autoPlay: false);
+        final loaded = await _ensureLoaded(targetIndex, autoPlay: false);
+        if (loaded != null && !_disposed && epoch == _playlistEpoch) {
+          onSlotChanged?.call(targetIndex);
+        }
       }
     }
   }

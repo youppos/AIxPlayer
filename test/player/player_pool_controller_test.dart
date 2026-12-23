@@ -274,4 +274,126 @@ void main() {
       expect(notified, contains(2));
     },
   );
+
+  test(
+    'swiping backward preloads index - 1 while strictly keeping <= 3 instances',
+    () async {
+      final engine = FakeVideoEngine();
+      final notified = <int>[];
+      final pool = PlayerPoolController(
+        engine: engine,
+        uriResolver: (item) async => Uri.parse('file://${item.uri}'),
+        onSlotChanged: notified.add,
+      );
+      addTearDown(pool.dispose);
+
+      final items = List.generate(
+        4,
+        (i) => MediaItem(
+          id: 'vid_$i',
+          sourceId: 's1',
+          sourceType: MediaSourceType.local,
+          relativePath: 'v$i.mp4',
+          title: 'Video $i',
+          uri: '/v$i.mp4',
+        ),
+      );
+
+      // Swipe forward: 0 -> 1 -> 2 (index 0 gets evicted at index 2).
+      await pool.setPlaylist(items, initialIndex: 0);
+      await pool.activateIndex(1);
+      await pool.activateIndex(2);
+      expect(pool.handleAt(0), isNull);
+      expect(pool.activeCount, 3); // 1, 2, 3
+
+      // Swipe backward: 2 -> 1 must immediately preload index 0 (paused & muted).
+      notified.clear();
+      await pool.activateIndex(1);
+      expect(pool.handleAt(0), isNotNull);
+      expect(pool.handleAt(0)?.isPlaying, isFalse);
+      expect(pool.handleAt(1)?.isPlaying, isTrue);
+      expect(pool.handleAt(2), isNotNull);
+      expect(pool.handleAt(2)?.isPlaying, isFalse);
+      expect(pool.handleAt(3), isNull);
+      expect(pool.activeCount, 3);
+      expect(engine.aliveCount, lessThanOrEqualTo(3));
+      expect(engine.created.length, lessThanOrEqualTo(3));
+      expect(notified, contains(0));
+    },
+  );
+
+  test(
+    'starting from initialIndex > 0 preloads both next and previous local items',
+    () async {
+      final engine = FakeVideoEngine();
+      final pool = PlayerPoolController(
+        engine: engine,
+        uriResolver: (item) async => Uri.parse('file://${item.uri}'),
+      );
+      addTearDown(pool.dispose);
+
+      final items = List.generate(
+        4,
+        (i) => MediaItem(
+          id: 'vid_$i',
+          sourceId: 's1',
+          sourceType: MediaSourceType.local,
+          relativePath: 'v$i.mp4',
+          title: 'Video $i',
+          uri: '/v$i.mp4',
+        ),
+      );
+
+      await pool.setPlaylist(items, initialIndex: 2);
+      expect(pool.handleAt(2)?.isPlaying, isTrue);
+      expect(pool.handleAt(3), isNotNull);
+      expect(pool.handleAt(3)?.isPlaying, isFalse);
+      expect(pool.handleAt(1), isNotNull);
+      expect(pool.handleAt(1)?.isPlaying, isFalse);
+      expect(pool.activeCount, 3);
+      expect(engine.aliveCount, 3);
+    },
+  );
+
+  test(
+    'swiping backward on network items schedules only 1 delayed preload for index - 1',
+    () async {
+      final engine = FakeVideoEngine();
+      final notified = <int>[];
+      final pool = PlayerPoolController(
+        engine: engine,
+        uriResolver: (item) async => Uri.parse(item.uri),
+        preloadDelay: const Duration(milliseconds: 40),
+        onSlotChanged: notified.add,
+      );
+      addTearDown(pool.dispose);
+
+      final items = List.generate(
+        4,
+        (i) => MediaItem(
+          id: 'net_$i',
+          sourceId: 'smb1',
+          sourceType: MediaSourceType.smb,
+          relativePath: 'n$i.mp4',
+          title: 'SMB $i',
+          uri: 'smb://host/share/n$i.mp4',
+        ),
+      );
+
+      await pool.setPlaylist(items, initialIndex: 2);
+      // Initially moving forward/neutral: schedules only 1 delayed preload (index 3).
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      expect(pool.handleAt(3), isNotNull);
+      expect(pool.handleAt(1), isNull);
+
+      // Swipe backward to 1: index 2 stays cached, schedules delayed preload for 0.
+      notified.clear();
+      await pool.activateIndex(1);
+      expect(pool.handleAt(0), isNull);
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      expect(pool.handleAt(0), isNotNull);
+      expect(pool.handleAt(0)?.isPlaying, isFalse);
+      expect(notified, contains(0));
+    },
+  );
 }
