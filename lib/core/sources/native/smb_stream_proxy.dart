@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:path/path.dart' as p;
 
+import '../../cache/network_cache_policy.dart';
 import 'random_access_byte_source.dart';
 
 /// Resolver callback that returns a [RandomAccessByteSource] for a registered
@@ -20,23 +21,40 @@ typedef ByteSourceResolver = Future<RandomAccessByteSource?> Function(
 /// Protected by a random per-session [sessionToken] query parameter so other
 /// apps on the device cannot enumerate or fetch private streams.
 class SmbStreamProxy {
-  SmbStreamProxy({required this.resolver});
+  SmbStreamProxy({
+    required this.resolver,
+    this.useExternalUpstreamMeter = false,
+  });
 
   final ByteSourceResolver resolver;
+
+  /// When `true`, speed reporting is driven solely by [recordUpstreamBytes]
+  /// (actual SMB / HTTP network reads) rather than loopback pipe writes,
+  /// preventing local disk/RAM cache hits from inflating speed to 300+ MB/s.
+  final bool useExternalUpstreamMeter;
 
   HttpServer? _server;
   String? _sessionToken;
   final StreamController<int> _speedController =
       StreamController<int>.broadcast();
+  final DownloadSpeedTracker _speedTracker =
+      DownloadSpeedTracker(windowMs: 2000);
   Timer? _speedTimer;
-  int _bytesSinceLastTick = 0;
   int _activeStreams = 0;
 
   bool get isRunning => _server != null;
   int? get port => _server?.port;
   String? get sessionToken => _sessionToken;
 
-  /// Emits real-time SMB proxy transfer speed in bytes/sec while streaming.
+  /// Records [bytes] actually fetched from an upstream network socket
+  /// (excluding local disk/RAM cache hits) for accurate speed display.
+  void recordUpstreamBytes(int bytes) {
+    if (bytes <= 0) return;
+    _speedTracker.record(bytes);
+    _ensureSpeedTimer();
+  }
+
+  /// Emits real-time upstream network transfer speed in bytes/sec while streaming.
   Stream<int> get speedBytesPerSecondStream => _speedController.stream;
 
   /// Starts the loopback HTTP server on an ephemeral port if not already running.
@@ -51,7 +69,7 @@ class SmbStreamProxy {
   Future<void> stop() async {
     _speedTimer?.cancel();
     _speedTimer = null;
-    _bytesSinceLastTick = 0;
+    _speedTracker.reset();
     _activeStreams = 0;
     if (!_speedController.isClosed) {
       _speedController.add(0);
@@ -67,8 +85,7 @@ class SmbStreamProxy {
   void _ensureSpeedTimer() {
     if (_speedTimer != null) return;
     _speedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      final bps = _bytesSinceLastTick;
-      _bytesSinceLastTick = 0;
+      final bps = _speedTracker.currentSpeed().round();
       if (!_speedController.isClosed) {
         _speedController.add(bps);
       }
@@ -226,10 +243,12 @@ class SmbStreamProxy {
       // mpv's demuxer cache is full, preventing unbounded RAM growth and SMB
       // socket starvation across preloaded/seeked streams.
       await response.addStream(
-        source.map((chunk) {
-          _bytesSinceLastTick += chunk.length;
-          return chunk;
-        }),
+        useExternalUpstreamMeter
+            ? source
+            : source.map((chunk) {
+                _speedTracker.record(chunk.length);
+                return chunk;
+              }),
       );
       if (!clientClosed) {
         await response.flush();

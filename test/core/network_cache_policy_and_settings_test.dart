@@ -256,6 +256,70 @@ void main() {
         isTrue,
       );
     });
+
+    test(
+        'pauseAutoCacheTasks pauses active/queued auto tasks and leaves manual tasks running',
+        () async {
+      final autoGate = Completer<void>();
+      final manualGate = Completer<void>();
+
+      final autoFuture = cache.cacheFromStream(
+        itemId: 'auto_1',
+        title: '自动缓存1',
+        triggerSource: CacheTriggerSource.auto,
+        openStream: () async {
+          await autoGate.future;
+          return Stream.value(List<int>.filled(300, 1));
+        },
+      );
+      final queuedAutoFuture = cache.cacheFromStream(
+        itemId: 'auto_2',
+        title: '自动缓存2',
+        triggerSource: CacheTriggerSource.auto,
+        openStream: () async => Stream.value(List<int>.filled(300, 2)),
+      );
+      final manualFuture = cache.cacheFromStream(
+        itemId: 'manual_1',
+        title: '手动缓存1',
+        triggerSource: CacheTriggerSource.manual,
+        openStream: () async {
+          await manualGate.future;
+          return Stream.value(List<int>.filled(300, 3));
+        },
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      cache.pauseAutoCacheTasks(exceptItemId: 'other_video');
+      autoGate.complete();
+      await Future.wait([autoFuture, queuedAutoFuture]);
+
+      final auto1 =
+          cache.tasksNotifier.value.firstWhere((t) => t.itemId == 'auto_1');
+      final auto2 =
+          cache.tasksNotifier.value.firstWhere((t) => t.itemId == 'auto_2');
+      final manual1 =
+          cache.tasksNotifier.value.firstWhere((t) => t.itemId == 'manual_1');
+      expect(auto1.status, CacheTaskStatus.paused);
+      expect(auto2.status, CacheTaskStatus.paused);
+      expect(manual1.status, CacheTaskStatus.downloading);
+
+      manualGate.complete();
+      await manualFuture;
+      final manualDone =
+          cache.tasksNotifier.value.firstWhere((t) => t.itemId == 'manual_1');
+      expect(manualDone.status, CacheTaskStatus.completed);
+
+      // Re-enqueuing a previously auto-paused video completes cleanly.
+      await cache.cacheFromStream(
+        itemId: 'auto_1',
+        title: '自动缓存1',
+        triggerSource: CacheTriggerSource.auto,
+        openStream: () async => Stream.value(List<int>.filled(300, 9)),
+      );
+      final auto1Resumed =
+          cache.tasksNotifier.value.firstWhere((t) => t.itemId == 'auto_1');
+      expect(auto1Resumed.status, CacheTaskStatus.completed);
+    });
   });
 
   testWidgets(

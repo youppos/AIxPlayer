@@ -43,6 +43,7 @@ class SmbMediaSource with SequentialBatchTrash implements MediaSource {
     required this.config,
     required this.password,
     required this.proxy,
+    this.onNetworkBytes,
   });
 
   @override
@@ -50,6 +51,7 @@ class SmbMediaSource with SequentialBatchTrash implements MediaSource {
 
   final String password;
   final SmbStreamProxy proxy;
+  final void Function(int bytes)? onNetworkBytes;
 
   SmbConnect? _connection;
   Future<SmbConnect>? _connectingFuture;
@@ -329,6 +331,7 @@ class SmbMediaSource with SequentialBatchTrash implements MediaSource {
         file: smbFile,
         contentType: SmbStreamProxy.mimeTypeForPath(smbFile.name),
         blockCache: _blockCache,
+        onNetworkBytes: onNetworkBytes,
         onConnectionError: (failedConn, error) {
           if (!_isStaleSessionError(error)) return;
           if (identical(_connection, failedConn)) {
@@ -471,6 +474,7 @@ class _SmbRandomAccessByteSource implements RandomAccessByteSource {
     required this.file,
     required this.contentType,
     required this.blockCache,
+    this.onNetworkBytes,
     this.onConnectionError,
   });
 
@@ -478,6 +482,7 @@ class _SmbRandomAccessByteSource implements RandomAccessByteSource {
   final Future<List<SmbConnect>> Function(int desiredTotal) getSocketPool;
   final SmbFile file;
   final _SmbBlockCache blockCache;
+  final void Function(int bytes)? onNetworkBytes;
   final void Function(SmbConnect conn, Object error)? onConnectionError;
 
   @override
@@ -581,6 +586,7 @@ class _SmbRandomAccessByteSource implements RandomAccessByteSource {
         }
         final piece = resp.payloadChunk;
         if (piece == null || piece.isEmpty) break;
+        onNetworkBytes?.call(piece.length);
         if (got == 0 && piece.length == blockLen) {
           firstPiece = piece;
           got = blockLen;

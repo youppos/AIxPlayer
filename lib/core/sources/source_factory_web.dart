@@ -10,9 +10,13 @@ class MediaSourceRegistry {
   MediaSourceRegistry({
     required CredentialVault vault,
     this.feedHeadersProvider,
+    this.rangeCacheBasePathResolver,
+    this.isRangeCacheEnabled,
   });
 
   final Map<String, String> Function()? feedHeadersProvider;
+  final Future<String?> Function(String itemId)? rangeCacheBasePathResolver;
+  final bool Function()? isRangeCacheEnabled;
   final Map<String, MediaSource> _instances = {};
 
   /// Web preview does not use the SMB stream proxy.
@@ -29,6 +33,13 @@ class MediaSourceRegistry {
       return MockWebSource(config);
     });
   }
+
+  Future<Uri?> resolveCachedProxyUri(
+    MediaItem item, {
+    required Uri directUri,
+    required Map<String, String> headers,
+  }) async =>
+      null;
 
   Future<String?> checkSourceReachable(
     SourceConfig config, {

@@ -26,6 +26,8 @@ class NetworkVideoCache {
 
   void pauseTask(String itemId) {}
 
+  void pauseAutoCacheTasks({String? exceptItemId}) {}
+
   Future<void> resumeTask(String itemId) async {}
 
   Future<void> restorePersistedDownloads({
@@ -69,6 +71,8 @@ class NetworkVideoCache {
     bool savePrivately = false,
   }) async =>
           null;
+
+  Future<String?> rangeCacheBasePath(String itemId) async => null;
 
   Future<String?> getCachedFilePath(
     String itemId, {

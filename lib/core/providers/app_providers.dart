@@ -1767,6 +1767,11 @@ final mediaSourceRegistryProvider = Provider<MediaSourceRegistry>((ref) {
     vault: vault,
     feedHeadersProvider: () =>
         ref.read(appPreferencesProvider).networkFeedSettings.toDefaultHeaders(),
+    rangeCacheBasePathResolver: (itemId) =>
+        ref.read(networkVideoCacheProvider).rangeCacheBasePath(itemId),
+    isRangeCacheEnabled: () =>
+        ref.read(appPreferencesProvider).networkCacheStrategy !=
+        NetworkCacheStrategy.disabled,
   );
   ref.onDispose(registry.dispose);
   return registry;

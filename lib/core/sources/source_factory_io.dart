@@ -7,6 +7,8 @@ import '../models/media_item.dart';
 import '../models/source_config.dart';
 import '../privacy/credential_vault.dart';
 import 'media_source.dart';
+import 'native/cached_byte_source.dart';
+import 'native/http_range_byte_source.dart';
 import 'native/local_folder_source.dart';
 import 'native/local_media_bridge.dart';
 import 'native/random_access_byte_source.dart';
@@ -15,20 +17,33 @@ import 'native/smb_stream_proxy.dart';
 import 'remote/remote_feed_source.dart';
 import 'remote/webdav_media_source.dart';
 
+/// Reserved proxy source ID for cached WebDAV / direct HTTP streams.
+const String kHttpCacheProxySourceId = '__http_cache__';
+
 /// Native (Android / iOS / Desktop) source registry managing [MediaSource]
 /// instances and the shared singleton [SmbStreamProxy].
 class MediaSourceRegistry {
   MediaSourceRegistry({
     required this.vault,
     this.feedHeadersProvider,
+    this.rangeCacheBasePathResolver,
+    this.isRangeCacheEnabled,
   }) {
-    _proxy = SmbStreamProxy(resolver: _resolveSmbByteSource);
+    _proxy = SmbStreamProxy(
+      resolver: _resolveByteSource,
+      useExternalUpstreamMeter: true,
+    );
   }
 
   final CredentialVault vault;
   final Map<String, String> Function()? feedHeadersProvider;
+  final Future<String?> Function(String itemId)? rangeCacheBasePathResolver;
+  final bool Function()? isRangeCacheEnabled;
   late final SmbStreamProxy _proxy;
   final Map<String, MediaSource> _instances = {};
+  final Map<String, String> _smbItemIdsByKey = {};
+  final Map<String, HttpRangeByteSource> _httpSourcesByItemId = {};
+  final Map<String, RangeDiskCache> _diskCachesByItemId = {};
 
   /// Real-time SMB proxy transfer speed in bytes/sec.
   Stream<int> get streamSpeedBytesPerSecond => _proxy.speedBytesPerSecondStream;
@@ -47,6 +62,7 @@ class MediaSourceRegistry {
           config: config,
           password: password,
           proxy: _proxy,
+          onNetworkBytes: _proxy.recordUpstreamBytes,
         );
       case MediaSourceType.webdav:
         final password = await vault.readSourcePassword(config.id) ?? '';
@@ -63,13 +79,109 @@ class MediaSourceRegistry {
     return created;
   }
 
-  Future<RandomAccessByteSource?> _resolveSmbByteSource(
+  Future<RangeDiskCache?> _getOrCreateDiskCache(String itemId) async {
+    final resolver = rangeCacheBasePathResolver;
+    if (resolver == null || !(isRangeCacheEnabled?.call() ?? true)) {
+      return null;
+    }
+    final existing = _diskCachesByItemId[itemId];
+    if (existing != null) {
+      // Refresh insertion order for lightweight LRU eviction.
+      _diskCachesByItemId.remove(itemId);
+      _diskCachesByItemId[itemId] = existing;
+      return existing;
+    }
+    final basePath = await resolver(itemId);
+    if (basePath == null || basePath.isEmpty) return null;
+    if (_diskCachesByItemId.length >= 64) {
+      _diskCachesByItemId.remove(_diskCachesByItemId.keys.first);
+    }
+    final created = RangeDiskCache(basePath: basePath);
+    _diskCachesByItemId[itemId] = created;
+    return created;
+  }
+
+  Future<RandomAccessByteSource> _wrapWithRangeCache(
+    String itemId,
+    RandomAccessByteSource inner,
+  ) async {
+    final diskCache = await _getOrCreateDiskCache(itemId);
+    if (diskCache == null) return inner;
+    return CachingRandomAccessByteSource(
+      inner: inner,
+      diskCache: diskCache,
+      isCacheEnabled: isRangeCacheEnabled,
+    );
+  }
+
+  /// Routes a network [item] through the local loopback range-cache proxy when
+  /// caching is enabled and the underlying server supports byte-range requests.
+  ///
+  /// Returns `null` when caching is disabled, the URL is an HLS playlist, or
+  /// the remote HTTP/WebDAV server does not support HTTP `Range` (`206`).
+  Future<Uri?> resolveCachedProxyUri(
+    MediaItem item, {
+    required Uri directUri,
+    required Map<String, String> headers,
+  }) async {
+    if (!(isRangeCacheEnabled?.call() ?? false) ||
+        rangeCacheBasePathResolver == null) {
+      return null;
+    }
+
+    if (item.sourceType == MediaSourceType.smb) {
+      final pathKey = item.isTrashed ? item.uri : item.relativePath;
+      _smbItemIdsByKey['${item.sourceId}::$pathKey'] = item.id;
+      return directUri;
+    }
+
+    if (!HttpRangeByteSource.isDirectHttpVideoUri(directUri)) {
+      return null;
+    }
+
+    var httpSource = _httpSourcesByItemId[item.id];
+    if (httpSource == null || httpSource.uri != directUri) {
+      httpSource = HttpRangeByteSource(
+        uri: directUri,
+        headers: headers,
+        onNetworkBytes: _proxy.recordUpstreamBytes,
+      );
+      final probe = await httpSource.probe();
+      if (!probe.supportsRange || probe.length <= 0) {
+        return null;
+      }
+      if (_httpSourcesByItemId.length >= 64) {
+        _httpSourcesByItemId.remove(_httpSourcesByItemId.keys.first);
+      }
+      _httpSourcesByItemId[item.id] = httpSource;
+    } else if (!httpSource.supportsRange) {
+      return null;
+    }
+
+    await _proxy.start();
+    return _proxy.buildStreamUri(
+      sourceId: kHttpCacheProxySourceId,
+      relativePath: item.id,
+    );
+  }
+
+  Future<RandomAccessByteSource?> _resolveByteSource(
     String sourceId,
     String relativePath,
   ) async {
+    if (sourceId == kHttpCacheProxySourceId) {
+      final httpSource = _httpSourcesByItemId[relativePath];
+      if (httpSource == null) return null;
+      return _wrapWithRangeCache(relativePath, httpSource);
+    }
+
     final source = _instances[sourceId];
     if (source is SmbMediaSource) {
-      return source.openByteSource(relativePath);
+      final inner = await source.openByteSource(relativePath);
+      if (inner == null) return null;
+      final itemId = _smbItemIdsByKey['$sourceId::$relativePath'] ??
+          '$sourceId::$relativePath';
+      return _wrapWithRangeCache(itemId, inner);
     }
     return null;
   }

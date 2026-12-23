@@ -150,6 +150,21 @@ class NetworkVideoCache {
     }
   }
 
+  /// Pauses all active or queued automatic background cache tasks except
+  /// [exceptItemId]. Manual cache tasks and permanent downloads keep running.
+  void pauseAutoCacheTasks({String? exceptItemId}) {
+    final snapshot = List<NetworkCacheTaskInfo>.of(_tasks.values);
+    for (final task in snapshot) {
+      if (task.isLocalDownload ||
+          task.triggerSource != CacheTriggerSource.auto ||
+          !task.isActive ||
+          task.itemId == exceptItemId) {
+        continue;
+      }
+      pauseTask(task.itemId);
+    }
+  }
+
   /// Resumes a paused or failed download/cache task from its checkpoint.
   Future<void> resumeTask(String itemId) async {
     _pausedIds.remove(itemId);
@@ -982,6 +997,14 @@ class NetworkVideoCache {
     return dir;
   }
 
+  /// Returns the range-cache file prefix (`<cacheDir>/<sha256>`) for [itemId].
+  ///
+  /// The interval-based cache appends `.rcache` and `.rcache.idx` to this path.
+  Future<String> rangeCacheBasePath(String itemId) async {
+    final dir = await _ensureCacheDir();
+    return p.join(dir.path, _cacheKey(itemId));
+  }
+
   String _cacheKey(String itemId) {
     return sha256.convert(utf8.encode(itemId)).toString();
   }
@@ -998,7 +1021,10 @@ class NetworkVideoCache {
     await for (final entity in dir.list(followLinks: false)) {
       if (entity is! File) continue;
       final name = p.basename(entity.path);
-      if (name.startsWith('$key.') && !name.endsWith('.tmp')) {
+      if (name.startsWith('$key.') &&
+          !name.endsWith('.tmp') &&
+          !name.endsWith('.rcache') &&
+          !name.endsWith('.rcache.idx')) {
         return entity;
       }
     }
@@ -1079,6 +1105,7 @@ class NetworkVideoCache {
 
         _inFlight.add(itemId);
         _cancelledIds.remove(itemId);
+        _pausedIds.remove(itemId);
         final displayTitle = title.isEmpty ? itemId : title;
         final now = DateTime.now();
         _upsertTask(
@@ -1177,6 +1204,21 @@ class NetworkVideoCache {
     IOSink? sink;
     try {
       final stream = await openStream();
+      if (_cancelledIds.contains(itemId) || _pausedIds.contains(itemId)) {
+        final cancelled = _cancelledIds.contains(itemId);
+        _upsertTask(
+          NetworkCacheTaskInfo(
+            itemId: itemId,
+            title: displayTitle,
+            status:
+                cancelled ? CacheTaskStatus.cancelled : CacheTaskStatus.paused,
+            triggerSource: triggerSource,
+            totalBytes: expectedTotalBytes,
+            updatedAt: DateTime.now(),
+          ),
+        );
+        return;
+      }
       if (stream == null) {
         _upsertTask(
           NetworkCacheTaskInfo(
@@ -1339,12 +1381,16 @@ class NetworkVideoCache {
       final name = p.basename(entity.path);
       if (name == '.nomedia' ||
           name == 'cache_manifest.json' ||
-          name.endsWith('.tmp')) {
+          name.endsWith('.tmp') ||
+          name.endsWith('.rcache.idx')) {
         continue;
       }
       final stat = await entity.stat();
       if (maxAge != null && now.difference(stat.modified) > maxAge) {
         await _safeDelete(entity);
+        if (name.endsWith('.rcache')) {
+          await _safeDelete(File('${entity.path}.idx'));
+        }
         continue;
       }
       entries.add((file: entity, size: stat.size, modified: stat.modified));
@@ -1357,6 +1403,9 @@ class NetworkVideoCache {
     for (final entry in entries) {
       if (totalBytes <= maxBytes) break;
       await _safeDelete(entry.file);
+      if (entry.file.path.endsWith('.rcache')) {
+        await _safeDelete(File('${entry.file.path}.idx'));
+      }
       totalBytes -= entry.size;
     }
   }
@@ -1374,7 +1423,8 @@ class NetworkVideoCache {
       final name = p.basename(entity.path);
       if (name == '.nomedia' ||
           name == 'cache_manifest.json' ||
-          name.endsWith('.tmp')) {
+          name.endsWith('.tmp') ||
+          name.endsWith('.rcache.idx')) {
         continue;
       }
       final stat = await entity.stat();
@@ -1387,12 +1437,19 @@ class NetworkVideoCache {
   /// Deletes a single cached video by [itemId], returning `true` if removed.
   Future<bool> removeCachedItem(String itemId) async {
     final file = await _findExistingCacheFile(itemId);
+    final basePath = await rangeCacheBasePath(itemId);
+    final rangeFile = File('$basePath.rcache');
+    final rangeIdxFile = File('$basePath.rcache.idx');
+    final hadRange = await rangeFile.exists() || await rangeIdxFile.exists();
+    await _safeDelete(rangeFile);
+    await _safeDelete(rangeIdxFile);
+    await _safeDelete(File('$basePath.rcache.idx.tmp'));
     final removedTask = _tasks.remove(itemId);
     if (removedTask != null) {
       _emitTasks();
       await _saveCacheManifest();
     }
-    if (file == null || !await file.exists()) return false;
+    if (file == null || !await file.exists()) return hadRange;
     await _safeDelete(file);
     return true;
   }
@@ -1411,7 +1468,9 @@ class NetworkVideoCache {
       final name = p.basename(entity.path);
       if (name == '.nomedia' ||
           name == 'cache_manifest.json' ||
-          name.endsWith('.tmp')) {
+          name.endsWith('.tmp') ||
+          name.endsWith('.rcache') ||
+          name.endsWith('.rcache.idx')) {
         continue;
       }
       final dotIdx = name.indexOf('.');

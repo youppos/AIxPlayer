@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import '../../core/ai/local_llm_client.dart';
 import '../../core/browser/hls_downloader.dart';
 import '../../core/cache/network_cache_policy.dart';
+import '../../core/cache/network_video_cache.dart';
 import '../../core/config/pro_features.dart';
 import '../../core/l10n/app_localizations.dart';
 import '../../core/models/media_item.dart';
@@ -101,6 +102,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   Timer? _resumeTipTimer;
   Timer? _viewTickTimer;
   late final MediaStatsRepository _statsRepo;
+  late final NetworkVideoCache _networkVideoCache;
   bool _disposing = false;
   Timer? _autoClearTimer;
   bool _wasPlayingForAutoClear = false;
@@ -124,6 +126,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   void initState() {
     super.initState();
     _statsRepo = ref.read(mediaStatsRepositoryProvider);
+    _networkVideoCache = ref.read(networkVideoCacheProvider);
     final initialIndex = ref.read(feedControllerProvider).currentIndex;
     _pageController = PageController(initialPage: initialIndex);
     _pool = PlayerPoolController(
@@ -223,6 +226,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
         }
       }
     } catch (_) {}
+    _networkVideoCache.pauseAutoCacheTasks();
     _resumeTipTimer?.cancel();
     _viewTickTimer?.cancel();
     _autoClearTimer?.cancel();
@@ -376,9 +380,20 @@ class _FeedPageState extends ConsumerState<FeedPage> {
         headers: item.httpHeaders,
       );
     }
-    final source =
-        await ref.read(mediaSourceRegistryProvider).getOrCreate(config);
-    return source.resolvePlayableStream(item);
+    final registry = ref.read(mediaSourceRegistryProvider);
+    final source = await registry.getOrCreate(config);
+    final resolved = await source.resolvePlayableStream(item);
+    if (item.sourceType.isNetworkSource) {
+      final cachedProxyUri = await registry.resolveCachedProxyUri(
+        item,
+        directUri: resolved.uri,
+        headers: resolved.headers,
+      );
+      if (cachedProxyUri != null) {
+        return (uri: cachedProxyUri, headers: const <String, String>{});
+      }
+    }
+    return resolved;
   }
 
   Future<void> _triggerBackgroundNetworkCache(
@@ -660,6 +675,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     if (reset || item?.id != _trackedItemId) {
       if (_trackedItemId != null && _trackedItemId != item?.id) {
         _persistCurrentPositionNow();
+        _networkVideoCache.pauseAutoCacheTasks(exceptItemId: item?.id);
       }
       _viewTracker = PlaybackViewTracker();
       _trackedItemId = item?.id;
@@ -1151,6 +1167,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     ref.listen<int>(navigationTabProvider, (prev, next) {
       if (prev == 0 && next != 0 && !ref.read(audioOnlyModeProvider)) {
         unawaited(_pool.pauseActive());
+        _networkVideoCache.pauseAutoCacheTasks();
       } else if (prev != 0 && next == 0) {
         final hasReturnTab = ref.read(feedReturnTabProvider) != null;
         if (hasReturnTab ||
@@ -1565,6 +1582,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
       message: msg,
       duration: const Duration(seconds: 4),
       maxLines: 2,
+      glassStyle: true,
     );
   }
 

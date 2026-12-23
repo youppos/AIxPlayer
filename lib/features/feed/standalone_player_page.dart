@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 
 import '../../core/browser/hls_downloader.dart';
 import '../../core/cache/network_cache_policy.dart';
+import '../../core/cache/network_video_cache.dart';
 import '../../core/config/pro_features.dart';
 import '../../core/l10n/app_localizations.dart';
 import '../../core/models/media_item.dart';
@@ -86,6 +87,7 @@ class _StandaloneVideoPlayerPageState
   Timer? _resumeTipTimer;
   Timer? _viewTickTimer;
   late final MediaStatsRepository _statsRepo;
+  late final NetworkVideoCache _networkVideoCache;
   bool _disposing = false;
   Timer? _autoClearTimer;
   Timer? _networkStallCheckTimer;
@@ -118,6 +120,7 @@ class _StandaloneVideoPlayerPageState
   void initState() {
     super.initState();
     _statsRepo = ref.read(mediaStatsRepositoryProvider);
+    _networkVideoCache = ref.read(networkVideoCacheProvider);
     _items = List<MediaItem>.of(widget.items);
     _currentIndex = _items.isEmpty
         ? 0
@@ -179,6 +182,7 @@ class _StandaloneVideoPlayerPageState
     try {
       _persistCurrentPositionNow();
     } catch (_) {}
+    _networkVideoCache.pauseAutoCacheTasks();
     _resumeTipTimer?.cancel();
     _viewTickTimer?.cancel();
     _autoClearTimer?.cancel();
@@ -324,9 +328,20 @@ class _StandaloneVideoPlayerPageState
         headers: item.httpHeaders,
       );
     }
-    final source =
-        await ref.read(mediaSourceRegistryProvider).getOrCreate(config);
-    return source.resolvePlayableStream(item);
+    final registry = ref.read(mediaSourceRegistryProvider);
+    final source = await registry.getOrCreate(config);
+    final resolved = await source.resolvePlayableStream(item);
+    if (item.sourceType.isNetworkSource) {
+      final cachedProxyUri = await registry.resolveCachedProxyUri(
+        item,
+        directUri: resolved.uri,
+        headers: resolved.headers,
+      );
+      if (cachedProxyUri != null) {
+        return (uri: cachedProxyUri, headers: const <String, String>{});
+      }
+    }
+    return resolved;
   }
 
   Future<void> _triggerBackgroundNetworkCache(
@@ -564,6 +579,7 @@ class _StandaloneVideoPlayerPageState
     if (reset || item?.id != _trackedItemId) {
       if (_trackedItemId != null && _trackedItemId != item?.id) {
         _persistCurrentPositionNow();
+        _networkVideoCache.pauseAutoCacheTasks(exceptItemId: item?.id);
       }
       _viewTracker = PlaybackViewTracker();
       _trackedItemId = item?.id;
@@ -1244,6 +1260,7 @@ class _StandaloneVideoPlayerPageState
             _persistCurrentPositionNow();
           } catch (_) {}
           _networkStallCheckTimer?.cancel();
+          _networkVideoCache.pauseAutoCacheTasks();
           unawaited(_pool.dispose());
           return;
         }
