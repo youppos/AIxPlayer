@@ -1769,6 +1769,13 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                 ),
               ));
 
+    final showLandscapeControls = !widget.isScreenLocked &&
+        widget.isLandscape &&
+        !widget.isClearScreen &&
+        ((widget.gesturePreset == GesturePreset.douyinSelected &&
+                _controlsVisible) ||
+            (widget.gesturePreset == GesturePreset.classicSwipe && !isPlaying));
+
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -1889,17 +1896,14 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
           ),
         if (widget.isLandscape &&
             ((widget.isScreenLocked && _lockHintVisible) ||
-                (!widget.isScreenLocked &&
-                    !widget.isClearScreen &&
-                    (widget.gesturePreset == GesturePreset.classicSwipe ||
-                        _controlsVisible))))
+                showLandscapeControls))
           Positioned(
             right: 20,
             top: 0,
             bottom: 0,
             child: Center(
               child: Material(
-                color: Colors.black.withValues(alpha: 0.56),
+                color: Colors.black.withValues(alpha: 0.48),
                 shape: const CircleBorder(
                   side: BorderSide(color: Colors.white24, width: 0.8),
                 ),
@@ -1920,13 +1924,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
               ),
             ),
           ),
-        if (!widget.isScreenLocked &&
-            widget.isLandscape &&
-            !widget.isClearScreen &&
-            ((widget.gesturePreset == GesturePreset.douyinSelected &&
-                    _controlsVisible) ||
-                (widget.gesturePreset == GesturePreset.classicSwipe &&
-                    !isPlaying))) ...[
+        if (showLandscapeControls) ...[
           // Top Douyin-style landscape bar: back + title
           Positioned(
             top: 0,
@@ -1949,6 +1947,8 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                 child: Row(
                   children: [
                     IconButton(
+                      key: const Key('feed_landscape_back_button'),
+                      tooltip: AppLocalizations.of(context).exitFullscreen,
                       onPressed: widget.onToggleLandscape,
                       icon: const Icon(
                         Icons.arrow_back_ios_new_rounded,
@@ -2033,7 +2033,9 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                               size: 22,
                             ),
                           ),
+                          const Spacer(),
                           TextButton(
+                            key: const Key('feed_landscape_speed_button'),
                             style: TextButton.styleFrom(
                               visualDensity: VisualDensity.compact,
                               padding:
@@ -2043,7 +2045,22 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                             ),
                             onPressed: () {
                               _scheduleControlsAutoHide();
-                              widget.onOpenLongPressMenu();
+                              unawaited(
+                                showSpeedPickerSheet(
+                                  context: context,
+                                  currentRate: widget.playbackRate,
+                                  onSelectRate: (rate) {
+                                    if ((rate - 1.0).abs() < 0.01 &&
+                                        widget.onUnlockSpeed != null) {
+                                      widget.onUnlockSpeed!();
+                                    } else if (widget.onLockSpeed != null) {
+                                      widget.onLockSpeed!(rate);
+                                    } else {
+                                      unawaited(handle?.setRate(rate));
+                                    }
+                                  },
+                                ),
+                              );
                             },
                             child: Text(
                               (widget.playbackRate - 1.0).abs() < 0.01
@@ -2056,6 +2073,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                             ),
                           ),
                           IconButton(
+                            key: const Key('feed_landscape_more_button'),
                             visualDensity: VisualDensity.compact,
                             padding: const EdgeInsets.all(6),
                             constraints: const BoxConstraints(
@@ -2071,29 +2089,6 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                               color: Colors.white,
                             ),
                           ),
-                          const Spacer(),
-                        Material(
-                          color: Colors.black.withValues(alpha: 0.56),
-                          shape: const CircleBorder(
-                            side: BorderSide(color: Colors.white24, width: 0.8),
-                          ),
-                          child: IconButton(
-                            key: const Key('feed_landscape_button'),
-                            tooltip: AppLocalizations.of(context).exitFullscreen,
-                            visualDensity: VisualDensity.compact,
-                            constraints: const BoxConstraints.tightFor(
-                              width: 40,
-                              height: 40,
-                            ),
-                            padding: EdgeInsets.zero,
-                            onPressed: widget.onToggleLandscape,
-                            icon: const Icon(
-                              Icons.fullscreen_exit_rounded,
-                              color: Colors.white,
-                              size: 22,
-                            ),
-                          ),
-                        ),
                         ],
                       ),
                     ),
@@ -2268,33 +2263,40 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                         right: 0,
                         top: buttonTop,
                         child: Center(
-                          child: OutlinedButton.icon(
-                            key: const Key('feed_landscape_button'),
-                            style: OutlinedButton.styleFrom(
-                              backgroundColor:
-                                  const Color(0xFF1A1A1E).withValues(alpha: 0.78),
-                              foregroundColor: Colors.white,
-                              side: const BorderSide(
-                                color: Colors.white24,
+                          child: Material(
+                            color: Colors.black.withValues(alpha: 0.45),
+                            shape: StadiumBorder(
+                              side: BorderSide(
+                                color: Colors.white.withValues(alpha: 0.20),
                                 width: 0.8,
                               ),
-                              shape: const StadiumBorder(),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 8,
-                              ),
-                              visualDensity: VisualDensity.compact,
                             ),
-                            onPressed: widget.onToggleLandscape,
-                            icon: const Icon(
-                              Icons.screen_rotation_rounded,
-                              size: 16,
-                            ),
-                            label: Text(
-                              l10n.enterFullscreen,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              key: const Key('feed_landscape_button'),
+                              onTap: widget.onToggleLandscape,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 7,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const _DouyinRotateFullscreenIcon(size: 16),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      l10n.enterFullscreen,
+                                      style: TextStyle(
+                                        color:
+                                            Colors.white.withValues(alpha: 0.94),
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                        height: 1.1,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -2326,55 +2328,31 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                 },
               ),
             ),
-        ] else if (!widget.isScreenLocked &&
-            (widget.isLandscape || widget.isClearScreen))
-          // Minimal corner control so the user can always exit fullscreen or clear-screen mode
+        ] else if (!widget.isScreenLocked && widget.isClearScreen)
+          // Minimal corner control so the user can always exit clear-screen mode
           Positioned(
             right: 16,
             bottom: 28,
             child: Opacity(
               opacity: 0.72,
-              child: widget.isLandscape
-                  ? Material(
-                      color: Colors.black.withValues(alpha: 0.56),
-                      shape: const CircleBorder(
-                        side: BorderSide(color: Colors.white24, width: 0.8),
-                      ),
-                      child: IconButton(
-                        key: const Key('feed_landscape_button'),
-                        tooltip: AppLocalizations.of(context).exitFullscreen,
-                        visualDensity: VisualDensity.compact,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 40,
-                          height: 40,
-                        ),
-                        padding: EdgeInsets.zero,
-                        onPressed: widget.onToggleLandscape,
-                        icon: const Icon(
-                          Icons.fullscreen_exit_rounded,
-                          color: Colors.white,
-                          size: 22,
-                        ),
-                      ),
-                    )
-                  : FilledButton.tonalIcon(
-                      key: const Key('feed_exit_clear_screen'),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: Colors.black.withValues(alpha: 0.6),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      onPressed: widget.onExitClearScreen,
-                      icon: const Icon(Icons.visibility_outlined, size: 16),
-                      label: Text(
-                        AppLocalizations.of(context).exitClearScreen,
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ),
+              child: FilledButton.tonalIcon(
+                key: const Key('feed_exit_clear_screen'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.black.withValues(alpha: 0.6),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: widget.onExitClearScreen,
+                icon: const Icon(Icons.visibility_outlined, size: 16),
+                label: Text(
+                  AppLocalizations.of(context).exitClearScreen,
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
             ),
           ),
       ],
@@ -2797,4 +2775,63 @@ class _BufferingSpeedOverlay extends StatelessWidget {
       ),
     );
   }
+}
+
+class _DouyinRotateFullscreenIcon extends StatelessWidget {
+  const _DouyinRotateFullscreenIcon({this.size = 16});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _DouyinRotateFullscreenPainter(),
+    );
+  }
+}
+
+class _DouyinRotateFullscreenPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 16.0;
+    final paint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.94)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.35 * s
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    // Upright phone outline on the left
+    final phoneRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(2.0 * s, 2.2 * s, 7.6 * s, 11.6 * s),
+      Radius.circular(1.6 * s),
+    );
+    canvas.drawRRect(phoneRect, paint);
+
+    // Rotated landscape frame hint extending to the right-bottom
+    final landscapePath = Path()
+      ..moveTo(9.6 * s, 7.4 * s)
+      ..lineTo(12.6 * s, 7.4 * s)
+      ..quadraticBezierTo(14.0 * s, 7.4 * s, 14.0 * s, 8.8 * s)
+      ..lineTo(14.0 * s, 12.4 * s)
+      ..quadraticBezierTo(14.0 * s, 13.8 * s, 12.6 * s, 13.8 * s)
+      ..lineTo(9.6 * s, 13.8 * s);
+    canvas.drawPath(landscapePath, paint);
+
+    // Small curved rotation arrow at top-right
+    final arrowPath = Path()
+      ..moveTo(11.4 * s, 2.4 * s)
+      ..quadraticBezierTo(13.8 * s, 2.6 * s, 13.8 * s, 5.0 * s);
+    canvas.drawPath(arrowPath, paint);
+
+    final arrowTip = Path()
+      ..moveTo(12.4 * s, 4.3 * s)
+      ..lineTo(13.8 * s, 5.2 * s)
+      ..lineTo(14.7 * s, 3.8 * s);
+    canvas.drawPath(arrowTip, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

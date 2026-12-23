@@ -354,16 +354,9 @@ void main() {
       await tester.tap(enterLandscape);
       await tester.pumpAndSettle();
 
-      // Req #2: exit fullscreen button has ONLY icon, no "退出全屏" text
-      final exitLandscape = find.byKey(const Key('feed_landscape_button'));
-      expect(exitLandscape, findsOneWidget);
-      expect(
-        find.descendant(
-          of: exitLandscape,
-          matching: find.byIcon(Icons.fullscreen_exit_rounded),
-        ),
-        findsOneWidget,
-      );
+      // Douyin-style landscape: no bottom-right exit button, and lock button is hidden while playing
+      expect(find.byIcon(Icons.fullscreen_exit_rounded), findsNothing);
+      expect(find.byKey(const Key('feed_screen_lock_button')), findsNothing);
       expect(find.text('退出全屏'), findsNothing);
 
       // Req #3: PageView uses NeverScrollableScrollPhysics in landscape
@@ -373,8 +366,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(container.read(feedControllerProvider).currentIndex, 0);
 
-      // Exit landscape -> vertical scroll physics restored
-      await tester.tap(exitLandscape);
+      // Tap to pause -> top-left back button & lock button appear; tap back to exit landscape
+      await tester.tap(find.byType(PageView));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      final backFromLandscape =
+          find.byKey(const Key('feed_landscape_back_button'));
+      expect(backFromLandscape, findsOneWidget);
+      expect(find.byKey(const Key('feed_screen_lock_button')), findsOneWidget);
+
+      await tester.tap(backFromLandscape);
       await tester.pumpAndSettle();
       final restoredPageView = tester.widget<PageView>(find.byType(PageView));
       expect(restoredPageView.physics, isNull);
@@ -727,18 +728,21 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Paused in landscape classicSwipe -> scrubber & controls are visible
+      // Paused in landscape classicSwipe -> scrubber, lock button & controls are visible
       final scrubber = find.byKey(const Key('feed_progress_scrubber'));
       expect(scrubber, findsOneWidget);
+      expect(find.byKey(const Key('feed_screen_lock_button')), findsOneWidget);
+      expect(find.byIcon(Icons.fullscreen_exit_rounded), findsNothing);
       final track = find.byKey(const Key('feed_progress_scrubber_track'));
       expect(tester.getSize(track).height, closeTo(12.0, 0.1));
 
-      // Tapping center play button resumes playback and hides classic landscape scrubber
+      // Tapping center play button resumes playback and hides classic landscape scrubber & lock button
       await tester.tap(find.byKey(const Key('center_play_button')));
       await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       expect(handle.isPlaying, isTrue);
       expect(find.byKey(const Key('feed_progress_scrubber')), findsNothing);
+      expect(find.byKey(const Key('feed_screen_lock_button')), findsNothing);
     },
   );
 }

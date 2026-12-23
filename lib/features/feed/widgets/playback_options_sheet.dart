@@ -48,13 +48,13 @@ Future<void> showPlaybackOptionsSheet({
   String? currentFeedSourceLabel,
   VoidCallback? onSelectFeedSourceTap,
 }) {
-  return showModalBottomSheet<void>(
-    context: context,
-    backgroundColor: Colors.transparent,
-    barrierColor: Colors.black.withValues(alpha: 0.25),
-    isScrollControlled: true,
-    builder: (sheetContext) => _PlaybackOptionsSheet(
+  final size = MediaQuery.sizeOf(context);
+  final isLandscape = size.width > size.height;
+
+  Widget buildContent(BuildContext sheetContext, {required bool isDrawer}) {
+    return _PlaybackOptionsSheet(
       sheetContext: sheetContext,
+      isLandscapeDrawer: isDrawer,
       currentRate: currentRate,
       onSelectRate: onSelectRate,
       currentMode: currentMode,
@@ -86,6 +86,104 @@ Future<void> showPlaybackOptionsSheet({
       onVolumeChanged: onVolumeChanged,
       currentFeedSourceLabel: currentFeedSourceLabel,
       onSelectFeedSourceTap: onSelectFeedSourceTap,
+    );
+  }
+
+  if (isLandscape) {
+    return showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      barrierColor: Colors.black.withValues(alpha: 0.25),
+      transitionDuration: const Duration(milliseconds: 220),
+      pageBuilder: (dialogContext, _, _) => Align(
+        alignment: Alignment.centerRight,
+        child: Material(
+          type: MaterialType.transparency,
+          child: buildContent(dialogContext, isDrawer: true),
+        ),
+      ),
+      transitionBuilder: (_, animation, _, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+        return SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(1, 0),
+            end: Offset.zero,
+          ).animate(curved),
+          child: child,
+        );
+      },
+    );
+  }
+
+  return showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    barrierColor: Colors.black.withValues(alpha: 0.25),
+    isScrollControlled: true,
+    builder: (sheetContext) => buildContent(sheetContext, isDrawer: false),
+  );
+}
+
+/// Opens a dedicated playback-speed selector (right-side drawer in landscape,
+/// compact bottom sheet in portrait).
+Future<void> showSpeedPickerSheet({
+  required BuildContext context,
+  required double currentRate,
+  required ValueChanged<double> onSelectRate,
+}) {
+  final size = MediaQuery.sizeOf(context);
+  final isLandscape = size.width > size.height;
+
+  if (isLandscape) {
+    return showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      barrierColor: Colors.black.withValues(alpha: 0.25),
+      transitionDuration: const Duration(milliseconds: 200),
+      pageBuilder: (dialogContext, _, _) => Align(
+        alignment: Alignment.centerRight,
+        child: Material(
+          type: MaterialType.transparency,
+          child: _SpeedPickerPanel(
+            sheetContext: dialogContext,
+            isLandscapeDrawer: true,
+            currentRate: currentRate,
+            onSelectRate: onSelectRate,
+          ),
+        ),
+      ),
+      transitionBuilder: (_, animation, _, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+        return SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(1, 0),
+            end: Offset.zero,
+          ).animate(curved),
+          child: child,
+        );
+      },
+    );
+  }
+
+  return showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    barrierColor: Colors.black.withValues(alpha: 0.25),
+    builder: (sheetContext) => _SpeedPickerPanel(
+      sheetContext: sheetContext,
+      isLandscapeDrawer: false,
+      currentRate: currentRate,
+      onSelectRate: onSelectRate,
     ),
   );
 }
@@ -184,6 +282,7 @@ class _SheetPalette {
 class _PlaybackOptionsSheet extends StatefulWidget {
   const _PlaybackOptionsSheet({
     required this.sheetContext,
+    this.isLandscapeDrawer = false,
     required this.currentRate,
     required this.onSelectRate,
     required this.currentMode,
@@ -218,6 +317,7 @@ class _PlaybackOptionsSheet extends StatefulWidget {
   });
 
   final BuildContext sheetContext;
+  final bool isLandscapeDrawer;
   final double currentRate;
   final ValueChanged<double> onSelectRate;
   final FeedPlaybackMode currentMode;
@@ -334,122 +434,28 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
   @override
   Widget build(BuildContext context) {
     final palette = _SheetPalette.of(context);
-    final screenHeight = MediaQuery.sizeOf(context).height;
+    final screenSize = MediaQuery.sizeOf(context);
+    final screenHeight = screenSize.height;
     final sheetHeight = screenHeight * 0.5;
-    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    final viewPadding = MediaQuery.viewPaddingOf(context);
+    final bottomInset = viewPadding.bottom;
     final l10n = AppLocalizations.of(context);
     final tagsPreview = widget.currentTags.isEmpty
         ? null
         : widget.currentTags.length <= 2
             ? widget.currentTags.map((t) => '#$t').join(' ')
             : '${widget.currentTags.take(2).map((t) => '#$t').join(' ')} +${widget.currentTags.length - 2}';
-    return Transform.translate(
-      offset: Offset(0, _dragOffset),
-      child: Listener(
-        onPointerDown: (event) {
-          _snapBackCtrl.stop();
-          _lastPointerX = event.position.dx;
-          _lastPointerY = event.position.dy;
-          _lastPointerTime = DateTime.now();
-          _lastVelocityY = 0;
-          _pullingSheet = false;
-          _dismissTriggered = false;
-        },
-        onPointerMove: (event) {
-          if (_dismissTriggered) return;
-          final prevX = _lastPointerX;
-          final prevY = _lastPointerY;
-          final prevTime = _lastPointerTime;
-          final now = DateTime.now();
-          _lastPointerX = event.position.dx;
-          _lastPointerY = event.position.dy;
-          _lastPointerTime = now;
-          if (prevY == null) return;
-          final dx = prevX != null ? event.position.dx - prevX : 0.0;
-          final dy = event.position.dy - prevY;
-          if (prevTime != null) {
-            final dtMs = now.difference(prevTime).inMilliseconds;
-            if (dtMs > 0) {
-              _lastVelocityY = (dy / dtMs) * 1000;
-            }
-          }
-          final atTop = !_scrollCtrl.hasClients || _scrollCtrl.offset <= 0.5;
-          if (!_pullingSheet) {
-            if (atTop && dy > 0 && dy.abs() > dx.abs() * 1.2) {
-              _pullingSheet = true;
-            } else {
-              return;
-            }
-          }
-          final nextOffset = (_dragOffset + dy).clamp(0.0, sheetHeight);
-          if (nextOffset == 0 && dy < 0) {
-            _pullingSheet = false;
-          }
-          setState(() => _dragOffset = nextOffset);
-        },
-        onPointerUp: (_) => _finishDrag(sheetHeight),
-        onPointerCancel: (_) => _finishDrag(sheetHeight),
-        child: ClipRRect(
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-            child: Container(
-              key: const Key('playback_options_sheet_container'),
-              height: sheetHeight,
-              decoration: BoxDecoration(
-                color: palette.sheetBg,
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(20)),
-                border: Border(
-                  top: BorderSide(
-                    color: palette.topBorder,
-                    width: 0.9,
-                  ),
-                ),
-              ),
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-          child: Column(
-            children: [
-              // Fixed drag handle at the top of the half-screen sheet
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onVerticalDragUpdate: (details) {
-                  if (_dismissTriggered) return;
-                  _snapBackCtrl.stop();
-                  final nextOffset = (_dragOffset + details.delta.dy)
-                      .clamp(0.0, sheetHeight);
-                  setState(() => _dragOffset = nextOffset);
-                },
-                onVerticalDragEnd: (details) {
-                  _lastVelocityY = details.velocity.pixelsPerSecond.dy;
-                  _finishDrag(sheetHeight);
-                },
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 2, bottom: 12),
-                  child: Center(
-                    child: Container(
-                      key: const Key('playback_options_drag_handle'),
-                      width: 38,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: palette.handleColor,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Expanded(
-                child: SingleChildScrollView(
-                  key: const Key('playback_options_scroll_view'),
-                  controller: _scrollCtrl,
-                  physics: _pullingSheet && _dragOffset > 0
-                      ? const NeverScrollableScrollPhysics()
-                      : const ClampingScrollPhysics(),
-                  padding: EdgeInsets.only(bottom: 16 + bottomInset),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
+
+    final scrollBody = SingleChildScrollView(
+      key: const Key('playback_options_scroll_view'),
+      controller: _scrollCtrl,
+      physics: (!widget.isLandscapeDrawer && _pullingSheet && _dragOffset > 0)
+          ? const NeverScrollableScrollPhysics()
+          : const ClampingScrollPhysics(),
+      padding: EdgeInsets.only(bottom: 16 + bottomInset),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
             // Top quick action card: not interested, tags, delete / trash
             Material(
               color: palette.cardBg,
@@ -993,13 +999,152 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                 ],
               ),
             ),
-                    ],
+        ],
+      ),
+    );
+
+    if (widget.isLandscapeDrawer) {
+      final drawerWidth = (screenSize.width * 0.42).clamp(300.0, 390.0);
+      final rightInset = viewPadding.right;
+      final topInset = viewPadding.top;
+      return GestureDetector(
+        onHorizontalDragEnd: (details) {
+          if ((details.primaryVelocity ?? 0) > 320 && !_dismissTriggered) {
+            _dismissTriggered = true;
+            Navigator.of(widget.sheetContext).pop();
+          }
+        },
+        child: ClipRRect(
+          borderRadius: const BorderRadius.horizontal(left: Radius.circular(18)),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+            child: Container(
+              key: const Key('playback_options_landscape_drawer'),
+              width: drawerWidth,
+              height: screenHeight,
+              decoration: BoxDecoration(
+                color: palette.isDark
+                    ? Colors.black.withValues(alpha: 0.78)
+                    : palette.sheetBg,
+                borderRadius:
+                    const BorderRadius.horizontal(left: Radius.circular(18)),
+                border: Border(
+                  left: BorderSide(color: palette.topBorder, width: 0.9),
+                ),
+              ),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                14 + topInset,
+                16 + rightInset,
+                0,
+              ),
+              child: scrollBody,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Transform.translate(
+      offset: Offset(0, _dragOffset),
+      child: Listener(
+        onPointerDown: (event) {
+          _snapBackCtrl.stop();
+          _lastPointerX = event.position.dx;
+          _lastPointerY = event.position.dy;
+          _lastPointerTime = DateTime.now();
+          _lastVelocityY = 0;
+          _pullingSheet = false;
+          _dismissTriggered = false;
+        },
+        onPointerMove: (event) {
+          if (_dismissTriggered) return;
+          final prevX = _lastPointerX;
+          final prevY = _lastPointerY;
+          final prevTime = _lastPointerTime;
+          final now = DateTime.now();
+          _lastPointerX = event.position.dx;
+          _lastPointerY = event.position.dy;
+          _lastPointerTime = now;
+          if (prevY == null) return;
+          final dx = prevX != null ? event.position.dx - prevX : 0.0;
+          final dy = event.position.dy - prevY;
+          if (prevTime != null) {
+            final dtMs = now.difference(prevTime).inMilliseconds;
+            if (dtMs > 0) {
+              _lastVelocityY = (dy / dtMs) * 1000;
+            }
+          }
+          final atTop = !_scrollCtrl.hasClients || _scrollCtrl.offset <= 0.5;
+          if (!_pullingSheet) {
+            if (atTop && dy > 0 && dy.abs() > dx.abs() * 1.2) {
+              _pullingSheet = true;
+            } else {
+              return;
+            }
+          }
+          final nextOffset = (_dragOffset + dy).clamp(0.0, sheetHeight);
+          if (nextOffset == 0 && dy < 0) {
+            _pullingSheet = false;
+          }
+          setState(() => _dragOffset = nextOffset);
+        },
+        onPointerUp: (_) => _finishDrag(sheetHeight),
+        onPointerCancel: (_) => _finishDrag(sheetHeight),
+        child: ClipRRect(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+            child: Container(
+              key: const Key('playback_options_sheet_container'),
+              height: sheetHeight,
+              decoration: BoxDecoration(
+                color: palette.sheetBg,
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(20)),
+                border: Border(
+                  top: BorderSide(
+                    color: palette.topBorder,
+                    width: 0.9,
                   ),
                 ),
               ),
-            ],
-          ),
-        ),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+              child: Column(
+                children: [
+                  // Fixed drag handle at the top of the half-screen sheet
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onVerticalDragUpdate: (details) {
+                      if (_dismissTriggered) return;
+                      _snapBackCtrl.stop();
+                      final nextOffset = (_dragOffset + details.delta.dy)
+                          .clamp(0.0, sheetHeight);
+                      setState(() => _dragOffset = nextOffset);
+                    },
+                    onVerticalDragEnd: (details) {
+                      _lastVelocityY = details.velocity.pixelsPerSecond.dy;
+                      _finishDrag(sheetHeight);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 2, bottom: 12),
+                      child: Center(
+                        child: Container(
+                          key: const Key('playback_options_drag_handle'),
+                          width: 38,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: palette.handleColor,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Expanded(child: scrollBody),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -1544,6 +1689,172 @@ class _AppleCapsuleSliderState extends State<AppleCapsuleSlider> {
           ),
         );
       },
+    );
+  }
+}
+
+class _SpeedPickerPanel extends StatelessWidget {
+  const _SpeedPickerPanel({
+    required this.sheetContext,
+    required this.isLandscapeDrawer,
+    required this.currentRate,
+    required this.onSelectRate,
+  });
+
+  final BuildContext sheetContext;
+  final bool isLandscapeDrawer;
+  final double currentRate;
+  final ValueChanged<double> onSelectRate;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _SheetPalette.of(context);
+    final viewPadding = MediaQuery.viewPaddingOf(context);
+    final speeds = isLandscapeDrawer
+        ? kPlaybackSpeedOptions.reversed.toList()
+        : kPlaybackSpeedOptions;
+
+    final listContent = Column(
+      mainAxisSize: isLandscapeDrawer ? MainAxisSize.max : MainAxisSize.min,
+      mainAxisAlignment: isLandscapeDrawer
+          ? MainAxisAlignment.center
+          : MainAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Text(
+            '播放倍速',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: palette.secondaryText,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.5,
+            ),
+          ),
+        ),
+        for (final rate in speeds) ...[
+          Builder(
+            builder: (context) {
+              final selected = (currentRate - rate).abs() < 0.01;
+              final label = (rate - 1.0).abs() < 0.01
+                  ? '1.0x 正常'
+                  : '${rate}x';
+              return InkWell(
+                key: Key('speed_picker_option_${rate}x'),
+                borderRadius: BorderRadius.circular(10),
+                onTap: () {
+                  onSelectRate(rate);
+                  Navigator.of(sheetContext).pop();
+                },
+                child: Container(
+                  height: 44,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? palette.accent.withValues(alpha: 0.18)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        label,
+                        style: TextStyle(
+                          color: selected
+                              ? palette.accent
+                              : palette.primaryText,
+                          fontSize: 15,
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w500,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      if (selected) ...[
+                        const SizedBox(width: 6),
+                        Icon(
+                          Icons.check_rounded,
+                          size: 16,
+                          color: palette.accent,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ],
+    );
+
+    if (isLandscapeDrawer) {
+      final screenSize = MediaQuery.sizeOf(context);
+      return GestureDetector(
+        onHorizontalDragEnd: (details) {
+          if ((details.primaryVelocity ?? 0) > 320) {
+            Navigator.of(sheetContext).pop();
+          }
+        },
+        child: ClipRRect(
+          borderRadius:
+              const BorderRadius.horizontal(left: Radius.circular(18)),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+            child: Container(
+              key: const Key('speed_picker_landscape_drawer'),
+              width: (screenSize.width * 0.24).clamp(180.0, 230.0),
+              height: screenSize.height,
+              decoration: BoxDecoration(
+                color: palette.isDark
+                    ? Colors.black.withValues(alpha: 0.78)
+                    : palette.sheetBg,
+                borderRadius:
+                    const BorderRadius.horizontal(left: Radius.circular(18)),
+                border: Border(
+                  left: BorderSide(color: palette.topBorder, width: 0.9),
+                ),
+              ),
+              padding: EdgeInsets.fromLTRB(
+                14,
+                16 + viewPadding.top,
+                14 + viewPadding.right,
+                16 + viewPadding.bottom,
+              ),
+              child: Center(
+                child: SingleChildScrollView(child: listContent),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return ClipRRect(
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+        child: Container(
+          key: const Key('speed_picker_bottom_sheet'),
+          decoration: BoxDecoration(
+            color: palette.sheetBg,
+            borderRadius:
+                const BorderRadius.vertical(top: Radius.circular(20)),
+            border: Border(
+              top: BorderSide(color: palette.topBorder, width: 0.9),
+            ),
+          ),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            16 + viewPadding.bottom,
+          ),
+          child: listContent,
+        ),
+      ),
     );
   }
 }
