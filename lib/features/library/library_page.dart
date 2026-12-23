@@ -669,6 +669,20 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     return ref.read(mediaSourceRegistryProvider).listNfsExports(cfg);
   }
 
+  Future<String?> _testWebDavConnection(
+    SourceConfig cfg,
+    String enteredPassword,
+  ) async {
+    var pwd = enteredPassword;
+    if (pwd.isEmpty && cfg.id != 'test_webdav') {
+      pwd = await ref.read(credentialVaultProvider).readSourcePassword(cfg.id) ??
+          '';
+    }
+    return ref
+        .read(mediaSourceRegistryProvider)
+        .testWebDavConnection(cfg, pwd);
+  }
+
   Future<void> _addSource() async {
     final result = await showDialog<AddSourceResult>(
       context: context,
@@ -679,6 +693,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         onListSmbShares: _listSmbShares,
         onTestNfsConnection: _testNfsConnection,
         onListNfsExports: _listNfsExports,
+        onTestWebDavConnection: _testWebDavConnection,
       ),
     );
     if (result == null) return;
@@ -702,6 +717,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         onListSmbShares: _listSmbShares,
         onTestNfsConnection: _testNfsConnection,
         onListNfsExports: _listNfsExports,
+        onTestWebDavConnection: _testWebDavConnection,
       ),
     );
     if (result == null) return;
@@ -1232,6 +1248,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       return;
     }
 
+    ref.read(thumbnailServiceProvider).clearFailureCache();
     final targets = _selectedSourceId != null
         ? _sources.where((s) => s.id == _selectedSourceId).toList()
         : _sources;
@@ -1683,7 +1700,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       return '没有匹配当前分类/标签筛选的视频';
     }
     if (widget.scope == LibraryScope.network) {
-      return '暂无网络视频，点击右上角 + 添加 SMB / NAS 共享';
+      return '暂无网络视频，支持 SMB / NFS / WebDAV（含网盘挂载）';
     }
     return '暂无本地视频，点击右上角扫描或添加本地文件夹';
   }
@@ -3168,7 +3185,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                             FilledButton.icon(
                               onPressed: _addSource,
                               icon: const Icon(Icons.add_rounded),
-                              label: const Text('添加 SMB / NAS 网络源'),
+                              label: const Text('添加网络源'),
                             ),
                           ],
                         ],
@@ -3613,6 +3630,15 @@ class _MediaCardState extends ConsumerState<_MediaCard> {
     if (oldWidget.item.id != widget.item.id) {
       _thumbPath = null;
       _loadThumbnail();
+    } else if (_thumbPath == null) {
+      unawaited(_refreshCachedThumbnailIfPresent());
+    }
+  }
+
+  Future<void> _refreshCachedThumbnailIfPresent() async {
+    final cached = await _thumbnailService.getCachedPath(widget.item.id);
+    if (cached != null && mounted && _thumbPath == null) {
+      setState(() => _thumbPath = cached);
     }
   }
 
@@ -3863,6 +3889,24 @@ class _MediaListTileState extends ConsumerState<_MediaListTile> {
     super.initState();
     _thumbnailService = ref.read(thumbnailServiceProvider);
     _loadThumbnail();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MediaListTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.id != widget.item.id) {
+      _thumbPath = null;
+      _loadThumbnail();
+    } else if (_thumbPath == null) {
+      unawaited(_refreshCachedThumbnailIfPresent());
+    }
+  }
+
+  Future<void> _refreshCachedThumbnailIfPresent() async {
+    final cached = await _thumbnailService.getCachedPath(widget.item.id);
+    if (cached != null && mounted && _thumbPath == null) {
+      setState(() => _thumbPath = cached);
+    }
   }
 
   @override

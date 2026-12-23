@@ -29,8 +29,9 @@ class ThumbnailService {
     required this.engine,
     this.maxCacheBytes = 500 * 1024 * 1024,
     this.interJobDelay = const Duration(milliseconds: 250),
-    this.frameReadyTimeout = const Duration(seconds: 5),
-  });
+    this.frameReadyTimeout = const Duration(seconds: 10),
+    Directory? cacheDirectoryOverride,
+  }) : _cacheDir = cacheDirectoryOverride;
 
   final VideoEngine engine;
   final int maxCacheBytes;
@@ -78,6 +79,45 @@ class ThumbnailService {
       return file.path;
     }
     return null;
+  }
+
+  /// Persists raw JPEG [bytes] as the cached thumbnail for [itemId].
+  Future<String?> saveThumbnailBytes(String itemId, Uint8List bytes) async {
+    if (_disposed || bytes.isEmpty) return null;
+    final dir = await _ensureCacheDir();
+    final outPath = p.join(dir.path, '${_cacheKey(itemId)}.jpg');
+    final outFile = File(outPath);
+    await outFile.writeAsBytes(bytes, flush: true);
+    _failedIds.remove(itemId);
+    await _enforceLruLimit(dir);
+    return outFile.path;
+  }
+
+  /// Captures a thumbnail directly from an already-playing [player] without
+  /// opening any extra network stream. No-op when a cached thumbnail already
+  /// exists on disk.
+  Future<String?> captureFromActivePlayer(
+    MediaItem item,
+    VideoPlayerHandle player,
+  ) async {
+    if (_disposed || player.isDisposed) return null;
+    if (item.thumbnailPath != null && item.thumbnailPath!.isNotEmpty) {
+      return item.thumbnailPath;
+    }
+    final existing = await getCachedPath(item.id);
+    if (existing != null) return existing;
+    if (player.videoWidth <= 0 || player.videoHeight <= 0) return null;
+    try {
+      final bytes =
+          await player.screenshot().timeout(const Duration(seconds: 3));
+      if (bytes == null || bytes.isEmpty || _disposed) return null;
+      return await saveThumbnailBytes(item.id, bytes);
+    } catch (e) {
+      debugPrint(
+        '[Thumb] active-player capture skipped for "${item.title}": $e',
+      );
+      return null;
+    }
   }
 
   /// Enqueues [item] at the front of the LIFO queue (visible viewport items
@@ -141,7 +181,10 @@ class ThumbnailService {
               debugPrint(
                 '[Thumb] attempt ${attempt + 1} failed for "${job.item.title}": $e',
               );
-              await _workerPlayer?.stop().catchError((_) {});
+              await _workerPlayer
+                  ?.stop()
+                  .timeout(const Duration(seconds: 3), onTimeout: () {})
+                  .catchError((_) {});
             }
             if (attempt == 0 && !_disposed && !job.deleted) {
               await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -186,32 +229,74 @@ class ThumbnailService {
     }
   }
 
-  Future<void> _waitForFirstFrame(
+  /// Opens [uri] on the reused [player] and waits for a *fresh* decoded frame
+  /// from the newly opened media.
+  ///
+  /// IMPORTANT: `media_kit` does not always reset `state.width`/`state.height`
+  /// to 0 after `stop()`, so checking `player.videoWidth > 0` synchronously
+  /// would immediately false-positive on the previous video's dimensions while
+  /// the new stream is still at `dur=0ms`. We therefore subscribe BEFORE
+  /// `open()` and require fresh stream signals (`position > 0` or fresh
+  /// `duration > 0` + `videoSize`) from the new media.
+  Future<bool> _openAndWaitForFirstFrame(
     VideoPlayerHandle player,
-    Duration timeout,
-  ) async {
-    if (player.videoWidth > 0 && player.videoHeight > 0) return;
-    final ready = Completer<void>();
+    Uri uri, {
+    required Map<String, String> httpHeaders,
+    required Duration timeout,
+  }) async {
+    final ready = Completer<bool>();
+    var opened = false;
+    var seenFreshSize = false;
+    var seenFreshDuration = false;
+    var seenFreshPosition = false;
+
+    void tryComplete() {
+      if (!opened || ready.isCompleted) return;
+      final hasDims = player.videoWidth > 0 && player.videoHeight > 0;
+      if ((seenFreshPosition && hasDims) ||
+          (seenFreshSize && seenFreshDuration && hasDims)) {
+        ready.complete(true);
+      }
+    }
+
     StreamSubscription<({int width, int height})>? sizeSub;
     StreamSubscription<Duration>? durSub;
+    StreamSubscription<Duration>? posSub;
     try {
       sizeSub = player.videoSizeStream.listen((size) {
-        if (!ready.isCompleted && size.width > 0 && size.height > 0) {
-          ready.complete();
+        if (size.width > 0 && size.height > 0) {
+          seenFreshSize = true;
+          tryComplete();
         }
       });
       durSub = player.durationStream.listen((dur) {
-        if (!ready.isCompleted &&
-            dur > Duration.zero &&
-            player.videoWidth > 0 &&
-            player.videoHeight > 0) {
-          ready.complete();
+        if (dur > Duration.zero) {
+          seenFreshDuration = true;
+          tryComplete();
         }
       });
-      await ready.future.timeout(timeout, onTimeout: () {});
+      posSub = player.positionStream.listen((pos) {
+        if (pos > Duration.zero) {
+          seenFreshPosition = true;
+          tryComplete();
+        }
+      });
+
+      await player
+          .open(
+            uri,
+            play: true,
+            httpHeaders: httpHeaders,
+          )
+          .timeout(const Duration(seconds: 10));
+      opened = true;
+      tryComplete();
+
+      return await ready.future.timeout(timeout, onTimeout: () => false);
     } finally {
       await sizeSub?.cancel();
       await durSub?.cancel();
+      await posSub?.cancel();
     }
   }
 
@@ -229,44 +314,81 @@ class ThumbnailService {
       if (ok) return outPath;
     }
 
-    final uri = await job.uriResolver(job.item);
-    if (uri == null || _disposed) return null;
+    Uri? uri;
+    try {
+      uri = await job.uriResolver(job.item).timeout(const Duration(seconds: 8));
+    } on TimeoutException {
+      uri = null;
+    }
+    if (uri == null || _disposed) {
+      debugPrint('[Thumb] uri resolve null/timeout for "${job.item.title}"');
+      return null;
+    }
 
     _workerPlayer ??= await engine.createPlayer();
     final player = _workerPlayer!;
     try {
       await player.setVolume(0);
-      await player.open(
-        uri,
-        play: true,
-        httpHeaders: job.item.httpHeaders,
-      );
-
       final isLocalFile = uri.isScheme('file') ||
           job.item.sourceType == MediaSourceType.local;
-      await _waitForFirstFrame(
+      final waitTimeout =
+          isLocalFile ? const Duration(seconds: 4) : frameReadyTimeout;
+      final frameReady = await _openAndWaitForFirstFrame(
         player,
-        isLocalFile ? const Duration(seconds: 2) : frameReadyTimeout,
+        uri,
+        httpHeaders: job.item.httpHeaders,
+        timeout: waitTimeout,
       );
       if (_disposed || job.deleted) return null;
 
-      // Give the decoder a tiny settle window before seeking/screenshotting.
-      await Future<void>.delayed(const Duration(milliseconds: 120));
+      if (!frameReady && (player.videoWidth <= 0 || player.videoHeight <= 0)) {
+        debugPrint(
+          '[Thumb] frame ready timeout (${waitTimeout.inSeconds}s) for '
+          '"${job.item.title}"',
+        );
+        return null;
+      }
+
+      // Give the decoder a settle window and capture an immediate fallback
+      // frame before attempting a seek (large remote MKV/MP4 files can stall
+      // on seek within short windows).
+      await Future<void>.delayed(const Duration(milliseconds: 180));
+      Uint8List? fallbackBytes;
+      try {
+        fallbackBytes =
+            await player.screenshot().timeout(const Duration(seconds: 4));
+      } catch (_) {}
+
       final duration = player.currentDuration;
       Uint8List? bytes;
       if (duration >= const Duration(seconds: 3)) {
         final targetMs = (duration.inMilliseconds * 0.1).round().clamp(500, 3000);
-        await player.seek(Duration(milliseconds: targetMs));
-        await Future<void>.delayed(const Duration(milliseconds: 280));
-        await player.pause();
-        bytes = await player.screenshot();
+        try {
+          await player
+              .seek(Duration(milliseconds: targetMs))
+              .timeout(const Duration(seconds: 6));
+          await Future<void>.delayed(const Duration(milliseconds: 600));
+          await player.pause();
+          bytes =
+              await player.screenshot().timeout(const Duration(seconds: 4));
+        } catch (e) {
+          debugPrint(
+            '[Thumb] seek/capture skipped for "${job.item.title}": $e',
+          );
+        }
       } else {
         await player.pause();
       }
 
       if (bytes == null || bytes.isEmpty) {
-        // Fallback: retry capturing the current frame directly without extra seek.
-        bytes = await player.screenshot();
+        bytes = fallbackBytes;
+      }
+      if (bytes == null || bytes.isEmpty) {
+        // Final retry on current frame directly.
+        try {
+          bytes =
+              await player.screenshot().timeout(const Duration(seconds: 4));
+        } catch (_) {}
       }
       if (bytes == null || bytes.isEmpty) {
         debugPrint(
@@ -280,7 +402,10 @@ class ThumbnailService {
       await outFile.writeAsBytes(bytes, flush: true);
       return outFile.path;
     } finally {
-      await player.stop().catchError((_) {});
+      await player
+          .stop()
+          .timeout(const Duration(seconds: 3), onTimeout: () {})
+          .catchError((_) {});
     }
   }
 

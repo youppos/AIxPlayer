@@ -82,6 +82,9 @@ class _StandaloneVideoPlayerPageState
   bool _isTrackingBuffering = false;
   Duration _lastCacheTickPosition = Duration.zero;
   int _lastSavedPositionMs = -1;
+  int _thumbActivePlayMs = 0;
+  bool _thumbCaptureAttemptedForItem = false;
+  Duration _lastThumbTickPosition = Duration.zero;
   bool _autoResumeCheckedForItem = false;
   String? _resumeTipText;
   Timer? _resumeTipTimer;
@@ -594,6 +597,9 @@ class _StandaloneVideoPlayerPageState
       _isTrackingBuffering = false;
       _lastCacheTickPosition = Duration.zero;
       _lastSavedPositionMs = -1;
+      _thumbActivePlayMs = 0;
+      _thumbCaptureAttemptedForItem = false;
+      _lastThumbTickPosition = Duration.zero;
       _autoResumeCheckedForItem = false;
       _wasPlayingForAutoClear = false;
       _autoOverlayHidden = false;
@@ -712,6 +718,28 @@ class _StandaloneVideoPlayerPageState
         )) {
           _cacheTriggeredForItem = true;
           unawaited(_triggerBackgroundNetworkCache(item));
+        }
+      }
+
+      if (!_thumbCaptureAttemptedForItem &&
+          activeHandle.isPlaying &&
+          !_isTrackingBuffering &&
+          activeHandle.videoWidth > 0 &&
+          activeHandle.videoHeight > 0 &&
+          pos != _lastThumbTickPosition) {
+        _lastThumbTickPosition = pos;
+        _thumbActivePlayMs += tickInterval.inMilliseconds;
+        if (_thumbActivePlayMs >= 3000) {
+          _thumbCaptureAttemptedForItem = true;
+          final policy = ref.read(appPreferencesProvider).networkThumbnailPolicy;
+          if (!item.sourceType.isNetworkSource ||
+              policy != NetworkThumbnailPolicy.disabled) {
+            unawaited(
+              ref
+                  .read(thumbnailServiceProvider)
+                  .captureFromActivePlayer(item, activeHandle),
+            );
+          }
         }
       }
     });
@@ -1287,6 +1315,7 @@ class _StandaloneVideoPlayerPageState
             PageView.builder(
               controller: _pageController,
               scrollDirection: Axis.vertical,
+              allowImplicitScrolling: true,
               physics: (_isScreenLocked || _isLandscape || _isMultiTouchZooming)
                   ? const NeverScrollableScrollPhysics()
                   : null,
@@ -1299,6 +1328,9 @@ class _StandaloneVideoPlayerPageState
                   key: ValueKey(item.id),
                   item: item,
                   handle: handle,
+                  isActive: index == _currentIndex,
+                  resolveCachedThumbnail:
+                      ref.read(thumbnailServiceProvider).getCachedPath,
                   externalError: _playbackErrorItemId == item.id
                       ? _playbackErrorMessage
                       : null,

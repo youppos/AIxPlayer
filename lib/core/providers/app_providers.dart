@@ -560,14 +560,15 @@ enum NetworkThumbnailPolicy {
 extension NetworkThumbnailPolicyX on NetworkThumbnailPolicy {
   String get label => switch (this) {
         NetworkThumbnailPolicy.always => '始终自动抽取',
-        NetworkThumbnailPolicy.cachedOnly => '仅已缓存/已下载',
+        NetworkThumbnailPolicy.cachedOnly => '按需抽取（推荐）',
         NetworkThumbnailPolicy.disabled => '关闭网络封面',
       };
 
   String get description => switch (this) {
-        NetworkThumbnailPolicy.always => '浏览网络库时自动抽取可见视频封面（失败重试 1 次）',
-        NetworkThumbnailPolicy.cachedOnly => '仅对已缓存或已下载到本地的视频抽帧，节省带宽与流量',
-        NetworkThumbnailPolicy.disabled => '不自动抽取网络视频封面，仅显示海报占位图',
+        NetworkThumbnailPolicy.always => '浏览网络库时自动抽取可见视频封面，播放时也会自动补抽',
+        NetworkThumbnailPolicy.cachedOnly =>
+          '浏览时不后台拉流，已缓存/已下载或播放满 3 秒自动保存封面，省流量且不卡播放',
+        NetworkThumbnailPolicy.disabled => '不自动抽取或保存网络视频封面，仅显示海报占位图',
       };
 }
 
@@ -602,7 +603,7 @@ class AppPreferences {
     this.networkCacheStrategy = NetworkCacheStrategy.deepWatch,
     this.networkCacheRetention = NetworkCacheRetention.sevenDays,
     this.networkCacheMaxSize = NetworkCacheMaxSize.gb2,
-    this.networkThumbnailPolicy = NetworkThumbnailPolicy.always,
+    this.networkThumbnailPolicy = NetworkThumbnailPolicy.cachedOnly,
     this.favoriteIconStyle = FavoriteIconStyle.star,
     this.customFavoriteIconPath,
     this.tmdbApiKey = '',

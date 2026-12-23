@@ -162,6 +162,9 @@ class _NetworkCacheSettingsPageState
                   : null,
               onTap: () {
                 notifier.setNetworkThumbnailPolicy(policy);
+                if (policy != NetworkThumbnailPolicy.disabled) {
+                  ref.read(thumbnailServiceProvider).clearFailureCache();
+                }
                 Navigator.of(sheetCtx).pop();
               },
             ),

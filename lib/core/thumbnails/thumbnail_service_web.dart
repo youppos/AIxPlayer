@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../models/media_item.dart';
 import '../player/video_engine.dart';
 
@@ -17,6 +19,15 @@ class ThumbnailService {
   void clearFailureCache() {}
 
   Future<String?> getCachedPath(String itemId) async => null;
+
+  Future<String?> saveThumbnailBytes(String itemId, Uint8List bytes) async =>
+      null;
+
+  Future<String?> captureFromActivePlayer(
+    MediaItem item,
+    VideoPlayerHandle player,
+  ) async =>
+      null;
 
   Future<String?> requestThumbnail(
     MediaItem item,

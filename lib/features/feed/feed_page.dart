@@ -98,6 +98,9 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   bool _isTrackingBuffering = false;
   Duration _lastCacheTickPosition = Duration.zero;
   int _lastSavedPositionMs = -1;
+  int _thumbActivePlayMs = 0;
+  bool _thumbCaptureAttemptedForItem = false;
+  Duration _lastThumbTickPosition = Duration.zero;
   bool _autoResumeCheckedForItem = false;
   String? _resumeTipText;
   Timer? _resumeTipTimer;
@@ -693,6 +696,9 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       _isTrackingBuffering = false;
       _lastCacheTickPosition = Duration.zero;
       _lastSavedPositionMs = -1;
+      _thumbActivePlayMs = 0;
+      _thumbCaptureAttemptedForItem = false;
+      _lastThumbTickPosition = Duration.zero;
       _autoResumeCheckedForItem = false;
       _wasPlayingForAutoClear = false;
       _autoOverlayHidden = false;
@@ -786,6 +792,28 @@ class _FeedPageState extends ConsumerState<FeedPage> {
         )) {
           _cacheTriggeredForItem = true;
           unawaited(_triggerBackgroundNetworkCache(item));
+        }
+      }
+
+      if (!_thumbCaptureAttemptedForItem &&
+          activeHandle.isPlaying &&
+          !_isTrackingBuffering &&
+          activeHandle.videoWidth > 0 &&
+          activeHandle.videoHeight > 0 &&
+          pos != _lastThumbTickPosition) {
+        _lastThumbTickPosition = pos;
+        _thumbActivePlayMs += tickInterval.inMilliseconds;
+        if (_thumbActivePlayMs >= 3000) {
+          _thumbCaptureAttemptedForItem = true;
+          final policy = ref.read(appPreferencesProvider).networkThumbnailPolicy;
+          if (!item.sourceType.isNetworkSource ||
+              policy != NetworkThumbnailPolicy.disabled) {
+            unawaited(
+              ref
+                  .read(thumbnailServiceProvider)
+                  .captureFromActivePlayer(item, activeHandle),
+            );
+          }
         }
       }
     });
@@ -1310,6 +1338,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
             PageView.builder(
               controller: _pageController,
               scrollDirection: Axis.vertical,
+              allowImplicitScrolling: true,
               physics: (_isScreenLocked || _isLandscape || _isMultiTouchZooming)
                   ? const NeverScrollableScrollPhysics()
                   : null,
@@ -1322,6 +1351,9 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                   key: ValueKey(item.id),
                   item: item,
                   handle: handle,
+                  isActive: index == feedState.currentIndex,
+                  resolveCachedThumbnail:
+                      ref.read(thumbnailServiceProvider).getCachedPath,
                   externalError: _playbackErrorItemId == item.id
                       ? _playbackErrorMessage
                       : null,
@@ -1494,10 +1526,14 @@ class FeedItemSlide extends StatefulWidget {
     this.showResolutionBadge = false,
     this.showZoomResetButton = true,
     this.isStandalone = false,
+    this.isActive = true,
+    this.resolveCachedThumbnail,
   });
 
   final MediaItem item;
   final VideoPlayerHandle? handle;
+  final bool isActive;
+  final Future<String?> Function(String itemId)? resolveCachedThumbnail;
   final double playbackRate;
   final bool isSpeedLocked;
   final bool isAudioOnly;
@@ -1558,6 +1594,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
   bool _sawPlaybackOnce = false;
   bool _autoRetriedLoopbackError = false;
   String? _playbackError;
+  String? _resolvedThumbPath;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   Duration _buffer = Duration.zero;
@@ -1576,14 +1613,49 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
   void initState() {
     super.initState();
     _attachHandleStreams();
+    _resolveFallbackThumbnail();
+  }
+
+  void _resolveFallbackThumbnail() {
+    final inlineThumb = widget.item.thumbnailPath?.trim();
+    if (inlineThumb != null && inlineThumb.isNotEmpty) {
+      _resolvedThumbPath = inlineThumb;
+      return;
+    }
+    _resolvedThumbPath = null;
+    final resolver = widget.resolveCachedThumbnail;
+    if (resolver == null) return;
+    final itemId = widget.item.id;
+    unawaited(
+      resolver(itemId).then((path) {
+        if (!mounted || widget.item.id != itemId) return;
+        final trimmed = path?.trim();
+        if (trimmed != null && trimmed.isNotEmpty && trimmed != _resolvedThumbPath) {
+          setState(() => _resolvedThumbPath = trimmed);
+        }
+      }).catchError((_) {}),
+    );
   }
 
   @override
   void didUpdateWidget(covariant FeedItemSlide oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.id != widget.item.id ||
+        oldWidget.item.thumbnailPath != widget.item.thumbnailPath) {
+      _resolveFallbackThumbnail();
+    }
     if (oldWidget.handle != widget.handle) {
       _detachHandleStreams();
       _attachHandleStreams();
+    }
+    if (oldWidget.isActive != widget.isActive) {
+      if (widget.isActive) {
+        _resolutionTagArmed = true;
+        _maybeShowResolutionTag();
+      } else {
+        _stallHintTimer?.cancel();
+        _hideResolutionTag();
+      }
     }
     if (oldWidget.showResolutionBadge != widget.showResolutionBadge) {
       if (!widget.showResolutionBadge) {
@@ -1628,7 +1700,8 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
   }
 
   void _maybeShowResolutionTag() {
-    if (!widget.showResolutionBadge ||
+    if (!widget.isActive ||
+        !widget.showResolutionBadge ||
         !_resolutionTagArmed ||
         !_playing ||
         widget.isAudioOnly ||
@@ -1679,7 +1752,9 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
   }
 
   void _handleBufferingTelemetry(bool buffering) {
-    if (widget.item.sourceType == MediaSourceType.local || _stallHintShown) {
+    if (!widget.isActive ||
+        widget.item.sourceType == MediaSourceType.local ||
+        _stallHintShown) {
       return;
     }
     if (!buffering || _isNearPlaybackEnd) {
@@ -1894,8 +1969,14 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
     final isLandscapeVideo =
         _videoWidth > 0 && _videoHeight > 0 && _videoWidth > _videoHeight;
 
-    final thumbPath = widget.item.thumbnailPath?.trim();
+    final thumbPath = (widget.item.thumbnailPath?.trim().isNotEmpty == true)
+        ? widget.item.thumbnailPath!.trim()
+        : _resolvedThumbPath;
     final hasThumbnail = thumbPath != null && thumbPath.isNotEmpty;
+    final showCoverOverlay = hasThumbnail &&
+        (handle == null ||
+            (!_sawPlaybackOnce &&
+                (_videoWidth <= 0 || _videoHeight <= 0 || _buffering)));
     final mediaContent = widget.isAudioOnly
         ? _AudioOnlyStage(
             title: widget.item.title,
@@ -1905,20 +1986,27 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
             formatClock: _formatClock,
             onExitAudioOnly: widget.onExitAudioOnly,
           )
-        : (handle != null
-            ? handle.buildVideoWidget(fit: widget.videoFitMode.boxFit)
-            : Container(
-                color: Colors.black,
-                alignment: Alignment.center,
-                child: hasThumbnail
-                    ? SizedBox.expand(
-                        child: buildLocalThumbnailImage(
-                          thumbPath,
-                          fit: widget.videoFitMode.boxFit,
-                        ),
-                      )
-                    : const SizedBox.shrink(),
-              ));
+        : Stack(
+            fit: StackFit.expand,
+            children: [
+              if (handle != null)
+                handle.buildVideoWidget(fit: widget.videoFitMode.boxFit)
+              else
+                const ColoredBox(color: Colors.black),
+              if (showCoverOverlay)
+                IgnorePointer(
+                  child: ColoredBox(
+                    color: Colors.black,
+                    child: SizedBox.expand(
+                      child: buildLocalThumbnailImage(
+                        thumbPath,
+                        fit: widget.videoFitMode.boxFit,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          );
     final effectiveError = _playbackError ?? widget.externalError;
 
     final showLandscapeControls = !widget.isScreenLocked &&
@@ -2076,7 +2164,9 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
               ),
             ),
           )
-        else if (!widget.isAudioOnly && (handle == null || _buffering))
+        else if (widget.isActive &&
+            !widget.isAudioOnly &&
+            (handle == null || _buffering))
           _BufferingSpeedOverlay(
             speedBytesPerSec: widget.streamSpeedBps,
             isSmb: widget.item.sourceType == MediaSourceType.smb,
