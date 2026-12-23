@@ -811,7 +811,11 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     }
     final feedNotifier = ref.read(feedControllerProvider.notifier);
     feedNotifier.setCurrentIndex(index);
-    await _pool.activateIndex(index);
+    try {
+      await _pool.activateIndex(index);
+    } catch (e) {
+      debugPrint('[FeedPage] activateIndex($index) failed: $e');
+    }
     if (!mounted) return;
     final activeHandle = _pool.handleAt(index);
     if ((_playbackRate - 1.0).abs() > 0.01) {
@@ -1463,6 +1467,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
   int _bufferingStallCount = 0;
   bool _stallHintShown = false;
   bool _sawPlaybackOnce = false;
+  String? _playbackError;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   Duration _buffer = Duration.zero;
@@ -1474,6 +1479,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
   StreamSubscription<Duration>? _bufPosSub;
   StreamSubscription<bool>? _playSub;
   StreamSubscription<bool>? _bufSub;
+  StreamSubscription<String>? _errSub;
   StreamSubscription<({int width, int height})>? _sizeSub;
 
   @override
@@ -1617,6 +1623,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
 
   void _attachHandleStreams() {
     final handle = widget.handle;
+    _playbackError = null;
     if (handle == null) {
       _videoWidth = 0;
       _videoHeight = 0;
@@ -1625,7 +1632,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
       return;
     }
     _playing = handle.isPlaying;
-    _buffering = false;
+    _buffering = handle.isBuffering;
     _position = handle.currentPosition;
     _duration = handle.currentDuration;
     _buffer = handle.currentBuffer;
@@ -1642,7 +1649,10 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
       if (mounted && _buffer != buf) setState(() => _buffer = buf);
     });
     _playSub = handle.playingStream.listen((playing) {
-      if (playing) _sawPlaybackOnce = true;
+      if (playing) {
+        _sawPlaybackOnce = true;
+        _playbackError = null;
+      }
       if (mounted) setState(() => _playing = playing);
     });
     _bufSub = handle.bufferingStream.listen((buffering) {
@@ -1650,6 +1660,19 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
         setState(() => _buffering = buffering);
       }
       _handleBufferingTelemetry(buffering);
+    });
+    _errSub = handle.errorStream.listen((err) {
+      final msg = err.trim();
+      if (msg.isEmpty) return;
+      debugPrint(
+        '[FeedItemSlide] player error (${widget.item.title}): $msg',
+      );
+      if (mounted) {
+        setState(() {
+          _playbackError = msg;
+          _buffering = false;
+        });
+      }
     });
     _sizeSub = handle.videoSizeStream.listen((size) {
       if (!mounted) return;
@@ -1673,12 +1696,14 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
     unawaited(_bufPosSub?.cancel());
     unawaited(_playSub?.cancel());
     unawaited(_bufSub?.cancel());
+    unawaited(_errSub?.cancel());
     unawaited(_sizeSub?.cancel());
     _posSub = null;
     _durSub = null;
     _bufPosSub = null;
     _playSub = null;
     _bufSub = null;
+    _errSub = null;
     _sizeSub = null;
   }
 
@@ -1815,7 +1840,49 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
             onLongPressMenu: widget.onOpenLongPressMenu,
             child: mediaContent,
           ),
-        if (!widget.isAudioOnly && (handle == null || _buffering))
+        if (!widget.isAudioOnly && _playbackError != null)
+          Center(
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 28),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.72),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.white12, width: 0.8),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.error_outline_rounded,
+                    color: Colors.white70,
+                    size: 28,
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    '视频加载失败',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _playbackError!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white60,
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else if (!widget.isAudioOnly && (handle == null || _buffering))
           _BufferingSpeedOverlay(
             speedBytesPerSec: widget.streamSpeedBps,
             isSmb: widget.item.sourceType == MediaSourceType.smb,

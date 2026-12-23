@@ -206,7 +206,11 @@ class PlayerPoolController {
         play: autoPlay,
         httpHeaders: resolved.headers,
       );
-      if (!autoPlay || index != _activeIndex || _disposed) {
+      // Use live [_activeIndex] check rather than stale [autoPlay] alone so a
+      // preloaded slot whose page became active mid-open is not re-paused.
+      if ((index != _activeIndex && !autoPlay) || _disposed) {
+        await handle.pause();
+      } else if (index != _activeIndex) {
         await handle.pause();
       }
     } catch (_) {

@@ -62,6 +62,10 @@ class _RichFakePlayerHandle
   bool get isDisposed => _disposed;
   @override
   double get currentVolume => volume;
+  @override
+  bool get isBuffering => false;
+  @override
+  Stream<String> get errorStream => const Stream.empty();
 
   @override
   Stream<Duration> get positionStream => const Stream.empty();

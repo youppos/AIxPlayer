@@ -43,6 +43,8 @@ class VideoDetails {
 /// `implements VideoPlayerHandle`.
 abstract interface class VideoPlayerDiagnostics implements VideoPlayerHandle {
   double get currentVolume;
+  bool get isBuffering;
+  Stream<String> get errorStream;
   Future<VideoDetails> fetchVideoDetails();
 }
 
@@ -105,6 +107,24 @@ extension VideoPlayerHandleExtras on VideoPlayerHandle {
       return self.currentVolume;
     }
     return 100.0;
+  }
+
+  /// Whether the underlying player is currently buffering.
+  bool get isBuffering {
+    final self = this;
+    if (self is VideoPlayerDiagnostics) {
+      return self.isBuffering;
+    }
+    return false;
+  }
+
+  /// Stream of backend error messages (empty stream on mock handles).
+  Stream<String> get errorStream {
+    final self = this;
+    if (self is VideoPlayerDiagnostics) {
+      return self.errorStream;
+    }
+    return const Stream<String>.empty();
   }
 
   /// Queries live container/track details from the player backend.

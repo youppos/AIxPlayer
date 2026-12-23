@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:path/path.dart' as p;
 
 import '../../cache/network_cache_policy.dart';
@@ -154,6 +155,9 @@ class SmbStreamProxy {
 
       final byteSource = await resolver(sourceId, relativePath);
       if (byteSource == null) {
+        debugPrint(
+          '[SmbStreamProxy] 404 byteSource=null source=$sourceId path=$relativePath',
+        );
         response.statusCode = HttpStatus.notFound;
         await response.close();
         return;
@@ -211,7 +215,8 @@ class SmbStreamProxy {
       // Client disconnected (e.g. user swiped to next video).
     } on HttpException {
       // Connection closed mid-stream.
-    } catch (_) {
+    } catch (e) {
+      debugPrint('[SmbStreamProxy] 500 error: $e');
       try {
         response.statusCode = HttpStatus.internalServerError;
         await response.close();

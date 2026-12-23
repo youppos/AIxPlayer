@@ -125,6 +125,12 @@ class _MediaKitPlayerHandle
   bool get isPlaying => _player.state.playing;
 
   @override
+  bool get isBuffering => _player.state.buffering;
+
+  @override
+  Stream<String> get errorStream => _player.stream.error;
+
+  @override
   Stream<Duration> get positionStream => _player.stream.position;
 
   @override
