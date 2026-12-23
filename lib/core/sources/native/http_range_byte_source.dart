@@ -174,13 +174,29 @@ class HttpRangeByteSource implements RandomAccessByteSource {
     Map<String, String> extraHeaders = const {},
   }) async {
     var current = target;
+    final initialOrigin = target.hasScheme && target.host.isNotEmpty
+        ? '${target.scheme.toLowerCase()}://${target.host.toLowerCase()}:${target.port}'
+        : '';
     for (var hop = 0; hop <= maxRedirects; hop++) {
+      final currentOrigin = current.hasScheme && current.host.isNotEmpty
+          ? '${current.scheme.toLowerCase()}://${current.host.toLowerCase()}:${current.port}'
+          : '';
+      final isCrossOrigin =
+          initialOrigin.isNotEmpty && currentOrigin != initialOrigin;
       final req = await client.openUrl(method, current);
       req.followRedirects = false;
       headers.forEach((k, v) {
-        if (v.trim().isNotEmpty) {
-          req.headers.set(k, v);
+        if (v.trim().isEmpty) return;
+        final lowerKey = k.toLowerCase();
+        // Strip Authorization credentials when following cross-origin 3xx
+        // redirects (e.g. OpenList/AList 302 to 115/Aliyun/Quark CDN) so
+        // third-party CDNs do not reject the request with 400/403.
+        if (isCrossOrigin &&
+            (lowerKey == 'authorization' ||
+                lowerKey == 'proxy-authorization')) {
+          return;
         }
+        req.headers.set(k, v);
       });
       extraHeaders.forEach(req.headers.set);
       final resp = await req.close();

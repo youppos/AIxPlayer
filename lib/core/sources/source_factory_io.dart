@@ -445,6 +445,22 @@ class MediaSourceRegistry {
     }
   }
 
+  /// Tests WebDAV connectivity and credentials via `PROPFIND Depth: 0`.
+  Future<String?> testWebDavConnection(
+    SourceConfig config,
+    String password,
+  ) async {
+    final temp = WebDavMediaSource(config, password: password);
+    try {
+      await temp.testConnection().timeout(const Duration(seconds: 10));
+      return null;
+    } catch (e) {
+      return formatWebDavErrorMessage(e);
+    } finally {
+      await temp.dispose();
+    }
+  }
+
   /// Opens a sequential byte stream for [item] if it belongs to an SMB or NFS
   /// source, enabling background disk caching without exposing `dart:io` to UI.
   Future<Stream<List<int>>?> openDownloadStream(

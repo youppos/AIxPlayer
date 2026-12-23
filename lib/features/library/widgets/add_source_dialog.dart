@@ -33,6 +33,7 @@ class AddSourceDialog extends StatefulWidget {
     this.onListSmbShares,
     this.onTestNfsConnection,
     this.onListNfsExports,
+    this.onTestWebDavConnection,
   });
 
   final SourceConfig? initialConfig;
@@ -44,6 +45,8 @@ class AddSourceDialog extends StatefulWidget {
       onListSmbShares;
   final Future<String?> Function(SourceConfig config)? onTestNfsConnection;
   final Future<List<String>> Function(SourceConfig config)? onListNfsExports;
+  final Future<String?> Function(SourceConfig config, String password)?
+      onTestWebDavConnection;
 
   @override
   State<AddSourceDialog> createState() => _AddSourceDialogState();
@@ -303,6 +306,83 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
         _testStatus = '连接失败：${formatNfsErrorMessage(error)}';
       }
     });
+  }
+
+  Future<void> _runWebDavConnectionTest() async {
+    final url = _pathCtrl.text.trim();
+    if (url.isEmpty || widget.onTestWebDavConnection == null) {
+      setState(() {
+        _testStatus = '请先填写 WebDAV 地址';
+        _testSuccess = false;
+      });
+      return;
+    }
+    setState(() {
+      _testing = true;
+      _testStatus = '正在测试 WebDAV 连接…';
+      _testSuccess = false;
+    });
+    final cfg = SourceConfig(
+      id: widget.initialConfig?.id ?? 'test_webdav',
+      name: _nameCtrl.text.trim().isEmpty ? 'WebDAV 网盘' : _nameCtrl.text.trim(),
+      type: MediaSourceType.webdav,
+      rootPath: url,
+      username: _userCtrl.text.trim(),
+    );
+    final error = await widget.onTestWebDavConnection!(cfg, _passCtrl.text);
+    if (!mounted) return;
+    setState(() {
+      _testing = false;
+      if (error == null) {
+        _testSuccess = true;
+        _testStatus = '连接成功，WebDAV 目录可访问';
+      } else {
+        _testSuccess = false;
+        _testStatus = '连接失败：${formatWebDavErrorMessage(error)}';
+      }
+    });
+  }
+
+  Future<void> _showCloudMountGuideDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('115 / 夸克 / 阿里云盘挂载步骤'),
+        content: const SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '1. 在电脑、NAS 或软路由上部署 OpenList（AList）或 CloudDrive2，并登录你的 115 / 夸克 / 阿里云盘 / 百度网盘账号。',
+                style: TextStyle(fontSize: 13.5, height: 1.5),
+              ),
+              SizedBox(height: 10),
+              Text(
+                '2. 开启 WebDAV 服务（OpenList 建议开启「302 重定向」播放，直连网盘 CDN 不占服务器带宽）。',
+                style: TextStyle(fontSize: 13.5, height: 1.5),
+              ),
+              SizedBox(height: 10),
+              Text(
+                '3. 回到本弹窗填入 http://局域网IP:端口/dav 及 WebDAV 账号密码，点击「测试连接」验证后保存即可刷片。',
+                style: TextStyle(fontSize: 13.5, height: 1.5),
+              ),
+              SizedBox(height: 12),
+              Text(
+                '注：115 官方开放平台 API 目前暂停服务，通过 WebDAV 挂载是最稳定、无封号风险的方式。',
+                style: TextStyle(fontSize: 12, color: Colors.grey, height: 1.4),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _runConnectionTest() async {
@@ -658,7 +738,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                     ),
                     DropdownMenuItem(
                       value: MediaSourceType.webdav,
-                      child: Text('WebDAV'),
+                      child: Text('WebDAV（含网盘挂载）'),
                     ),
                     DropdownMenuItem(
                       value: MediaSourceType.nfs,
@@ -714,6 +794,123 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                     labelText: _isEditing ? '密码（留空保留）' : '密码（可选）',
                   ),
                 ),
+                const SizedBox(height: 12),
+                Container(
+                  key: const Key('add_source_cloud_drive_hint'),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .surfaceContainerHighest
+                        .withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .outlineVariant
+                          .withValues(alpha: 0.6),
+                      width: 0.7,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.cloud_outlined,
+                            size: 16,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          const SizedBox(width: 6),
+                          const Expanded(
+                            child: Text(
+                              '看 115 / 夸克 / 阿里云盘 / 百度网盘？',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            key: const Key('add_source_cloud_mount_guide'),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 6),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: _showCloudMountGuideDialog,
+                            child: const Text(
+                              '挂载说明',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '通过 OpenList / AList / CloudDrive2 挂载为 WebDAV 后填入上方地址（支持 302 直链播放）。',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          height: 1.35,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          ActionChip(
+                            label: const Text(
+                              'OpenList (:5244/dav)',
+                              style: TextStyle(fontSize: 11.5),
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              setState(() {
+                                _pathCtrl.text = 'http://192.168.1.100:5244/dav';
+                                if (_nameCtrl.text.trim().isEmpty) {
+                                  _nameCtrl.text = 'OpenList 网盘';
+                                }
+                              });
+                            },
+                          ),
+                          ActionChip(
+                            label: const Text(
+                              'CloudDrive2 (:19798/dav)',
+                              style: TextStyle(fontSize: 11.5),
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              setState(() {
+                                _pathCtrl.text =
+                                    'http://192.168.1.100:19798/dav';
+                                if (_nameCtrl.text.trim().isEmpty) {
+                                  _nameCtrl.text = 'CloudDrive2 网盘';
+                                }
+                              });
+                            },
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                if (_testStatus != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _testStatus!,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: _testSuccess
+                          ? Colors.green
+                          : Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ],
               ] else if (_type == MediaSourceType.nfs) ...[
                 Row(
                   children: [
@@ -1031,6 +1228,20 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
           TextButton.icon(
             key: const Key('add_source_test_nfs_connection'),
             onPressed: _testing ? null : _runNfsConnectionTest,
+            icon: _testing
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.network_check_rounded, size: 17),
+            label: const Text('测试连接'),
+          ),
+        if (_type == MediaSourceType.webdav &&
+            widget.onTestWebDavConnection != null)
+          TextButton.icon(
+            key: const Key('add_source_test_webdav_connection'),
+            onPressed: _testing ? null : _runWebDavConnectionTest,
             icon: _testing
                 ? const SizedBox(
                     width: 14,

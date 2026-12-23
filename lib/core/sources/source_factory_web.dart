@@ -74,6 +74,12 @@ class MediaSourceRegistry {
   Future<List<String>> listNfsExports(SourceConfig config) async =>
       throw UnsupportedError('Web 预览不支持 NFS 导出列表浏览');
 
+  Future<String?> testWebDavConnection(
+    SourceConfig config,
+    String password,
+  ) async =>
+      'Web 预览不支持 WebDAV 直连测试';
+
   Future<Stream<List<int>>?> openDownloadStream(
     SourceConfig config,
     MediaItem item,

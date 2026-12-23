@@ -212,6 +212,32 @@ String formatNfsErrorMessage(Object error) {
   return raw;
 }
 
+/// Translates common WebDAV / OpenList / AList / CloudDrive2 HTTP errors into
+/// clear, actionable Chinese diagnostics.
+String formatWebDavErrorMessage(Object error) {
+  final raw = error.toString().trim();
+  final lower = raw.toLowerCase();
+  if (lower.contains('401') || lower.contains('unauthorized')) {
+    return 'WebDAV 账号或密码校验失败（HTTP 401）。请核对 OpenList / CloudDrive2 的 WebDAV 用户名与密码。';
+  }
+  if (lower.contains('403') || lower.contains('forbidden')) {
+    return '访问被拒绝（HTTP 403）。请检查 WebDAV 权限或网盘直链/UA 限制。';
+  }
+  if (lower.contains('404') || lower.contains('not found')) {
+    return '找不到指定的 WebDAV 路径（HTTP 404）。请确认地址末尾包含正确的 /dav 路径。';
+  }
+  if (lower.contains('429') || lower.contains('too many requests')) {
+    return '网盘请求过于频繁触发限流（HTTP 429），请稍后再试。';
+  }
+  if (lower.contains('connection refused') ||
+      lower.contains('socketexception') ||
+      lower.contains('timed out') ||
+      lower.contains('failed host lookup')) {
+    return '无法连接到 WebDAV 服务器。请检查 IP 地址、端口（如 5244 / 19798）及局域网连接。';
+  }
+  return raw;
+}
+
 /// Thrown when a trash / restore request was declined (e.g. the user dismissed
 /// the Android system confirmation dialog), so callers can show feedback
 /// instead of failing silently.

@@ -135,7 +135,7 @@ void main() {
       // Verify protocol dropdown switches cleanly to WebDAV and back to SMB.
       await tester.tap(find.byType(DropdownButtonFormField<MediaSourceType>));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('WebDAV').last);
+      await tester.tap(find.text('WebDAV（含网盘挂载）').last);
       await tester.pumpAndSettle();
       expect(find.widgetWithText(TextField, 'WebDAV 地址'), findsOneWidget);
 
