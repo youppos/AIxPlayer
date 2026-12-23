@@ -697,25 +697,17 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _userCtrl,
-                        decoration: _fieldDecoration(labelText: '用户名（可选）'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _passCtrl,
-                        obscureText: true,
-                        decoration: _fieldDecoration(
-                          labelText: _isEditing ? '密码（留空保留）' : '密码（可选）',
-                        ),
-                      ),
-                    ),
-                  ],
+                TextField(
+                  controller: _userCtrl,
+                  decoration: _fieldDecoration(labelText: '用户名（匿名留空）'),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _passCtrl,
+                  obscureText: true,
+                  decoration: _fieldDecoration(
+                    labelText: _isEditing ? '密码（留空保留原密码）' : '密码（可选）',
+                  ),
                 ),
                 const SizedBox(height: 12),
                 TextField(
