@@ -108,6 +108,7 @@ class _StandaloneVideoPlayerPageState
   bool _autoOverlayHidden = false;
   bool _isLandscape = false;
   bool _isScreenLocked = false;
+  bool _isMultiTouchZooming = false;
 
   MediaItem? get _currentItem {
     if (_items.isEmpty || _currentIndex < 0 || _currentIndex >= _items.length) {
@@ -131,6 +132,11 @@ class _StandaloneVideoPlayerPageState
       uriResolver: _resolvePlayableUri,
       streamResolver: _resolvePlayableStream,
       preloadDelay: const Duration(milliseconds: 900),
+      onSlotChanged: (_) {
+        if (!_disposing && mounted) {
+          setState(() {});
+        }
+      },
     );
     _speedSub = ref
         .read(mediaSourceRegistryProvider)
@@ -825,8 +831,10 @@ class _StandaloneVideoPlayerPageState
       }
     });
     _scheduleNetworkStallCheck(item);
+    final restartIfCached =
+        !ref.read(appPreferencesProvider).autoResumeEnabled;
     try {
-      await _pool.activateIndex(index);
+      await _pool.activateIndex(index, restartIfCached: restartIfCached);
     } catch (e) {
       if (!mounted || _currentIndex != index || _currentItem?.id != itemId) {
         return;
@@ -1279,7 +1287,7 @@ class _StandaloneVideoPlayerPageState
             PageView.builder(
               controller: _pageController,
               scrollDirection: Axis.vertical,
-              physics: (_isScreenLocked || _isLandscape)
+              physics: (_isScreenLocked || _isLandscape || _isMultiTouchZooming)
                   ? const NeverScrollableScrollPhysics()
                   : null,
               itemCount: _items.length,
@@ -1291,6 +1299,9 @@ class _StandaloneVideoPlayerPageState
                   key: ValueKey(item.id),
                   item: item,
                   handle: handle,
+                  externalError: _playbackErrorItemId == item.id
+                      ? _playbackErrorMessage
+                      : null,
                   isStandalone: true,
                   playbackRate: _playbackRate,
                   isSpeedLocked: _isSpeedLocked,
@@ -1304,6 +1315,7 @@ class _StandaloneVideoPlayerPageState
                   longPressSpeed: prefs.longPressSpeed,
                   favoriteIconStyle: prefs.favoriteIconStyle,
                   customFavoriteIconPath: prefs.customFavoriteIconPath,
+                  showResolutionBadge: prefs.showVideoResolutionBadge,
                   streamSpeedBps: _streamSpeedBps,
                   onToggleFavorite: () => _handleToggleFavorite(item),
                   onOpenLongPressMenu: () =>
@@ -1321,6 +1333,11 @@ class _StandaloneVideoPlayerPageState
                       _isSpeedLocked = false;
                     });
                     unawaited(handle?.setRate(1.0));
+                  },
+                  onMultiTouchChanged: (active) {
+                    if (mounted && _isMultiTouchZooming != active) {
+                      setState(() => _isMultiTouchZooming = active);
+                    }
                   },
                   onExitClearScreen: () => _setClearScreen(false),
                   onExitAudioOnly: () => ref

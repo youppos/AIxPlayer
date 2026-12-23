@@ -22,12 +22,14 @@ class PlayerPoolController {
     required this.uriResolver,
     this.streamResolver,
     this.preloadDelay = Duration.zero,
+    this.onSlotChanged,
   });
 
   final VideoEngine engine;
   final PlayableUriResolver uriResolver;
   final PlayableStreamResolver? streamResolver;
   final Duration preloadDelay;
+  final void Function(int index)? onSlotChanged;
 
   final Map<int, VideoPlayerHandle> _slots = {};
   final List<VideoPlayerHandle> _recycled = [];
@@ -69,7 +71,15 @@ class PlayerPoolController {
 
   /// Activates [index], recycles handles outside `[index - 1, index + 1]`,
   /// pauses neighbors, optionally starts playing [index], and silently preloads `index + 1`.
-  Future<void> activateIndex(int index, {bool autoPlay = true}) async {
+  ///
+  /// When [restartIfCached] is `true` and [index] is already cached inside the
+  /// sliding window with a non-zero position (e.g. swiping back up with
+  /// auto-resume disabled), it seeks back to [Duration.zero] before playing.
+  Future<void> activateIndex(
+    int index, {
+    bool autoPlay = true,
+    bool restartIfCached = false,
+  }) async {
     if (_disposed || _items.isEmpty) return;
     if (index < 0 || index >= _items.length) return;
     _activeIndex = index;
@@ -102,9 +112,15 @@ class PlayerPoolController {
 
     // 3. Ensure active index is loaded and playing/paused per [autoPlay].
     if (_disposed || epoch != _playlistEpoch || _activeIndex != index) return;
+    final wasCached = _slots.containsKey(index);
     final currentHandle = await _ensureLoaded(index, autoPlay: autoPlay);
     if (_disposed || epoch != _playlistEpoch || _activeIndex != index) return;
     if (currentHandle != null && _activeIndex == index && !_disposed) {
+      if (wasCached &&
+          restartIfCached &&
+          currentHandle.currentPosition > Duration.zero) {
+        await currentHandle.seek(Duration.zero);
+      }
       await currentHandle.setVolume(100);
       if (autoPlay) {
         await currentHandle.play();
@@ -113,17 +129,24 @@ class PlayerPoolController {
       }
     }
 
-    // 4. Silently preload next item (index + 1) paused & muted, optionally
-    // staggered so it does not compete with active stream startup over SMB.
+    // 4. Silently preload next item (index + 1) paused & muted.
+    // Only stagger network/SMB preloads so local videos are ready immediately
+    // before the user begins swiping.
     final nextIndex = index + 1;
     if (nextIndex < _items.length && !_slots.containsKey(nextIndex)) {
-      if (preloadDelay > Duration.zero) {
+      final shouldDelay =
+          preloadDelay > Duration.zero &&
+          _items[nextIndex].sourceType.isNetworkSource;
+      if (shouldDelay) {
         unawaited(
           Future<void>.delayed(preloadDelay, () async {
             if (_disposed || epoch != _playlistEpoch || _activeIndex != index) {
               return;
             }
-            await _ensureLoaded(nextIndex, autoPlay: false);
+            final loaded = await _ensureLoaded(nextIndex, autoPlay: false);
+            if (loaded != null && !_disposed && epoch == _playlistEpoch) {
+              onSlotChanged?.call(nextIndex);
+            }
           }),
         );
       } else {

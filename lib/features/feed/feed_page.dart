@@ -22,6 +22,7 @@ import '../../core/sources/media_source.dart';
 import '../../core/sources/source_factory.dart';
 import '../../core/sources/system_cast_bridge.dart';
 import '../../core/storage/media_stats_repository.dart';
+import '../../core/thumbnails/local_thumbnail_image.dart';
 import '../../core/ui/ios_download_destination_dialog.dart';
 import '../../core/ui/quick_snackbar.dart';
 import 'feed_controller.dart';
@@ -121,6 +122,9 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   bool _autoOverlayHidden = false;
   bool _isLandscape = false;
   bool _isScreenLocked = false;
+  bool _isMultiTouchZooming = false;
+  String? _playbackErrorMessage;
+  String? _playbackErrorItemId;
 
   @override
   void initState() {
@@ -134,6 +138,11 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       uriResolver: _resolvePlayableUri,
       streamResolver: _resolvePlayableStream,
       preloadDelay: const Duration(milliseconds: 900),
+      onSlotChanged: (_) {
+        if (!_disposing && mounted) {
+          setState(() {});
+        }
+      },
     );
     _speedSub = ref
         .read(mediaSourceRegistryProvider)
@@ -811,10 +820,26 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     }
     final feedNotifier = ref.read(feedControllerProvider.notifier);
     feedNotifier.setCurrentIndex(index);
+    final activeItem = ref.read(feedControllerProvider).currentItem;
+    if (activeItem != null && _playbackErrorItemId != activeItem.id) {
+      _playbackErrorMessage = null;
+      _playbackErrorItemId = null;
+    }
+    final restartIfCached =
+        !ref.read(appPreferencesProvider).autoResumeEnabled;
     try {
-      await _pool.activateIndex(index);
+      await _pool.activateIndex(index, restartIfCached: restartIfCached);
     } catch (e) {
       debugPrint('[FeedPage] activateIndex($index) failed: $e');
+      if (!mounted) return;
+      final current = ref.read(feedControllerProvider).currentItem;
+      if (current != null && current.id == activeItem?.id) {
+        setState(() {
+          _playbackErrorItemId = current.id;
+          _playbackErrorMessage = '$e';
+        });
+      }
+      return;
     }
     if (!mounted) return;
     final activeHandle = _pool.handleAt(index);
@@ -1285,7 +1310,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
             PageView.builder(
               controller: _pageController,
               scrollDirection: Axis.vertical,
-              physics: (_isScreenLocked || _isLandscape)
+              physics: (_isScreenLocked || _isLandscape || _isMultiTouchZooming)
                   ? const NeverScrollableScrollPhysics()
                   : null,
               itemCount: feedState.items.length,
@@ -1297,6 +1322,9 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                   key: ValueKey(item.id),
                   item: item,
                   handle: handle,
+                  externalError: _playbackErrorItemId == item.id
+                      ? _playbackErrorMessage
+                      : null,
                   playbackRate: _playbackRate,
                   isSpeedLocked: _isSpeedLocked,
                   isAudioOnly: isAudioOnly,
@@ -1310,6 +1338,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                   speedBarStyle: prefs.edgeSpeedBarStyle,
                   favoriteIconStyle: prefs.favoriteIconStyle,
                   customFavoriteIconPath: prefs.customFavoriteIconPath,
+                  showResolutionBadge: prefs.showVideoResolutionBadge,
                   streamSpeedBps: _streamSpeedBps,
                   aiRecommendReason:
                       feedState.playbackMode == FeedPlaybackMode.smartRecommend
@@ -1336,6 +1365,11 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                       _isSpeedLocked = false;
                     });
                     unawaited(handle?.setRate(1.0));
+                  },
+                  onMultiTouchChanged: (active) {
+                    if (mounted && _isMultiTouchZooming != active) {
+                      setState(() => _isMultiTouchZooming = active);
+                    }
                   },
                   onHoldSpeedActiveChanged: (active) {
                     if (_isHoldSpeeding == active) return;
@@ -1428,6 +1462,7 @@ class FeedItemSlide extends StatefulWidget {
     this.onLockSpeed,
     this.onUnlockSpeed,
     this.onHoldSpeedActiveChanged,
+    this.onMultiTouchChanged,
     required this.onExitClearScreen,
     required this.onExitAudioOnly,
     required this.onToggleLandscape,
@@ -1436,6 +1471,8 @@ class FeedItemSlide extends StatefulWidget {
     this.onWakeAutoOverlay,
     this.onResetAutoClear,
     this.onRetry,
+    this.externalError,
+    this.showResolutionBadge = false,
     this.isStandalone = false,
   });
 
@@ -1461,6 +1498,7 @@ class FeedItemSlide extends StatefulWidget {
   final ValueChanged<double>? onLockSpeed;
   final VoidCallback? onUnlockSpeed;
   final ValueChanged<bool>? onHoldSpeedActiveChanged;
+  final ValueChanged<bool>? onMultiTouchChanged;
   final VoidCallback onExitClearScreen;
   final VoidCallback onExitAudioOnly;
   final VoidCallback onToggleLandscape;
@@ -1468,6 +1506,8 @@ class FeedItemSlide extends StatefulWidget {
   final VoidCallback? onWakeAutoOverlay;
   final VoidCallback? onResetAutoClear;
   final VoidCallback? onRetry;
+  final String? externalError;
+  final bool showResolutionBadge;
   final bool isStandalone;
 
   @override
@@ -1483,6 +1523,9 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
   Timer? _controlsHideTimer;
   Timer? _lockHintTimer;
   Timer? _stallHintTimer;
+  Timer? _resolutionTagTimer;
+  bool _resolutionTagVisible = false;
+  bool _resolutionTagArmed = true;
   int _bufferingStallCount = 0;
   bool _stallHintShown = false;
   bool _sawPlaybackOnce = false;
@@ -1515,6 +1558,14 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
       _detachHandleStreams();
       _attachHandleStreams();
     }
+    if (oldWidget.showResolutionBadge != widget.showResolutionBadge) {
+      if (!widget.showResolutionBadge) {
+        _hideResolutionTag();
+      } else {
+        _resolutionTagArmed = true;
+        _maybeShowResolutionTag();
+      }
+    }
     if (oldWidget.isLandscape != widget.isLandscape) {
       _controlsHideTimer?.cancel();
       _lockHintTimer?.cancel();
@@ -1534,8 +1585,42 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
     _controlsHideTimer?.cancel();
     _lockHintTimer?.cancel();
     _stallHintTimer?.cancel();
+    _resolutionTagTimer?.cancel();
     _detachHandleStreams();
     super.dispose();
+  }
+
+  void _hideResolutionTag() {
+    _resolutionTagTimer?.cancel();
+    _resolutionTagTimer = null;
+    if (_resolutionTagVisible && mounted) {
+      setState(() => _resolutionTagVisible = false);
+    } else {
+      _resolutionTagVisible = false;
+    }
+  }
+
+  void _maybeShowResolutionTag() {
+    if (!widget.showResolutionBadge ||
+        !_resolutionTagArmed ||
+        !_playing ||
+        widget.isAudioOnly ||
+        _videoWidth <= 0 ||
+        _videoHeight <= 0) {
+      return;
+    }
+    _resolutionTagArmed = false;
+    _resolutionTagTimer?.cancel();
+    if (mounted) {
+      setState(() => _resolutionTagVisible = true);
+    } else {
+      _resolutionTagVisible = true;
+    }
+    _resolutionTagTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && _resolutionTagVisible) {
+        setState(() => _resolutionTagVisible = false);
+      }
+    });
   }
 
   void _flashLockHint() {
@@ -1645,6 +1730,8 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
     final handle = widget.handle;
     _playbackError = null;
     _autoRetriedLoopbackError = false;
+    _resolutionTagArmed = true;
+    _hideResolutionTag();
     if (handle == null) {
       _videoWidth = 0;
       _videoHeight = 0;
@@ -1659,6 +1746,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
     _buffer = handle.currentBuffer;
     _videoWidth = handle.videoWidth;
     _videoHeight = handle.videoHeight;
+    _maybeShowResolutionTag();
 
     _posSub = handle.positionStream.listen((pos) {
       if (mounted) setState(() => _position = pos);
@@ -1675,6 +1763,11 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
         _playbackError = null;
       }
       if (mounted) setState(() => _playing = playing);
+      if (playing) {
+        _maybeShowResolutionTag();
+      } else {
+        _hideResolutionTag();
+      }
     });
     _bufSub = handle.bufferingStream.listen((buffering) {
       if (mounted && _buffering != buffering) {
@@ -1716,6 +1809,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
           _videoWidth = size.width;
           _videoHeight = size.height;
         });
+        _maybeShowResolutionTag();
       }
     });
   }
@@ -1773,6 +1867,8 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
     final isLandscapeVideo =
         _videoWidth > 0 && _videoHeight > 0 && _videoWidth > _videoHeight;
 
+    final thumbPath = widget.item.thumbnailPath?.trim();
+    final hasThumbnail = thumbPath != null && thumbPath.isNotEmpty;
     final mediaContent = widget.isAudioOnly
         ? _AudioOnlyStage(
             title: widget.item.title,
@@ -1787,22 +1883,16 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
             : Container(
                 color: Colors.black,
                 alignment: Alignment.center,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.movie_outlined,
-                      size: 56,
-                      color: Colors.white54,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      widget.item.title,
-                      style: const TextStyle(color: Colors.white70),
-                    ),
-                  ],
-                ),
+                child: hasThumbnail
+                    ? SizedBox.expand(
+                        child: buildLocalThumbnailImage(
+                          thumbPath,
+                          fit: widget.videoFitMode.boxFit,
+                        ),
+                      )
+                    : const SizedBox.shrink(),
               ));
+    final effectiveError = _playbackError ?? widget.externalError;
 
     final showLandscapeControls = !widget.isScreenLocked &&
         widget.isLandscape &&
@@ -1848,6 +1938,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
               }
               widget.onHoldSpeedActiveChanged?.call(active);
             },
+            onMultiTouchChanged: widget.onMultiTouchChanged,
             onTogglePlayPause: () {
               if (widget.isClearScreen) {
                 widget.onExitClearScreen();
@@ -1882,7 +1973,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
             onLongPressMenu: widget.onOpenLongPressMenu,
             child: mediaContent,
           ),
-        if (!widget.isAudioOnly && _playbackError != null)
+        if (!widget.isAudioOnly && effectiveError != null)
           Center(
             child: Container(
               margin: const EdgeInsets.symmetric(horizontal: 28),
@@ -1911,7 +2002,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    _playbackError!,
+                    effectiveError,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.center,
@@ -1955,6 +2046,43 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
           _BufferingSpeedOverlay(
             speedBytesPerSec: widget.streamSpeedBps,
             isSmb: widget.item.sourceType == MediaSourceType.smb,
+          ),
+        if (widget.showResolutionBadge &&
+            !widget.isAudioOnly &&
+            !widget.isClearScreen &&
+            !widget.isScreenLocked &&
+            _videoWidth > 0 &&
+            _videoHeight > 0)
+          Positioned(
+            top: MediaQuery.paddingOf(context).top +
+                (widget.isLandscape ? 14 : 46),
+            left: 24,
+            right: 24,
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                opacity: _resolutionTagVisible ? 1.0 : 0.0,
+                duration: const Duration(milliseconds: 280),
+                child: Center(
+                  child: Text(
+                    '$_videoWidth x $_videoHeight',
+                    key: const Key('feed_resolution_badge'),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.3,
+                      shadows: [
+                        Shadow(
+                          color: Color(0x88000000),
+                          blurRadius: 4,
+                          offset: Offset(0, 1),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
         if (widget.isLandscape &&
             ((widget.isScreenLocked && _lockHintVisible) ||

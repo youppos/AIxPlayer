@@ -546,6 +546,7 @@ class AppPreferences {
     this.autoResumeEnabled = true,
     this.autoResumeShowToast = true,
     this.autoResumeMinDurationMinutes = 3,
+    this.showVideoResolutionBadge = false,
     this.longPressSpeed = 2.0,
     this.edgeSpeedBarStyle = EdgeSpeedBarStyle.capsule,
     this.portraitVideoFit = VideoFitMode.contain,
@@ -610,6 +611,10 @@ class AppPreferences {
 
   /// Minimum video duration (in minutes) required to trigger auto-resume. `0` = any.
   final int autoResumeMinDurationMinutes;
+
+  /// Whether to briefly show the video resolution (e.g. `1920 x 1080`) at the
+  /// top when playback starts or switches videos (auto-hides after 3 seconds).
+  final bool showVideoResolutionBadge;
 
   Duration? get effectivePortraitAutoClearDuration {
     final custom = portraitAutoClearSeconds;
@@ -717,6 +722,7 @@ class AppPreferences {
     bool? autoResumeEnabled,
     bool? autoResumeShowToast,
     int? autoResumeMinDurationMinutes,
+    bool? showVideoResolutionBadge,
     double? longPressSpeed,
     EdgeSpeedBarStyle? edgeSpeedBarStyle,
     VideoFitMode? portraitVideoFit,
@@ -775,6 +781,8 @@ class AppPreferences {
       autoResumeShowToast: autoResumeShowToast ?? this.autoResumeShowToast,
       autoResumeMinDurationMinutes:
           autoResumeMinDurationMinutes ?? this.autoResumeMinDurationMinutes,
+      showVideoResolutionBadge:
+          showVideoResolutionBadge ?? this.showVideoResolutionBadge,
       longPressSpeed: longPressSpeed ?? this.longPressSpeed,
       edgeSpeedBarStyle: edgeSpeedBarStyle ?? this.edgeSpeedBarStyle,
       portraitVideoFit: portraitVideoFit ?? this.portraitVideoFit,
@@ -852,6 +860,8 @@ Future<AppPreferences> loadPersistedAppPreferences(
         await vault.readAppPref('auto_resume_show_toast');
     final savedAutoResumeMinMinutes =
         await vault.readAppPref('auto_resume_min_duration_minutes');
+    final savedShowResolutionBadge =
+        await vault.readAppPref('show_video_resolution_badge');
     final savedLongPressSpeed = await vault.readAppPref('long_press_speed');
     final savedEdgeSpeedBarStyle =
         await vault.readAppPref('edge_speed_bar_style');
@@ -1008,6 +1018,9 @@ Future<AppPreferences> loadPersistedAppPreferences(
                   prefs.autoResumeMinDurationMinutes)
               .clamp(0, 999)
           : prefs.autoResumeMinDurationMinutes,
+      showVideoResolutionBadge: savedShowResolutionBadge != null
+          ? savedShowResolutionBadge == 'true'
+          : prefs.showVideoResolutionBadge,
       longPressSpeed:
           (parsedLongPressSpeed != null && parsedLongPressSpeed >= 1.25)
               ? parsedLongPressSpeed
@@ -1228,6 +1241,11 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
     final clamped = minutes.clamp(0, 999);
     state = state.copyWith(autoResumeMinDurationMinutes: clamped);
     unawaited(_savePref('auto_resume_min_duration_minutes', clamped.toString()));
+  }
+
+  void setShowVideoResolutionBadge(bool show) {
+    state = state.copyWith(showVideoResolutionBadge: show);
+    unawaited(_savePref('show_video_resolution_badge', show.toString()));
   }
 
   void setLongPressSpeed(double speed) {

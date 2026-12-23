@@ -54,11 +54,13 @@ class _InAppBrowserPageState extends ConsumerState<InAppBrowserPage> {
   final AdblockFilter _adblock = AdblockFilter();
   late final VideoSniffer _sniffer = VideoSniffer(adblockFilter: _adblock);
   final ValueNotifier<int> _snifferRevision = ValueNotifier<int>(0);
+  final ValueNotifier<int> _consoleLogRevision = ValueNotifier<int>(0);
   final BrowserPersistence _persistence = BrowserPersistence();
 
   List<BrowserBookmark> _bookmarks = [];
   List<BrowserHistoryEntry> _history = [];
   List<BrowserUserscript> _scripts = [];
+  final List<_BrowserConsoleLog> _consoleLogs = [];
 
   InAppWebViewController? _webCtrl;
   bool _showHome = true;
@@ -70,7 +72,37 @@ class _InAppBrowserPageState extends ConsumerState<InAppBrowserPage> {
   String _pageTitle = '';
   String? _loadError;
   bool _adblockEnabled = true;
+  bool _erudaEnabled = false;
   double _progress = 1.0;
+
+  static const int _maxConsoleLogs = 100;
+  static const String _jsErudaLoad = '''
+(function() {
+  if (window.eruda) {
+    try { window.eruda.init(); } catch (e) {}
+    return;
+  }
+  var s = document.createElement('script');
+  s.src = 'https://cdn.jsdelivr.net/npm/eruda';
+  s.onload = function() {
+    if (window.eruda) {
+      window.eruda.init();
+      console.log('[AIxPlayer] Eruda 调试器已就绪');
+    }
+  };
+  s.onerror = function() {
+    console.error('[AIxPlayer] Eruda CDN 加载失败（可能是无网络或站点 CSP 限制）');
+  };
+  (document.head || document.documentElement).appendChild(s);
+})();
+''';
+  static const String _jsErudaDestroy = '''
+try {
+  if (window.eruda && typeof window.eruda.destroy === 'function') {
+    window.eruda.destroy();
+  }
+} catch (e) {}
+''';
 
   @override
   void initState() {
@@ -89,6 +121,7 @@ class _InAppBrowserPageState extends ConsumerState<InAppBrowserPage> {
     _urlCtrl.dispose();
     _homeSearchCtrl.dispose();
     _snifferRevision.dispose();
+    _consoleLogRevision.dispose();
     super.dispose();
   }
 
@@ -944,12 +977,91 @@ class _InAppBrowserPageState extends ConsumerState<InAppBrowserPage> {
     );
   }
 
+  String _wrapUserscript(BrowserUserscript script) {
+    final escapedName = jsonEncode(script.name);
+    return 'try {\n${script.code}\n} catch (__aixErr) { '
+        'console.error("[Userscript:" + $escapedName + "]", '
+        '__aixErr && __aixErr.stack ? __aixErr.stack : __aixErr); '
+        '}';
+  }
+
+  void _recordConsoleMessage(ConsoleMessage message) {
+    final text = message.message.trim();
+    if (text.isEmpty) return;
+    _consoleLogs.insert(
+      0,
+      _BrowserConsoleLog(
+        timestamp: DateTime.now(),
+        level: message.messageLevel,
+        message: text,
+      ),
+    );
+    if (_consoleLogs.length > _maxConsoleLogs) {
+      _consoleLogs.removeRange(_maxConsoleLogs, _consoleLogs.length);
+    }
+    _consoleLogRevision.value++;
+  }
+
+  Future<void> _setErudaEnabled(bool enabled) async {
+    setState(() => _erudaEnabled = enabled);
+    final ctrl = _webCtrl;
+    if (ctrl == null || _showHome) return;
+    try {
+      await ctrl.evaluateJavascript(
+        source: enabled ? _jsErudaLoad : _jsErudaDestroy,
+      );
+    } catch (e) {
+      _recordConsoleMessage(
+        ConsoleMessage(
+          message: '[AIxPlayer] Eruda 执行失败: $e',
+          messageLevel: ConsoleMessageLevel.ERROR,
+        ),
+      );
+    }
+  }
+
+  Future<void> _runUserscriptNow(BrowserUserscript script) async {
+    final ctrl = _webCtrl;
+    if (ctrl == null || _showHome) {
+      if (!mounted) return;
+      showQuickFeedbackSnackBar(
+        ScaffoldMessenger.of(context),
+        message: '请先打开一个网页再运行脚本',
+      );
+      return;
+    }
+    try {
+      await ctrl.evaluateJavascript(source: _wrapUserscript(script));
+      if (!mounted) return;
+      showQuickFeedbackSnackBar(
+        ScaffoldMessenger.of(context),
+        message: '已在当前页运行「${script.name}」',
+      );
+    } catch (e) {
+      _recordConsoleMessage(
+        ConsoleMessage(
+          message: '[Userscript:${script.name}] $e',
+          messageLevel: ConsoleMessageLevel.ERROR,
+        ),
+      );
+    }
+  }
+
   Future<void> _openUserscriptSheet() async {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (_) => _UserscriptSheet(
         scripts: _scripts,
+        consoleLogs: _consoleLogs,
+        consoleLogRevision: _consoleLogRevision,
+        erudaEnabled: _erudaEnabled,
+        onToggleEruda: _setErudaEnabled,
+        onRunNow: _runUserscriptNow,
+        onClearLogs: () {
+          _consoleLogs.clear();
+          _consoleLogRevision.value++;
+        },
         onChanged: () {
           setState(() {});
           _persistScripts();
@@ -1705,6 +1817,9 @@ class _InAppBrowserPageState extends ConsumerState<InAppBrowserPage> {
                               if (uri == null) return;
                               _handleSniffedRequest(url: uri);
                             },
+                            onConsoleMessage: (_, consoleMessage) {
+                              _recordConsoleMessage(consoleMessage);
+                            },
                             onLoadStop: (ctrl, url) async {
                               if (url != null) {
                                 _recordHistory(url.toString(), _pageTitle);
@@ -1723,10 +1838,15 @@ class _InAppBrowserPageState extends ConsumerState<InAppBrowserPage> {
                                 for (final script in _scripts) {
                                   if (script.matchesUri(uri)) {
                                     await ctrl.evaluateJavascript(
-                                      source: script.code,
+                                      source: _wrapUserscript(script),
                                     );
                                   }
                                 }
+                              }
+                              if (_erudaEnabled) {
+                                await ctrl.evaluateJavascript(
+                                  source: _jsErudaLoad,
+                                );
                               }
                             },
                           ),
@@ -2186,13 +2306,44 @@ class _RenameSniffedVideoDialogState extends State<_RenameSniffedVideoDialog> {
   }
 }
 
+class _BrowserConsoleLog {
+  const _BrowserConsoleLog({
+    required this.timestamp,
+    required this.level,
+    required this.message,
+  });
+
+  final DateTime timestamp;
+  final ConsoleMessageLevel level;
+  final String message;
+
+  String get timeLabel {
+    final h = timestamp.hour.toString().padLeft(2, '0');
+    final m = timestamp.minute.toString().padLeft(2, '0');
+    final s = timestamp.second.toString().padLeft(2, '0');
+    return '$h:$m:$s';
+  }
+}
+
 class _UserscriptSheet extends StatefulWidget {
   const _UserscriptSheet({
     required this.scripts,
+    required this.consoleLogs,
+    required this.consoleLogRevision,
+    required this.erudaEnabled,
+    required this.onToggleEruda,
+    required this.onRunNow,
+    required this.onClearLogs,
     required this.onChanged,
   });
 
   final List<BrowserUserscript> scripts;
+  final List<_BrowserConsoleLog> consoleLogs;
+  final ValueListenable<int> consoleLogRevision;
+  final bool erudaEnabled;
+  final Future<void> Function(bool enabled) onToggleEruda;
+  final Future<void> Function(BrowserUserscript script) onRunNow;
+  final VoidCallback onClearLogs;
   final VoidCallback onChanged;
 
   @override
@@ -2201,6 +2352,7 @@ class _UserscriptSheet extends StatefulWidget {
 
 class _UserscriptSheetState extends State<_UserscriptSheet> {
   final _codeCtrl = TextEditingController();
+  late bool _erudaEnabled = widget.erudaEnabled;
 
   @override
   void dispose() {
@@ -2208,65 +2360,350 @@ class _UserscriptSheetState extends State<_UserscriptSheet> {
     super.dispose();
   }
 
-  void _addScript() {
-    final code = _codeCtrl.text.trim();
+  void _addScript({String? rawCode, String? fallbackName}) {
+    final code = (rawCode ?? _codeCtrl.text).trim();
     if (code.isEmpty) return;
-    widget.scripts.add(BrowserUserscript.parseFromCode(code));
-    _codeCtrl.clear();
+    widget.scripts.add(
+      BrowserUserscript.parseFromCode(code, fallbackName: fallbackName),
+    );
+    if (rawCode == null) {
+      _codeCtrl.clear();
+    }
+    widget.onChanged();
+    setState(() {});
+  }
+
+  Future<void> _importFromFile() async {
+    try {
+      final files = await FilePicker.pickFiles(type: FileType.any);
+      if (files.isEmpty) return;
+      final picked = files.first;
+      final bytes = await picked.xFile.readAsBytes();
+      final content = utf8.decode(bytes, allowMalformed: true).trim();
+      if (content.isEmpty) {
+        if (!mounted) return;
+        showQuickFeedbackSnackBar(
+          ScaffoldMessenger.of(context),
+          message: '所选文件内容为空',
+        );
+        return;
+      }
+      final fallbackName = picked.name
+          .replaceAll(RegExp(r'\.(user\.js|js|txt)$', caseSensitive: false), '')
+          .trim();
+      _addScript(
+        rawCode: content,
+        fallbackName: fallbackName.isEmpty ? null : fallbackName,
+      );
+      if (!mounted) return;
+      showQuickFeedbackSnackBar(
+        ScaffoldMessenger.of(context),
+        message: '已导入脚本：${picked.name}',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showQuickFeedbackSnackBar(
+        ScaffoldMessenger.of(context),
+        message: '导入失败：$e',
+      );
+    }
+  }
+
+  Future<void> _editScript(int index) async {
+    final current = widget.scripts[index];
+    final updated = await showDialog<BrowserUserscript>(
+      context: context,
+      builder: (_) => _UserscriptEditDialog(script: current),
+    );
+    if (updated == null || !mounted) return;
+    widget.scripts[index] = updated;
     widget.onChanged();
     setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.only(
-          left: 16,
-          right: 16,
-          top: 16,
-          bottom: MediaQuery.viewInsetsOf(context).bottom + 16,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
         ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Via / 用户脚本管理 (${widget.scripts.length})',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 8),
-              for (var i = 0; i < widget.scripts.length; i++)
+        child: Padding(
+          padding: EdgeInsets.only(
+            left: 16,
+            right: 16,
+            top: 16,
+            bottom: MediaQuery.viewInsetsOf(context).bottom + 16,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Via / 用户脚本管理 (${widget.scripts.length})',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 8),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text(widget.scripts[i].name),
-                  subtitle: Text(widget.scripts[i].matches.join(', ')),
-                  value: widget.scripts[i].enabled,
-                  onChanged: (v) {
-                    widget.scripts[i] = widget.scripts[i].copyWith(enabled: v);
-                    widget.onChanged();
-                    setState(() {});
+                  secondary: const Icon(Icons.bug_report_outlined),
+                  title: const Text('页面调试器（Eruda）'),
+                  subtitle: const Text('CDN 按需加载（0 体积增量），开启后显示悬浮调试球'),
+                  value: _erudaEnabled,
+                  onChanged: (v) async {
+                    setState(() => _erudaEnabled = v);
+                    await widget.onToggleEruda(v);
                   },
                 ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _codeCtrl,
-                maxLines: 4,
-                decoration: const InputDecoration(
-                  labelText: '粘贴 JS 用户脚本（支持 // ==UserScript==）',
-                  border: OutlineInputBorder(),
+                if (widget.scripts.isNotEmpty) const Divider(height: 16),
+                for (var i = 0; i < widget.scripts.length; i++)
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(widget.scripts[i].name),
+                        subtitle: Text(
+                          widget.scripts[i].matches.join(', '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        value: widget.scripts[i].enabled,
+                        onChanged: (v) {
+                          widget.scripts[i] =
+                              widget.scripts[i].copyWith(enabled: v);
+                          widget.onChanged();
+                          setState(() {});
+                        },
+                      ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          TextButton.icon(
+                            onPressed: () => widget.onRunNow(widget.scripts[i]),
+                            icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                            label: const Text('运行'),
+                          ),
+                          TextButton.icon(
+                            onPressed: () => _editScript(i),
+                            icon: const Icon(Icons.edit_outlined, size: 16),
+                            label: const Text('编辑'),
+                          ),
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              foregroundColor: colorScheme.error,
+                            ),
+                            onPressed: () {
+                              widget.scripts.removeAt(i);
+                              widget.onChanged();
+                              setState(() {});
+                            },
+                            icon: const Icon(
+                              Icons.delete_outline_rounded,
+                              size: 16,
+                            ),
+                            label: const Text('删除'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _codeCtrl,
+                  maxLines: 4,
+                  decoration: const InputDecoration(
+                    labelText: '粘贴 JS 用户脚本（支持 // ==UserScript==）',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              FilledButton(
-                onPressed: _addScript,
-                child: const Text('添加脚本'),
-              ),
-            ],
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _importFromFile,
+                      icon: const Icon(Icons.upload_file_rounded, size: 18),
+                      label: const Text('导入文件'),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: _addScript,
+                        child: const Text('添加脚本'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                ValueListenableBuilder<int>(
+                  valueListenable: widget.consoleLogRevision,
+                  builder: (context, _, _) {
+                    final logs = widget.consoleLogs;
+                    return ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      childrenPadding: const EdgeInsets.only(bottom: 8),
+                      leading: const Icon(Icons.terminal_rounded, size: 20),
+                      title: Text('控制台日志 (${logs.length})'),
+                      trailing: logs.isEmpty
+                          ? null
+                          : TextButton(
+                              onPressed: widget.onClearLogs,
+                              child: const Text('清空'),
+                            ),
+                      children: [
+                        if (logs.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 12),
+                            child: Text(
+                              '暂无日志（网页 console 输出和脚本报错会显示在这里）',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          )
+                        else
+                          Container(
+                            constraints: const BoxConstraints(maxHeight: 200),
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: colorScheme.surfaceContainerHighest
+                                  .withValues(alpha: 0.45),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: ListView.separated(
+                              shrinkWrap: true,
+                              itemCount: logs.length,
+                              separatorBuilder: (_, _) =>
+                                  const Divider(height: 8, thickness: 0.5),
+                              itemBuilder: (context, idx) {
+                                final entry = logs[idx];
+                                final isError =
+                                    entry.level == ConsoleMessageLevel.ERROR;
+                                final isWarn =
+                                    entry.level == ConsoleMessageLevel.WARNING;
+                                final color = isError
+                                    ? colorScheme.error
+                                    : (isWarn
+                                        ? Colors.amber.shade700
+                                        : colorScheme.onSurface);
+                                return SelectableText(
+                                  '[${entry.timeLabel}] ${entry.message}',
+                                  style: TextStyle(
+                                    fontFamily: 'monospace',
+                                    fontSize: 11.5,
+                                    color: color,
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ],
+            ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _UserscriptEditDialog extends StatefulWidget {
+  const _UserscriptEditDialog({required this.script});
+
+  final BrowserUserscript script;
+
+  @override
+  State<_UserscriptEditDialog> createState() => _UserscriptEditDialogState();
+}
+
+class _UserscriptEditDialogState extends State<_UserscriptEditDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _matchesCtrl;
+  late final TextEditingController _codeCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.script.name);
+    _matchesCtrl =
+        TextEditingController(text: widget.script.matches.join(', '));
+    _codeCtrl = TextEditingController(text: widget.script.code);
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _matchesCtrl.dispose();
+    _codeCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('编辑脚本'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _nameCtrl,
+              decoration: const InputDecoration(
+                labelText: '脚本名称',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _matchesCtrl,
+              decoration: const InputDecoration(
+                labelText: '匹配规则（逗号分隔，如 *://*/*）',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _codeCtrl,
+              maxLines: 8,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              decoration: const InputDecoration(
+                labelText: 'JS 代码',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final code = _codeCtrl.text.trim();
+            if (code.isEmpty) return;
+            final matches = _matchesCtrl.text
+                .split(',')
+                .map((e) => e.trim())
+                .where((e) => e.isNotEmpty)
+                .toList();
+            Navigator.of(context).pop(
+              widget.script.copyWith(
+                name: _nameCtrl.text.trim().isEmpty
+                    ? widget.script.name
+                    : _nameCtrl.text.trim(),
+                matches: matches.isEmpty ? const ['*://*/*'] : matches,
+                code: code,
+              ),
+            );
+          },
+          child: const Text('保存'),
+        ),
+      ],
     );
   }
 }

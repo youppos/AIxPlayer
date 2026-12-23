@@ -218,6 +218,29 @@ class _PlaybackDisplaySettingsPageState
               ],
             ],
           ),
+          const SizedBox(height: 22),
+          _SectionLabel(
+            label: '画面信息提示',
+            color: tokens.mutedText,
+          ),
+          _SettingsCard(
+            tokens: tokens,
+            children: [
+              SwitchListTile(
+                key: const Key('playback_resolution_badge_switch'),
+                title: const Text(
+                  '开播分辨率提示',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                ),
+                subtitle: Text(
+                  '视频开播或切换时，在顶部显示分辨率（如 1920 x 1080），3 秒后自动消失',
+                  style: TextStyle(fontSize: 12, color: tokens.mutedText),
+                ),
+                value: prefs.showVideoResolutionBadge,
+                onChanged: notifier.setShowVideoResolutionBadge,
+              ),
+            ],
+          ),
         ],
       ),
     );

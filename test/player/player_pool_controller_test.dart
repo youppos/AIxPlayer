@@ -178,4 +178,100 @@ void main() {
     await pool.dispose();
     expect(engine.aliveCount, 0);
   });
+
+  test(
+    'activateIndex seeks cached slot to zero when restartIfCached is true',
+    () async {
+      final engine = FakeVideoEngine();
+      final pool = PlayerPoolController(
+        engine: engine,
+        uriResolver: (item) async => Uri.parse('file://${item.uri}'),
+      );
+      addTearDown(pool.dispose);
+
+      final items = List.generate(
+        3,
+        (i) => MediaItem(
+          id: 'vid_$i',
+          sourceId: 's1',
+          sourceType: MediaSourceType.local,
+          relativePath: 'v$i.mp4',
+          title: 'Video $i',
+          uri: '/v$i.mp4',
+        ),
+      );
+
+      await pool.setPlaylist(items, initialIndex: 0);
+      final first = pool.handleAt(0)!;
+      await first.seek(const Duration(seconds: 12));
+
+      // Swipe down to video 1 (video 0 remains cached inside the window).
+      await pool.activateIndex(1, restartIfCached: true);
+      expect(first.isPlaying, isFalse);
+      expect(first.currentPosition, const Duration(seconds: 12));
+
+      // Default behavior keeps in-session position.
+      await pool.activateIndex(0, restartIfCached: false);
+      expect(first.currentPosition, const Duration(seconds: 12));
+
+      // With restartIfCached: true, swiping back up resets to Duration.zero.
+      await pool.activateIndex(1, restartIfCached: true);
+      await pool.activateIndex(0, restartIfCached: true);
+      expect(first.currentPosition, Duration.zero);
+      expect(first.isPlaying, isTrue);
+    },
+  );
+
+  test(
+    'local next item preloads immediately while network item uses preloadDelay and notifies',
+    () async {
+      final engine = FakeVideoEngine();
+      final notified = <int>[];
+      final pool = PlayerPoolController(
+        engine: engine,
+        uriResolver: (item) async => Uri.parse('file://${item.uri}'),
+        preloadDelay: const Duration(milliseconds: 40),
+        onSlotChanged: notified.add,
+      );
+      addTearDown(pool.dispose);
+
+      await pool.setPlaylist([
+        MediaItem(
+          id: 'l0',
+          sourceId: 's1',
+          sourceType: MediaSourceType.local,
+          relativePath: 'l0.mp4',
+          title: 'Local 0',
+          uri: '/l0.mp4',
+        ),
+        MediaItem(
+          id: 'l1',
+          sourceId: 's1',
+          sourceType: MediaSourceType.local,
+          relativePath: 'l1.mp4',
+          title: 'Local 1',
+          uri: '/l1.mp4',
+        ),
+        MediaItem(
+          id: 'n2',
+          sourceId: 's2',
+          sourceType: MediaSourceType.smb,
+          relativePath: 'n2.mp4',
+          title: 'SMB 2',
+          uri: 'smb://host/share/n2.mp4',
+        ),
+      ]);
+
+      // Local index 1 is preloaded synchronously without waiting for preloadDelay.
+      expect(pool.handleAt(1), isNotNull);
+
+      // Moving to index 1 schedules delayed preload for network index 2.
+      await pool.activateIndex(1);
+      expect(pool.handleAt(2), isNull);
+
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      expect(pool.handleAt(2), isNotNull);
+      expect(notified, contains(2));
+    },
+  );
 }

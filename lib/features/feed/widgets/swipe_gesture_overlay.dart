@@ -37,6 +37,7 @@ class SwipeGestureOverlay extends StatefulWidget {
     this.onLockSpeed,
     this.onUnlockSpeed,
     this.onHoldSpeedActiveChanged,
+    this.onMultiTouchChanged,
   });
 
   /// 5-tier speeds displayed on the vertical edge speed bar (top = fastest).
@@ -69,12 +70,14 @@ class SwipeGestureOverlay extends StatefulWidget {
   final ValueChanged<double>? onLockSpeed;
   final VoidCallback? onUnlockSpeed;
   final ValueChanged<bool>? onHoldSpeedActiveChanged;
+  final ValueChanged<bool>? onMultiTouchChanged;
 
   @override
   State<SwipeGestureOverlay> createState() => _SwipeGestureOverlayState();
 }
 
-class _SwipeGestureOverlayState extends State<SwipeGestureOverlay> {
+class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
+    with SingleTickerProviderStateMixin {
   bool _isSeeking = false;
   Duration _seekPreview = Duration.zero;
   int _seekDeltaSeconds = 0;
@@ -89,11 +92,188 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay> {
   Timer? _speedToastTimer;
   Timer? _speedBarHideTimer;
 
+  // Pinch zoom & two-finger tap reset state.
+  final TransformationController _transformCtrl = TransformationController();
+  late final AnimationController _zoomResetAnim;
+  Animation<Matrix4>? _zoomResetTween;
+  bool _isZoomed = false;
+  int _lastZoomPct = 100;
+  String? _zoomToastText;
+  Timer? _zoomToastTimer;
+  final Map<int, Offset> _activePointers = <int, Offset>{};
+  Map<int, Offset> _twoFingerStart = <int, Offset>{};
+  DateTime? _twoFingerStartTime;
+  bool _sawTwoFingers = false;
+  bool _twoFingerMoved = false;
+  bool _isMultiTouch = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _zoomResetAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+    )..addListener(() {
+        final anim = _zoomResetTween;
+        if (anim != null) {
+          _transformCtrl.value = anim.value;
+        }
+      });
+  }
+
+  @override
+  void didUpdateWidget(covariant SwipeGestureOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isLandscape != widget.isLandscape && _isZoomed) {
+      _zoomResetAnim.stop();
+      _transformCtrl.value = Matrix4.identity();
+      _isZoomed = false;
+      _lastZoomPct = 100;
+      _zoomToastText = null;
+    }
+  }
+
   @override
   void dispose() {
+    if (_isMultiTouch) {
+      _isMultiTouch = false;
+      widget.onMultiTouchChanged?.call(false);
+    }
     _speedToastTimer?.cancel();
     _speedBarHideTimer?.cancel();
+    _zoomToastTimer?.cancel();
+    _zoomResetAnim.dispose();
+    _transformCtrl.dispose();
     super.dispose();
+  }
+
+  void _setMultiTouch(bool active) {
+    if (_isMultiTouch == active) return;
+    setState(() {
+      _isMultiTouch = active;
+      if (active && _isSeeking) {
+        _isSeeking = false;
+      }
+    });
+    if (active && _isHoldSpeeding) {
+      _finishHoldSpeed(cancelled: true);
+    }
+    widget.onMultiTouchChanged?.call(active);
+  }
+
+  void _showZoomToast(String text, {Duration? autoHideAfter}) {
+    _zoomToastTimer?.cancel();
+    if (!mounted) return;
+    setState(() => _zoomToastText = text);
+    if (autoHideAfter != null) {
+      _zoomToastTimer = Timer(autoHideAfter, () {
+        if (mounted) {
+          setState(() => _zoomToastText = null);
+        }
+      });
+    }
+  }
+
+  void _resetZoom({bool showToast = true}) {
+    if (!_isZoomed && _transformCtrl.value.isIdentity()) return;
+    _zoomResetAnim.stop();
+    _zoomResetTween = Matrix4Tween(
+      begin: _transformCtrl.value.clone(),
+      end: Matrix4.identity(),
+    ).animate(
+      CurvedAnimation(parent: _zoomResetAnim, curve: Curves.easeOutCubic),
+    );
+    _zoomResetAnim.forward(from: 0);
+    setState(() {
+      _isZoomed = false;
+      _lastZoomPct = 100;
+    });
+    if (showToast) {
+      _showZoomToast(
+        '恢复画面',
+        autoHideAfter: const Duration(milliseconds: 1600),
+      );
+    }
+  }
+
+  void _handleZoomInteractionUpdate(ScaleUpdateDetails details) {
+    final scale = _transformCtrl.value.getMaxScaleOnAxis();
+    final zoomed = scale > 1.01;
+    final pct = ((scale * 10).round() * 10).clamp(100, 400);
+    if (zoomed != _isZoomed) {
+      setState(() => _isZoomed = zoomed);
+    }
+    if (details.pointerCount >= 2 && (pct != _lastZoomPct || _zoomToastText == null)) {
+      _lastZoomPct = pct;
+      _showZoomToast('画面 $pct%');
+    }
+  }
+
+  void _handleZoomInteractionEnd(ScaleEndDetails details) {
+    final scale = _transformCtrl.value.getMaxScaleOnAxis();
+    if (scale <= 1.01) {
+      _transformCtrl.value = Matrix4.identity();
+      if (_isZoomed) {
+        setState(() {
+          _isZoomed = false;
+          _lastZoomPct = 100;
+        });
+      }
+    }
+    if (_zoomToastText != null && _zoomToastText!.startsWith('画面 ')) {
+      _zoomToastTimer?.cancel();
+      _zoomToastTimer = Timer(const Duration(milliseconds: 350), () {
+        if (mounted &&
+            _zoomToastText != null &&
+            _zoomToastText!.startsWith('画面 ')) {
+          setState(() => _zoomToastText = null);
+        }
+      });
+    }
+  }
+
+  void _onRawPointerDown(PointerDownEvent event) {
+    _activePointers[event.pointer] = event.position;
+    if (_activePointers.length >= 2) {
+      _setMultiTouch(true);
+    }
+    if (_activePointers.length == 2) {
+      _sawTwoFingers = true;
+      _twoFingerMoved = false;
+      _twoFingerStartTime = DateTime.now();
+      _twoFingerStart = Map<int, Offset>.of(_activePointers);
+    } else if (_activePointers.length > 2) {
+      _twoFingerMoved = true;
+    }
+  }
+
+  void _onRawPointerMove(PointerMoveEvent event) {
+    if (!_activePointers.containsKey(event.pointer)) return;
+    _activePointers[event.pointer] = event.position;
+    if (_sawTwoFingers && !_twoFingerMoved) {
+      final origin = _twoFingerStart[event.pointer];
+      if (origin != null && (event.position - origin).distance > 12.0) {
+        _twoFingerMoved = true;
+      }
+    }
+  }
+
+  void _onRawPointerEnd(int pointerId) {
+    _activePointers.remove(pointerId);
+    if (_activePointers.isNotEmpty) return;
+    _setMultiTouch(false);
+    final wasTwoFingerTap = _sawTwoFingers &&
+        !_twoFingerMoved &&
+        _twoFingerStartTime != null &&
+        DateTime.now().difference(_twoFingerStartTime!) <
+            const Duration(milliseconds: 350);
+    _sawTwoFingers = false;
+    _twoFingerMoved = false;
+    _twoFingerStartTime = null;
+    _twoFingerStart = <int, Offset>{};
+    if (wasTwoFingerTap && _isZoomed) {
+      _resetZoom(showToast: true);
+    }
   }
 
   void _setHoldSpeeding(bool active) {
@@ -113,6 +293,7 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay> {
   }
 
   void _handleHorizontalDragStart(DragStartDetails details) {
+    if (_isMultiTouch || _activePointers.length >= 2) return;
     setState(() {
       _isSeeking = true;
       _seekPreview = widget.currentPosition;
@@ -124,6 +305,10 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay> {
     DragUpdateDetails details,
     double viewportWidth,
   ) {
+    if (_isMultiTouch || _activePointers.length >= 2) {
+      if (_isSeeking) setState(() => _isSeeking = false);
+      return;
+    }
     if (!_isSeeking || viewportWidth <= 0) return;
     final totalMs = widget.totalDuration.inMilliseconds;
     final maxMs = totalMs > 0 ? totalMs : 60000;
@@ -397,45 +582,138 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay> {
         final width = constraints.maxWidth;
         final height = constraints.maxHeight;
         final sideZoneWidth = math.min(width * 0.20, 120.0);
-        return GestureDetector(
-          key: const Key('swipe_gesture_detector'),
-          behavior: HitTestBehavior.opaque,
-          onTap: isDouyin ? widget.onToggleControls : widget.onTogglePlayPause,
-          onDoubleTap: isDouyin ? widget.onTogglePlayPause : _handleDoubleTap,
-          onHorizontalDragStart: _handleHorizontalDragStart,
-          onHorizontalDragUpdate: (d) => _handleHorizontalDragUpdate(d, width),
-          onHorizontalDragEnd: _handleHorizontalDragEnd,
-          onLongPressStart: (details) {
-            final x = details.localPosition.dx;
-            final onLeft = x <= width / 2;
-            if (isDouyin) {
-              _beginHoldSpeed(onLeftSide: onLeft);
-              return;
-            }
-            final inSideZone = !widget.isLandscape &&
-                (x <= sideZoneWidth || x >= width - sideZoneWidth);
-            if (inSideZone &&
-                (widget.onHoldSpeedStart != null ||
-                    widget.onHoldSpeedChange != null ||
-                    widget.isSpeedLocked)) {
-              _beginHoldSpeed(onLeftSide: onLeft);
-            } else {
-              widget.onLongPressMenu?.call();
-            }
-          },
-          onLongPressMoveUpdate: (details) =>
-              _handleLongPressMoveUpdate(details, height),
-          onLongPressEnd: (_) => _finishHoldSpeed(cancelled: false),
-          onLongPressCancel: () => _finishHoldSpeed(cancelled: true),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              InteractiveViewer(
-                minScale: 1.0,
-                maxScale: 4.0,
-                panEnabled: true,
-                child: widget.child,
-              ),
+        return Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: _onRawPointerDown,
+          onPointerMove: _onRawPointerMove,
+          onPointerUp: (e) => _onRawPointerEnd(e.pointer),
+          onPointerCancel: (e) => _onRawPointerEnd(e.pointer),
+          child: GestureDetector(
+            key: const Key('swipe_gesture_detector'),
+            behavior: HitTestBehavior.opaque,
+            onTap: _isMultiTouch
+                ? null
+                : (isDouyin ? widget.onToggleControls : widget.onTogglePlayPause),
+            onDoubleTap: _isMultiTouch
+                ? null
+                : (isDouyin ? widget.onTogglePlayPause : _handleDoubleTap),
+            onHorizontalDragStart:
+                _isMultiTouch ? null : _handleHorizontalDragStart,
+            onHorizontalDragUpdate: _isMultiTouch
+                ? null
+                : (d) => _handleHorizontalDragUpdate(d, width),
+            onHorizontalDragEnd:
+                _isMultiTouch ? null : _handleHorizontalDragEnd,
+            onLongPressStart: (details) {
+              if (_isMultiTouch || _activePointers.length >= 2) return;
+              final x = details.localPosition.dx;
+              final onLeft = x <= width / 2;
+              if (isDouyin) {
+                _beginHoldSpeed(onLeftSide: onLeft);
+                return;
+              }
+              final inSideZone = !widget.isLandscape &&
+                  (x <= sideZoneWidth || x >= width - sideZoneWidth);
+              if (inSideZone &&
+                  (widget.onHoldSpeedStart != null ||
+                      widget.onHoldSpeedChange != null ||
+                      widget.isSpeedLocked)) {
+                _beginHoldSpeed(onLeftSide: onLeft);
+              } else {
+                widget.onLongPressMenu?.call();
+              }
+            },
+            onLongPressMoveUpdate: (details) =>
+                _handleLongPressMoveUpdate(details, height),
+            onLongPressEnd: (_) => _finishHoldSpeed(cancelled: false),
+            onLongPressCancel: () => _finishHoldSpeed(cancelled: true),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                InteractiveViewer(
+                  transformationController: _transformCtrl,
+                  minScale: 1.0,
+                  maxScale: 4.0,
+                  panEnabled: _isMultiTouch,
+                  scaleEnabled: true,
+                  onInteractionUpdate: _handleZoomInteractionUpdate,
+                  onInteractionEnd: _handleZoomInteractionEnd,
+                  child: widget.child,
+                ),
+                if (_zoomToastText != null)
+                  Positioned(
+                    top: height * 0.15,
+                    left: 24,
+                    right: 24,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: Text(
+                          _zoomToastText!,
+                          key: const Key('zoom_status_toast'),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            shadows: [
+                              Shadow(
+                                color: Color(0x88000000),
+                                blurRadius: 4,
+                                offset: Offset(0, 1),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (_isZoomed && !_isHoldSpeeding)
+                  Positioned(
+                    left: widget.isLandscape ? null : 16,
+                    right: widget.isLandscape
+                        ? MediaQuery.paddingOf(context).right + 20
+                        : null,
+                    bottom: widget.isLandscape
+                        ? MediaQuery.paddingOf(context).bottom + 24
+                        : MediaQuery.paddingOf(context).bottom + 72,
+                    child: GestureDetector(
+                      key: const Key('zoom_reset_button'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _resetZoom(showToast: true),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.16),
+                            width: 0.8,
+                          ),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.refresh_rounded,
+                              size: 18,
+                              color: Colors.white,
+                            ),
+                            SizedBox(width: 5),
+                            Text(
+                              '还原',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
               if (_isHoldSpeeding || _showSpeedBarAfterRelease)
                 Positioned(
                   left: _holdOnLeftSide ? 12 : null,
@@ -664,7 +942,8 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay> {
                     ),
                   ),
                 ),
-            ],
+              ],
+            ),
           ),
         );
       },
