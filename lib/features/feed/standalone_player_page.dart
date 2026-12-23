@@ -1313,6 +1313,19 @@ class _StandaloneVideoPlayerPageState
                   gesturePreset: gesturePreset,
                   videoFitMode: videoFitMode,
                   longPressSpeed: prefs.longPressSpeed,
+                  speedBarStyle: prefs.edgeSpeedBarStyle,
+                  leftEdgeAction: prefs.leftEdgeLongPressAction,
+                  rightEdgeAction: prefs.rightEdgeLongPressAction,
+                  currentVolume: _volume,
+                  currentBrightness: _customBrightness ?? 0.5,
+                  onVolumeChange: (v) {
+                    setState(() => _volume = v);
+                    unawaited(handle?.setVolume(v));
+                  },
+                  onBrightnessChange: (b) {
+                    setState(() => _customBrightness = b);
+                    unawaited(setScreenBrightness(b));
+                  },
                   favoriteIconStyle: prefs.favoriteIconStyle,
                   customFavoriteIconPath: prefs.customFavoriteIconPath,
                   showResolutionBadge: prefs.showVideoResolutionBadge,

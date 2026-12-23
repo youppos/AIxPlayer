@@ -28,6 +28,12 @@ class SwipeGestureOverlay extends StatefulWidget {
     this.isLandscape = false,
     this.longPressSpeed = 2.0,
     this.speedBarStyle = EdgeSpeedBarStyle.capsule,
+    this.leftEdgeAction = EdgeLongPressAction.variableSpeed,
+    this.rightEdgeAction = EdgeLongPressAction.variableSpeed,
+    this.currentVolume = 100.0,
+    this.currentBrightness = 0.5,
+    this.onVolumeChange,
+    this.onBrightnessChange,
     this.isSpeedLocked = false,
     this.lockedSpeed,
     this.onToggleControls,
@@ -62,6 +68,12 @@ class SwipeGestureOverlay extends StatefulWidget {
   final bool isLandscape;
   final double longPressSpeed;
   final EdgeSpeedBarStyle speedBarStyle;
+  final EdgeLongPressAction leftEdgeAction;
+  final EdgeLongPressAction rightEdgeAction;
+  final double currentVolume;
+  final double currentBrightness;
+  final ValueChanged<double>? onVolumeChange;
+  final ValueChanged<double>? onBrightnessChange;
   final bool isSpeedLocked;
   final double? lockedSpeed;
   final VoidCallback? onToggleControls;
@@ -88,6 +100,13 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
   bool _isHoldSpeeding = false;
   bool _showSpeedBarAfterRelease = false;
   bool _holdOnLeftSide = false;
+  EdgeLongPressAction _activeEdgeAction = EdgeLongPressAction.variableSpeed;
+  bool _isInFixed2xLockZone = false;
+  bool _isAdjustingEdgeValue = false;
+  bool _showValueBarAfterRelease = false;
+  double _activeEdgeValue = 100.0;
+  double _edgeStartValue = 100.0;
+  double _edgeDragStartY = 0.0;
   double _activeHoldSpeed = 2.0;
   double _initialHoldSpeed = 2.0;
   String? _speedToastMessage;
@@ -369,6 +388,64 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
     return s.endsWith('0') ? '${s.substring(0, s.length - 1)}x' : '${s}x';
   }
 
+  void _beginHoldAction({
+    required bool onLeftSide,
+    required EdgeLongPressAction action,
+    required double startY,
+  }) {
+    if (action == EdgeLongPressAction.menu) {
+      widget.onLongPressMenu?.call();
+      return;
+    }
+    if (action == EdgeLongPressAction.volume ||
+        action == EdgeLongPressAction.brightness) {
+      HapticFeedback.mediumImpact();
+      _speedBarHideTimer?.cancel();
+      final isVolume = action == EdgeLongPressAction.volume;
+      final startVal = isVolume
+          ? widget.currentVolume.clamp(0.0, 200.0)
+          : widget.currentBrightness.clamp(0.05, 1.0);
+      setState(() {
+        _activeEdgeAction = action;
+        _holdOnLeftSide = onLeftSide;
+        _isAdjustingEdgeValue = true;
+        _showValueBarAfterRelease = false;
+        _showSpeedBarAfterRelease = false;
+        _edgeDragStartY = startY;
+        _edgeStartValue = startVal;
+        _activeEdgeValue = startVal;
+      });
+      widget.onHoldSpeedActiveChanged?.call(true);
+      return;
+    }
+    _activeEdgeAction = action;
+    _isInFixed2xLockZone = false;
+    _isAdjustingEdgeValue = false;
+    _showValueBarAfterRelease = false;
+    if (action == EdgeLongPressAction.fixed2xLock) {
+      HapticFeedback.mediumImpact();
+      _speedBarHideTimer?.cancel();
+      const targetSpeed = 2.0;
+      final prevSpeed = widget.isSpeedLocked
+          ? (widget.lockedSpeed ?? 1.0)
+          : 1.0;
+      setState(() {
+        _setHoldSpeeding(true);
+        _showSpeedBarAfterRelease = false;
+        _holdOnLeftSide = onLeftSide;
+        _activeHoldSpeed = targetSpeed;
+        _initialHoldSpeed = prevSpeed;
+      });
+      if (widget.onHoldSpeedChange != null) {
+        widget.onHoldSpeedChange!(targetSpeed);
+      } else {
+        widget.onHoldSpeedStart?.call();
+      }
+      return;
+    }
+    _beginHoldSpeed(onLeftSide: onLeftSide);
+  }
+
   void _beginHoldSpeed({required bool onLeftSide}) {
     HapticFeedback.mediumImpact();
     _speedBarHideTimer?.cancel();
@@ -395,8 +472,36 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
     LongPressMoveUpdateDetails details,
     double viewportHeight,
   ) {
-    if (!_isHoldSpeeding || viewportHeight <= 0) return;
+    if (viewportHeight <= 0) return;
     final localY = details.localPosition.dy;
+    if (_isAdjustingEdgeValue) {
+      final isVolume = _activeEdgeAction == EdgeLongPressAction.volume;
+      const dragSpan = 220.0;
+      final deltaFrac = (_edgeDragStartY - localY) / dragSpan;
+      if (isVolume) {
+        final next = (_edgeStartValue + deltaFrac * 200.0).clamp(0.0, 200.0);
+        if ((next - _activeEdgeValue).abs() >= 1.0 || next == 0.0 || next == 200.0) {
+          setState(() => _activeEdgeValue = next);
+          widget.onVolumeChange?.call(next);
+        }
+      } else {
+        final next = (_edgeStartValue + deltaFrac * 0.95).clamp(0.05, 1.0);
+        if ((next - _activeEdgeValue).abs() >= 0.01 || next == 0.05 || next == 1.0) {
+          setState(() => _activeEdgeValue = next);
+          widget.onBrightnessChange?.call(next);
+        }
+      }
+      return;
+    }
+    if (!_isHoldSpeeding) return;
+    if (_activeEdgeAction == EdgeLongPressAction.fixed2xLock) {
+      final inLockZone = localY >= viewportHeight - 130.0;
+      if (inLockZone != _isInFixed2xLockZone) {
+        HapticFeedback.selectionClick();
+        setState(() => _isInFixed2xLockZone = inLockZone);
+      }
+      return;
+    }
     const barHeight = 200.0; // 5 tiers * 40px
     final barTop = (viewportHeight - barHeight) / 2;
     final normalized = ((localY - barTop) / barHeight).clamp(0.0, 0.9999);
@@ -415,22 +520,66 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
     _speedBarHideTimer?.cancel();
     _speedBarHideTimer = Timer(const Duration(seconds: 1), () {
       if (mounted) {
-        setState(() => _showSpeedBarAfterRelease = false);
+        setState(() {
+          _showSpeedBarAfterRelease = false;
+          _showValueBarAfterRelease = false;
+        });
       }
     });
   }
 
   void _finishHoldSpeed({required bool cancelled}) {
+    if (_isAdjustingEdgeValue) {
+      setState(() {
+        _isAdjustingEdgeValue = false;
+        _showValueBarAfterRelease = !cancelled;
+      });
+      widget.onHoldSpeedActiveChanged?.call(false);
+      if (!cancelled) {
+        _scheduleSpeedBarHide();
+      }
+      return;
+    }
     if (!_isHoldSpeeding) return;
+    final action = _activeEdgeAction;
+    final lockedZoneHit = _isInFixed2xLockZone;
+    final wasAlreadyLocked2x =
+        widget.isSpeedLocked && (_initialHoldSpeed - 2.0).abs() < 0.05;
     final selectedSpeed = _activeHoldSpeed;
     final prevSpeed = _initialHoldSpeed;
     setState(() {
       _setHoldSpeeding(false);
-      _showSpeedBarAfterRelease = !cancelled;
+      _isInFixed2xLockZone = false;
+      _showSpeedBarAfterRelease =
+          !cancelled && action == EdgeLongPressAction.variableSpeed;
     });
 
     if (cancelled) {
       widget.onHoldSpeedEnd?.call();
+      return;
+    }
+
+    if (action == EdgeLongPressAction.fixed2xLock) {
+      if (lockedZoneHit) {
+        if (wasAlreadyLocked2x && widget.onUnlockSpeed != null) {
+          widget.onUnlockSpeed!();
+          _showTransientSpeedToast('已恢复 1 倍速');
+        } else if (widget.onLockSpeed != null) {
+          widget.onLockSpeed!(2.0);
+          _showTransientSpeedToast('已锁定 2 倍速');
+        }
+      } else if (wasAlreadyLocked2x) {
+        // Stay locked at 2x when released outside lock zone.
+        widget.onLockSpeed?.call(2.0);
+      } else {
+        if ((prevSpeed - 1.0).abs() < 0.05 && widget.onUnlockSpeed != null) {
+          widget.onUnlockSpeed!();
+        } else if (widget.onLockSpeed != null) {
+          widget.onLockSpeed!(prevSpeed);
+        } else {
+          widget.onHoldSpeedEnd?.call();
+        }
+      }
       return;
     }
 
@@ -574,6 +723,88 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
     );
   }
 
+  Widget _buildEdgeValueCapsuleBar() {
+    final isVolume = _activeEdgeAction == EdgeLongPressAction.volume;
+    final fillFraction = isVolume
+        ? (_activeEdgeValue / 200.0).clamp(0.0, 1.0)
+        : ((_activeEdgeValue - 0.05) / 0.95).clamp(0.0, 1.0);
+    return Container(
+      key: Key(isVolume ? 'edge_volume_bar' : 'edge_brightness_bar'),
+      width: 32,
+      height: 180,
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.42),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.18),
+          width: 0.8,
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: Stack(
+          alignment: Alignment.bottomCenter,
+          children: [
+            FractionallySizedBox(
+              alignment: Alignment.bottomCenter,
+              heightFactor: fillFraction,
+              child: Container(
+                color: Colors.white.withValues(
+                  alpha: _isAdjustingEdgeValue ? 0.88 : 0.65,
+                ),
+              ),
+            ),
+            if (isVolume)
+              Positioned(
+                bottom: 90,
+                left: 0,
+                right: 0,
+                child: Container(height: 1.5, color: Colors.black38),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEdgeValueBubble() {
+    final isVolume = _activeEdgeAction == EdgeLongPressAction.volume;
+    final pct = isVolume
+        ? _activeEdgeValue.round()
+        : (_activeEdgeValue * 100).round();
+    final icon = isVolume
+        ? (pct <= 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded)
+        : Icons.brightness_high_rounded;
+    return Container(
+      key: const Key('edge_value_bubble'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.22),
+          width: 1.0,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 18, color: Colors.white),
+          const SizedBox(width: 6),
+          Text(
+            '$pct%',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDouyin = widget.gesturePreset == GesturePreset.douyinSelected;
@@ -611,6 +842,7 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
               final x = details.localPosition.dx;
               final onLeft = x <= width / 2;
               if (isDouyin) {
+                _activeEdgeAction = EdgeLongPressAction.variableSpeed;
                 _beginHoldSpeed(onLeftSide: onLeft);
                 return;
               }
@@ -619,8 +851,16 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
               if (inSideZone &&
                   (widget.onHoldSpeedStart != null ||
                       widget.onHoldSpeedChange != null ||
+                      widget.onVolumeChange != null ||
+                      widget.onBrightnessChange != null ||
                       widget.isSpeedLocked)) {
-                _beginHoldSpeed(onLeftSide: onLeft);
+                final action =
+                    onLeft ? widget.leftEdgeAction : widget.rightEdgeAction;
+                _beginHoldAction(
+                  onLeftSide: onLeft,
+                  action: action,
+                  startY: details.localPosition.dy,
+                );
               } else {
                 widget.onLongPressMenu?.call();
               }
@@ -716,7 +956,8 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
                       ),
                     ),
                   ),
-              if (_isHoldSpeeding || _showSpeedBarAfterRelease)
+              if ((_isHoldSpeeding || _showSpeedBarAfterRelease) &&
+                  _activeEdgeAction == EdgeLongPressAction.variableSpeed)
                 Positioned(
                   left: _holdOnLeftSide ? 12 : null,
                   right: _holdOnLeftSide ? null : 12,
@@ -731,7 +972,26 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
                         : _buildTieredSpeedBar(),
                   ),
                 ),
-              if (_isHoldSpeeding)
+              if (_isAdjustingEdgeValue || _showValueBarAfterRelease)
+                Positioned(
+                  left: _holdOnLeftSide ? 14 : null,
+                  right: _holdOnLeftSide ? null : 14,
+                  top: (height - 180.0) / 2,
+                  child: IgnorePointer(
+                    child: _buildEdgeValueCapsuleBar(),
+                  ),
+                ),
+              if (_isAdjustingEdgeValue)
+                Positioned(
+                  left: _holdOnLeftSide ? 58 : null,
+                  right: _holdOnLeftSide ? null : 58,
+                  top: (height - 44.0) / 2,
+                  child: IgnorePointer(
+                    child: _buildEdgeValueBubble(),
+                  ),
+                ),
+              if (_isHoldSpeeding &&
+                  _activeEdgeAction == EdgeLongPressAction.variableSpeed)
                 Builder(
                   builder: (context) {
                     final isCapsule =
@@ -838,20 +1098,51 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      const Icon(
-                                        Icons.swap_vert_rounded,
-                                        color: Colors.white70,
-                                        size: 20,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        '上下滑选档 · 松手生效 $speedLabel',
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w500,
+                                      if (_activeEdgeAction ==
+                                          EdgeLongPressAction.fixed2xLock) ...[
+                                        Icon(
+                                          _isInFixed2xLockZone
+                                              ? Icons.lock_rounded
+                                              : Icons.lock_open_rounded,
+                                          color: _isInFixed2xLockZone
+                                              ? Colors.amberAccent
+                                              : Colors.white70,
+                                          size: 20,
                                         ),
-                                      ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          _isInFixed2xLockZone
+                                              ? ((widget.isSpeedLocked &&
+                                                      (_initialHoldSpeed - 2.0)
+                                                              .abs() <
+                                                          0.05)
+                                                  ? '松手恢复 1 倍速'
+                                                  : '松手锁定 2 倍速')
+                                              : '下滑至此处锁定 2 倍速',
+                                          style: TextStyle(
+                                            color: _isInFixed2xLockZone
+                                                ? Colors.amberAccent
+                                                : Colors.white,
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ] else ...[
+                                        const Icon(
+                                          Icons.swap_vert_rounded,
+                                          color: Colors.white70,
+                                          size: 20,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          '上下滑选档 · 松手生效 $speedLabel',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ],
                                     ],
                                   ),
                                 ),

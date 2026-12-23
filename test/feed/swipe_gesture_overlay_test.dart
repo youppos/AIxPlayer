@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:aix_player/core/providers/app_providers.dart';
 import 'package:aix_player/features/feed/widgets/swipe_gesture_overlay.dart';
 
 void main() {
@@ -151,6 +152,113 @@ void main() {
       await tester.pump();
       expect(menuOpenCount, 1);
       expect(holdSpeedStartCount, 0);
+    },
+  );
+
+  testWidgets(
+    'supports independent left volume and right brightness edge long-press',
+    (WidgetTester tester) async {
+      double? lastVolume;
+      double? lastBrightness;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 400,
+              height: 800,
+              child: SwipeGestureOverlay(
+                isPlaying: true,
+                currentPosition: const Duration(seconds: 10),
+                totalDuration: const Duration(seconds: 60),
+                leftEdgeAction: EdgeLongPressAction.volume,
+                rightEdgeAction: EdgeLongPressAction.brightness,
+                currentVolume: 100.0,
+                currentBrightness: 0.5,
+                onVolumeChange: (v) => lastVolume = v,
+                onBrightnessChange: (b) => lastBrightness = b,
+                onTogglePlayPause: () {},
+                onDoubleTapFavorite: () {},
+                onSeek: (_) {},
+                child: const ColoredBox(color: Colors.black),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Left edge long-press + drag up adjusts volume.
+      final leftGesture = await tester.startGesture(const Offset(30, 400));
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      expect(find.byKey(const Key('edge_volume_bar')), findsOneWidget);
+      await leftGesture.moveBy(const Offset(0, -55));
+      await tester.pump();
+      expect(lastVolume, isNotNull);
+      expect(lastVolume!, greaterThan(100.0));
+      await leftGesture.up();
+      await tester.pump(const Duration(seconds: 2));
+
+      // Right edge long-press + drag down adjusts brightness.
+      final rightGesture = await tester.startGesture(const Offset(370, 400));
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      expect(find.byKey(const Key('edge_brightness_bar')), findsOneWidget);
+      await rightGesture.moveBy(const Offset(0, 60));
+      await tester.pump();
+      expect(lastBrightness, isNotNull);
+      expect(lastBrightness!, lessThan(0.5));
+      await rightGesture.up();
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
+
+  testWidgets(
+    'fixed2xLock locks 2x when released in bottom lock zone and restores otherwise',
+    (WidgetTester tester) async {
+      double? lockedSpeed;
+      var unlockCount = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 400,
+              height: 800,
+              child: SwipeGestureOverlay(
+                isPlaying: true,
+                currentPosition: const Duration(seconds: 10),
+                totalDuration: const Duration(seconds: 60),
+                leftEdgeAction: EdgeLongPressAction.fixed2xLock,
+                onLockSpeed: (s) => lockedSpeed = s,
+                onUnlockSpeed: () => unlockCount++,
+                onHoldSpeedChange: (_) {},
+                onTogglePlayPause: () {},
+                onDoubleTapFavorite: () {},
+                onSeek: (_) {},
+                child: const ColoredBox(color: Colors.black),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Release outside lock zone -> restores normal speed (unlockCount increments).
+      final holdOutside = await tester.startGesture(const Offset(30, 350));
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      expect(find.byKey(const Key('hold_speed_lock_zone')), findsOneWidget);
+      await holdOutside.up();
+      await tester.pump();
+      expect(lockedSpeed, isNull);
+      expect(unlockCount, 1);
+
+      // Drag into bottom lock zone -> locks 2x.
+      final holdToLock = await tester.startGesture(const Offset(30, 350));
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      await holdToLock.moveTo(const Offset(30, 740));
+      await tester.pump();
+      expect(find.text('松手锁定 2 倍速'), findsOneWidget);
+      await holdToLock.up();
+      await tester.pump(const Duration(seconds: 2));
+      expect(lockedSpeed, 2.0);
     },
   );
 }

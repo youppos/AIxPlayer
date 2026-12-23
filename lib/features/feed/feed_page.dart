@@ -1336,6 +1336,18 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                   videoFitMode: videoFitMode,
                   longPressSpeed: prefs.longPressSpeed,
                   speedBarStyle: prefs.edgeSpeedBarStyle,
+                  leftEdgeAction: prefs.leftEdgeLongPressAction,
+                  rightEdgeAction: prefs.rightEdgeLongPressAction,
+                  currentVolume: _volume,
+                  currentBrightness: _customBrightness ?? 0.5,
+                  onVolumeChange: (v) {
+                    setState(() => _volume = v);
+                    unawaited(handle?.setVolume(v));
+                  },
+                  onBrightnessChange: (b) {
+                    setState(() => _customBrightness = b);
+                    unawaited(setScreenBrightness(b));
+                  },
                   favoriteIconStyle: prefs.favoriteIconStyle,
                   customFavoriteIconPath: prefs.customFavoriteIconPath,
                   showResolutionBadge: prefs.showVideoResolutionBadge,
@@ -1455,6 +1467,12 @@ class FeedItemSlide extends StatefulWidget {
     required this.videoFitMode,
     required this.longPressSpeed,
     this.speedBarStyle = EdgeSpeedBarStyle.tiered,
+    this.leftEdgeAction = EdgeLongPressAction.variableSpeed,
+    this.rightEdgeAction = EdgeLongPressAction.variableSpeed,
+    this.currentVolume = 100.0,
+    this.currentBrightness = 0.5,
+    this.onVolumeChange,
+    this.onBrightnessChange,
     required this.favoriteIconStyle,
     this.customFavoriteIconPath,
     required this.streamSpeedBps,
@@ -1491,6 +1509,12 @@ class FeedItemSlide extends StatefulWidget {
   final VideoFitMode videoFitMode;
   final double longPressSpeed;
   final EdgeSpeedBarStyle speedBarStyle;
+  final EdgeLongPressAction leftEdgeAction;
+  final EdgeLongPressAction rightEdgeAction;
+  final double currentVolume;
+  final double currentBrightness;
+  final ValueChanged<double>? onVolumeChange;
+  final ValueChanged<double>? onBrightnessChange;
   final FavoriteIconStyle favoriteIconStyle;
   final String? customFavoriteIconPath;
   final int streamSpeedBps;
@@ -1925,6 +1949,12 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
             isLandscape: widget.isLandscape,
             longPressSpeed: widget.longPressSpeed,
             speedBarStyle: widget.speedBarStyle,
+            leftEdgeAction: widget.leftEdgeAction,
+            rightEdgeAction: widget.rightEdgeAction,
+            currentVolume: widget.currentVolume,
+            currentBrightness: widget.currentBrightness,
+            onVolumeChange: widget.onVolumeChange,
+            onBrightnessChange: widget.onBrightnessChange,
             isSpeedLocked: widget.isSpeedLocked,
             lockedSpeed: widget.playbackRate,
             onToggleControls: _toggleControlsVisibility,

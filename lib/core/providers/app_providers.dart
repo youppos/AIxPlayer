@@ -135,6 +135,51 @@ extension EdgeSpeedBarStyleX on EdgeSpeedBarStyle {
       };
 }
 
+/// Action triggered when long-pressing the left or right edge in portrait
+/// classic swipe mode.
+enum EdgeLongPressAction {
+  /// 5-tier vertical speed bar (`2x / 1.5x / 1.25x / 1x / 0.75x`).
+  variableSpeed,
+
+  /// Fixed 2x temporary boost with slide-down lock target (classic Douyin style).
+  fixed2xLock,
+
+  /// Vertical capsule slider controlling software volume (`0% ~ 200%`).
+  volume,
+
+  /// Vertical capsule slider controlling screen brightness (`5% ~ 100%`).
+  brightness,
+
+  /// Same as center long-press: open the playback options menu.
+  menu,
+}
+
+extension EdgeLongPressActionX on EdgeLongPressAction {
+  String get label => switch (this) {
+        EdgeLongPressAction.variableSpeed => '多档倍速条',
+        EdgeLongPressAction.fixed2xLock => '固定 2 倍速（下滑锁定）',
+        EdgeLongPressAction.volume => '调节音量（0%~200%）',
+        EdgeLongPressAction.brightness => '调节亮度（5%~100%）',
+        EdgeLongPressAction.menu => '打开播放菜单',
+      };
+
+  String get shortLabel => switch (this) {
+        EdgeLongPressAction.variableSpeed => '多档倍速条',
+        EdgeLongPressAction.fixed2xLock => '固定 2 倍速',
+        EdgeLongPressAction.volume => '调节音量',
+        EdgeLongPressAction.brightness => '调节亮度',
+        EdgeLongPressAction.menu => '播放菜单',
+      };
+
+  String get description => switch (this) {
+        EdgeLongPressAction.variableSpeed => '长按弹出 5 档竖向倍速条，上下滑选档，松手即生效',
+        EdgeLongPressAction.fixed2xLock => '长按临时 2x，滑到底部小锁松手锁定；原地松手恢复原速',
+        EdgeLongPressAction.volume => '长按弹出竖向胶囊音量条（含 100% 刻度），上下滑调节',
+        EdgeLongPressAction.brightness => '长按弹出竖向胶囊亮度条，上下滑实时调节屏幕亮度',
+        EdgeLongPressAction.menu => '不区分边缘，统一打开播放选项菜单',
+      };
+}
+
 /// Video scaling / aspect-ratio fill mode.
 enum VideoFitMode {
   /// Preserve full frame within bounds (may show letterbox/pillarbox bars).
@@ -550,6 +595,8 @@ class AppPreferences {
     this.showZoomResetButton = true,
     this.longPressSpeed = 2.0,
     this.edgeSpeedBarStyle = EdgeSpeedBarStyle.capsule,
+    this.leftEdgeLongPressAction = EdgeLongPressAction.variableSpeed,
+    this.rightEdgeLongPressAction = EdgeLongPressAction.variableSpeed,
     this.portraitVideoFit = VideoFitMode.contain,
     this.landscapeVideoFit = VideoFitMode.contain,
     this.networkCacheStrategy = NetworkCacheStrategy.deepWatch,
@@ -634,6 +681,8 @@ class AppPreferences {
   }
   final double longPressSpeed;
   final EdgeSpeedBarStyle edgeSpeedBarStyle;
+  final EdgeLongPressAction leftEdgeLongPressAction;
+  final EdgeLongPressAction rightEdgeLongPressAction;
   final VideoFitMode portraitVideoFit;
   final VideoFitMode landscapeVideoFit;
   final NetworkCacheStrategy networkCacheStrategy;
@@ -730,6 +779,8 @@ class AppPreferences {
     bool? showZoomResetButton,
     double? longPressSpeed,
     EdgeSpeedBarStyle? edgeSpeedBarStyle,
+    EdgeLongPressAction? leftEdgeLongPressAction,
+    EdgeLongPressAction? rightEdgeLongPressAction,
     VideoFitMode? portraitVideoFit,
     VideoFitMode? landscapeVideoFit,
     NetworkCacheStrategy? networkCacheStrategy,
@@ -791,6 +842,10 @@ class AppPreferences {
       showZoomResetButton: showZoomResetButton ?? this.showZoomResetButton,
       longPressSpeed: longPressSpeed ?? this.longPressSpeed,
       edgeSpeedBarStyle: edgeSpeedBarStyle ?? this.edgeSpeedBarStyle,
+      leftEdgeLongPressAction:
+          leftEdgeLongPressAction ?? this.leftEdgeLongPressAction,
+      rightEdgeLongPressAction:
+          rightEdgeLongPressAction ?? this.rightEdgeLongPressAction,
       portraitVideoFit: portraitVideoFit ?? this.portraitVideoFit,
       landscapeVideoFit: landscapeVideoFit ?? this.landscapeVideoFit,
       networkCacheStrategy:
@@ -873,6 +928,10 @@ Future<AppPreferences> loadPersistedAppPreferences(
     final savedLongPressSpeed = await vault.readAppPref('long_press_speed');
     final savedEdgeSpeedBarStyle =
         await vault.readAppPref('edge_speed_bar_style');
+    final savedLeftEdgeAction =
+        await vault.readAppPref('left_edge_long_press_action');
+    final savedRightEdgeAction =
+        await vault.readAppPref('right_edge_long_press_action');
     final savedPortraitFit = await vault.readAppPref('portrait_video_fit');
     final savedLandscapeFit = await vault.readAppPref('landscape_video_fit');
     final savedCacheStrategy =
@@ -1040,6 +1099,14 @@ Future<AppPreferences> loadPersistedAppPreferences(
               .where((e) => e.name == savedEdgeSpeedBarStyle)
               .firstOrNull ??
           prefs.edgeSpeedBarStyle,
+      leftEdgeLongPressAction: EdgeLongPressAction.values
+              .where((e) => e.name == savedLeftEdgeAction)
+              .firstOrNull ??
+          prefs.leftEdgeLongPressAction,
+      rightEdgeLongPressAction: EdgeLongPressAction.values
+              .where((e) => e.name == savedRightEdgeAction)
+              .firstOrNull ??
+          prefs.rightEdgeLongPressAction,
       portraitVideoFit: parseFit(savedPortraitFit) ?? prefs.portraitVideoFit,
       landscapeVideoFit:
           parseFit(savedLandscapeFit) ?? prefs.landscapeVideoFit,
@@ -1272,6 +1339,16 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
   void setEdgeSpeedBarStyle(EdgeSpeedBarStyle style) {
     state = state.copyWith(edgeSpeedBarStyle: style);
     unawaited(_savePref('edge_speed_bar_style', style.name));
+  }
+
+  void setLeftEdgeLongPressAction(EdgeLongPressAction action) {
+    state = state.copyWith(leftEdgeLongPressAction: action);
+    unawaited(_savePref('left_edge_long_press_action', action.name));
+  }
+
+  void setRightEdgeLongPressAction(EdgeLongPressAction action) {
+    state = state.copyWith(rightEdgeLongPressAction: action);
+    unawaited(_savePref('right_edge_long_press_action', action.name));
   }
 
   void setPortraitVideoFit(VideoFitMode mode) {

@@ -37,6 +37,151 @@ class GestureSettingsPage extends ConsumerWidget {
             onSelect: notifier.setLandscapeGesturePreset,
           ),
           const SizedBox(height: 20),
+          _SectionLabel(label: '竖屏长按侧边功能（经典模式）', color: tokens.mutedText),
+          Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: tokens.hairlineSeparator, width: 0.7),
+            ),
+            child: Material(
+              color: tokens.cardBackground,
+              borderRadius: BorderRadius.circular(14),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ListTile(
+                    key: const Key('gesture_left_edge_action_tile'),
+                    dense: true,
+                    leading: Icon(Icons.west_rounded, size: 18, color: accent),
+                    title: const Text(
+                      '左侧边缘长按',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    subtitle: Text(
+                      prefs.leftEdgeLongPressAction.label,
+                      style: TextStyle(fontSize: 12, color: tokens.mutedText),
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                    onTap: () => _pickEdgeAction(
+                      context,
+                      title: '左侧边缘长按功能',
+                      current: prefs.leftEdgeLongPressAction,
+                      onSelected: notifier.setLeftEdgeLongPressAction,
+                    ),
+                  ),
+                  Divider(
+                    height: 1,
+                    indent: 14,
+                    endIndent: 14,
+                    color: tokens.hairlineSeparator,
+                  ),
+                  ListTile(
+                    key: const Key('gesture_right_edge_action_tile'),
+                    dense: true,
+                    leading: Icon(Icons.east_rounded, size: 18, color: accent),
+                    title: const Text(
+                      '右侧边缘长按',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    subtitle: Text(
+                      prefs.rightEdgeLongPressAction.label,
+                      style: TextStyle(fontSize: 12, color: tokens.mutedText),
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                    onTap: () => _pickEdgeAction(
+                      context,
+                      title: '右侧边缘长按功能',
+                      current: prefs.rightEdgeLongPressAction,
+                      onSelected: notifier.setRightEdgeLongPressAction,
+                    ),
+                  ),
+                  Divider(
+                    height: 1,
+                    indent: 14,
+                    endIndent: 14,
+                    color: tokens.hairlineSeparator,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _QuickComboChip(
+                          label: '左音量 · 右亮度',
+                          selected: prefs.leftEdgeLongPressAction ==
+                                  EdgeLongPressAction.volume &&
+                              prefs.rightEdgeLongPressAction ==
+                                  EdgeLongPressAction.brightness,
+                          onTap: () {
+                            notifier.setLeftEdgeLongPressAction(
+                              EdgeLongPressAction.volume,
+                            );
+                            notifier.setRightEdgeLongPressAction(
+                              EdgeLongPressAction.brightness,
+                            );
+                          },
+                        ),
+                        _QuickComboChip(
+                          label: '左亮度 · 右音量',
+                          selected: prefs.leftEdgeLongPressAction ==
+                                  EdgeLongPressAction.brightness &&
+                              prefs.rightEdgeLongPressAction ==
+                                  EdgeLongPressAction.volume,
+                          onTap: () {
+                            notifier.setLeftEdgeLongPressAction(
+                              EdgeLongPressAction.brightness,
+                            );
+                            notifier.setRightEdgeLongPressAction(
+                              EdgeLongPressAction.volume,
+                            );
+                          },
+                        ),
+                        _QuickComboChip(
+                          label: '两侧多档倍速',
+                          selected: prefs.leftEdgeLongPressAction ==
+                                  EdgeLongPressAction.variableSpeed &&
+                              prefs.rightEdgeLongPressAction ==
+                                  EdgeLongPressAction.variableSpeed,
+                          onTap: () {
+                            notifier.setLeftEdgeLongPressAction(
+                              EdgeLongPressAction.variableSpeed,
+                            );
+                            notifier.setRightEdgeLongPressAction(
+                              EdgeLongPressAction.variableSpeed,
+                            );
+                          },
+                        ),
+                        _QuickComboChip(
+                          label: '两侧固定 2x',
+                          selected: prefs.leftEdgeLongPressAction ==
+                                  EdgeLongPressAction.fixed2xLock &&
+                              prefs.rightEdgeLongPressAction ==
+                                  EdgeLongPressAction.fixed2xLock,
+                          onTap: () {
+                            notifier.setLeftEdgeLongPressAction(
+                              EdgeLongPressAction.fixed2xLock,
+                            );
+                            notifier.setRightEdgeLongPressAction(
+                              EdgeLongPressAction.fixed2xLock,
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
           _SectionLabel(label: '长按侧边倍速条样式', color: tokens.mutedText),
           Container(
             decoration: BoxDecoration(
@@ -93,6 +238,89 @@ class GestureSettingsPage extends ConsumerWidget {
           ),
         ],
       ),
+    );
+  }
+
+  Future<void> _pickEdgeAction(
+    BuildContext context, {
+    required String title,
+    required EdgeLongPressAction current,
+    required ValueChanged<EdgeLongPressAction> onSelected,
+  }) async {
+    final accent = Theme.of(context).colorScheme.primary;
+    final tokens = AppThemeTokens.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+              child: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            for (final action in EdgeLongPressAction.values)
+              ListTile(
+                key: Key('edge_action_option_${action.name}'),
+                dense: true,
+                title: Text(
+                  action.label,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight:
+                        action == current ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+                subtitle: Text(
+                  action.description,
+                  style: TextStyle(fontSize: 12, color: tokens.mutedText),
+                ),
+                trailing: Icon(
+                  action == current
+                      ? Icons.check_circle_rounded
+                      : Icons.radio_button_unchecked_rounded,
+                  color: action == current ? accent : tokens.mutedText,
+                  size: 20,
+                ),
+                onTap: () {
+                  onSelected(action);
+                  Navigator.of(sheetContext).pop();
+                },
+              ),
+            const SizedBox(height: 12),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickComboChip extends StatelessWidget {
+  const _QuickComboChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ChoiceChip(
+      label: Text(label, style: const TextStyle(fontSize: 12)),
+      selected: selected,
+      onSelected: (_) => onTap(),
+      visualDensity: VisualDensity.compact,
     );
   }
 }
