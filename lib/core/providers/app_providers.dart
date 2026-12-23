@@ -547,6 +547,7 @@ class AppPreferences {
     this.autoResumeShowToast = true,
     this.autoResumeMinDurationMinutes = 3,
     this.showVideoResolutionBadge = false,
+    this.showZoomResetButton = true,
     this.longPressSpeed = 2.0,
     this.edgeSpeedBarStyle = EdgeSpeedBarStyle.capsule,
     this.portraitVideoFit = VideoFitMode.contain,
@@ -615,6 +616,9 @@ class AppPreferences {
   /// Whether to briefly show the video resolution (e.g. `1920 x 1080`) at the
   /// top when playback starts or switches videos (auto-hides after 3 seconds).
   final bool showVideoResolutionBadge;
+
+  /// Whether to display the floating reset button (`↻ 还原`) when zoomed in.
+  final bool showZoomResetButton;
 
   Duration? get effectivePortraitAutoClearDuration {
     final custom = portraitAutoClearSeconds;
@@ -723,6 +727,7 @@ class AppPreferences {
     bool? autoResumeShowToast,
     int? autoResumeMinDurationMinutes,
     bool? showVideoResolutionBadge,
+    bool? showZoomResetButton,
     double? longPressSpeed,
     EdgeSpeedBarStyle? edgeSpeedBarStyle,
     VideoFitMode? portraitVideoFit,
@@ -783,6 +788,7 @@ class AppPreferences {
           autoResumeMinDurationMinutes ?? this.autoResumeMinDurationMinutes,
       showVideoResolutionBadge:
           showVideoResolutionBadge ?? this.showVideoResolutionBadge,
+      showZoomResetButton: showZoomResetButton ?? this.showZoomResetButton,
       longPressSpeed: longPressSpeed ?? this.longPressSpeed,
       edgeSpeedBarStyle: edgeSpeedBarStyle ?? this.edgeSpeedBarStyle,
       portraitVideoFit: portraitVideoFit ?? this.portraitVideoFit,
@@ -862,6 +868,8 @@ Future<AppPreferences> loadPersistedAppPreferences(
         await vault.readAppPref('auto_resume_min_duration_minutes');
     final savedShowResolutionBadge =
         await vault.readAppPref('show_video_resolution_badge');
+    final savedShowZoomResetButton =
+        await vault.readAppPref('show_zoom_reset_button');
     final savedLongPressSpeed = await vault.readAppPref('long_press_speed');
     final savedEdgeSpeedBarStyle =
         await vault.readAppPref('edge_speed_bar_style');
@@ -1021,6 +1029,9 @@ Future<AppPreferences> loadPersistedAppPreferences(
       showVideoResolutionBadge: savedShowResolutionBadge != null
           ? savedShowResolutionBadge == 'true'
           : prefs.showVideoResolutionBadge,
+      showZoomResetButton: savedShowZoomResetButton != null
+          ? savedShowZoomResetButton == 'true'
+          : prefs.showZoomResetButton,
       longPressSpeed:
           (parsedLongPressSpeed != null && parsedLongPressSpeed >= 1.25)
               ? parsedLongPressSpeed
@@ -1246,6 +1257,11 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
   void setShowVideoResolutionBadge(bool show) {
     state = state.copyWith(showVideoResolutionBadge: show);
     unawaited(_savePref('show_video_resolution_badge', show.toString()));
+  }
+
+  void setShowZoomResetButton(bool show) {
+    state = state.copyWith(showZoomResetButton: show);
+    unawaited(_savePref('show_zoom_reset_button', show.toString()));
   }
 
   void setLongPressSpeed(double speed) {

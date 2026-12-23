@@ -239,6 +239,20 @@ class _PlaybackDisplaySettingsPageState
                 value: prefs.showVideoResolutionBadge,
                 onChanged: notifier.setShowVideoResolutionBadge,
               ),
+              Divider(height: 1, indent: 16, color: tokens.hairlineSeparator),
+              SwitchListTile(
+                key: const Key('playback_zoom_reset_button_switch'),
+                title: const Text(
+                  '显示缩放还原按钮',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                ),
+                subtitle: Text(
+                  '双指放大画面后显示「还原」按钮；关闭后仍可通过双指轻点还原',
+                  style: TextStyle(fontSize: 12, color: tokens.mutedText),
+                ),
+                value: prefs.showZoomResetButton,
+                onChanged: notifier.setShowZoomResetButton,
+              ),
             ],
           ),
         ],

@@ -1339,6 +1339,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                   favoriteIconStyle: prefs.favoriteIconStyle,
                   customFavoriteIconPath: prefs.customFavoriteIconPath,
                   showResolutionBadge: prefs.showVideoResolutionBadge,
+                  showZoomResetButton: prefs.showZoomResetButton,
                   streamSpeedBps: _streamSpeedBps,
                   aiRecommendReason:
                       feedState.playbackMode == FeedPlaybackMode.smartRecommend
@@ -1473,6 +1474,7 @@ class FeedItemSlide extends StatefulWidget {
     this.onRetry,
     this.externalError,
     this.showResolutionBadge = false,
+    this.showZoomResetButton = true,
     this.isStandalone = false,
   });
 
@@ -1508,6 +1510,7 @@ class FeedItemSlide extends StatefulWidget {
   final VoidCallback? onRetry;
   final String? externalError;
   final bool showResolutionBadge;
+  final bool showZoomResetButton;
   final bool isStandalone;
 
   @override
@@ -1939,6 +1942,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
               widget.onHoldSpeedActiveChanged?.call(active);
             },
             onMultiTouchChanged: widget.onMultiTouchChanged,
+            showZoomResetButton: widget.showZoomResetButton,
             onTogglePlayPause: () {
               if (widget.isClearScreen) {
                 widget.onExitClearScreen();

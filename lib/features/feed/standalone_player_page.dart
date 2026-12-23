@@ -1316,6 +1316,7 @@ class _StandaloneVideoPlayerPageState
                   favoriteIconStyle: prefs.favoriteIconStyle,
                   customFavoriteIconPath: prefs.customFavoriteIconPath,
                   showResolutionBadge: prefs.showVideoResolutionBadge,
+                  showZoomResetButton: prefs.showZoomResetButton,
                   streamSpeedBps: _streamSpeedBps,
                   onToggleFavorite: () => _handleToggleFavorite(item),
                   onOpenLongPressMenu: () =>

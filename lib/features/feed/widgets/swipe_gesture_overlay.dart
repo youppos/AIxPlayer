@@ -38,6 +38,7 @@ class SwipeGestureOverlay extends StatefulWidget {
     this.onUnlockSpeed,
     this.onHoldSpeedActiveChanged,
     this.onMultiTouchChanged,
+    this.showZoomResetButton = true,
   });
 
   /// 5-tier speeds displayed on the vertical edge speed bar (top = fastest).
@@ -71,6 +72,7 @@ class SwipeGestureOverlay extends StatefulWidget {
   final VoidCallback? onUnlockSpeed;
   final ValueChanged<bool>? onHoldSpeedActiveChanged;
   final ValueChanged<bool>? onMultiTouchChanged;
+  final bool showZoomResetButton;
 
   @override
   State<SwipeGestureOverlay> createState() => _SwipeGestureOverlayState();
@@ -666,7 +668,7 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
                       ),
                     ),
                   ),
-                if (_isZoomed && !_isHoldSpeeding)
+                if (widget.showZoomResetButton && _isZoomed && !_isHoldSpeeding)
                   Positioned(
                     left: widget.isLandscape ? null : 16,
                     right: widget.isLandscape
@@ -681,12 +683,12 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
                       onTap: () => _resetZoom(showToast: true),
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
+                          horizontal: 11,
+                          vertical: 6,
                         ),
                         decoration: BoxDecoration(
                           color: Colors.black.withValues(alpha: 0.45),
-                          borderRadius: BorderRadius.circular(20),
+                          borderRadius: BorderRadius.circular(16),
                           border: Border.all(
                             color: Colors.white.withValues(alpha: 0.16),
                             width: 0.8,
@@ -697,15 +699,15 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
                           children: [
                             Icon(
                               Icons.refresh_rounded,
-                              size: 18,
+                              size: 15,
                               color: Colors.white,
                             ),
-                            SizedBox(width: 5),
+                            SizedBox(width: 4),
                             Text(
                               '还原',
                               style: TextStyle(
                                 color: Colors.white,
-                                fontSize: 13.5,
+                                fontSize: 11.5,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
