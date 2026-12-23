@@ -168,6 +168,35 @@ class MainActivity : FlutterFragmentActivity() {
                             runOnUiThread { result.success(ok) }
                         }.start()
                     }
+                    "getAppVersion" -> {
+                        try {
+                            val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                packageManager.getPackageInfo(
+                                    packageName,
+                                    PackageManager.PackageInfoFlags.of(0),
+                                )
+                            } else {
+                                @Suppress("DEPRECATION")
+                                packageManager.getPackageInfo(packageName, 0)
+                            }
+                            val versionName = pkgInfo.versionName ?: ""
+                            val buildNumber = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                pkgInfo.longVersionCode.toString()
+                            } else {
+                                @Suppress("DEPRECATION")
+                                pkgInfo.versionCode.toString()
+                            }
+                            result.success(
+                                mapOf(
+                                    "version" to versionName,
+                                    "buildNumber" to buildNumber,
+                                    "osVersion" to "Android ${Build.VERSION.RELEASE}",
+                                ),
+                            )
+                        } catch (e: Exception) {
+                            result.error("version_error", e.message, null)
+                        }
+                    }
                     "openCastSettings" -> {
                         val opened = openSystemCastSettings()
                         result.success(opened)

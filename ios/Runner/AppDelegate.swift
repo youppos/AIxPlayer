@@ -115,6 +115,15 @@ import UIKit
         let args = call.arguments as? [String: Any]
         let paths = (args?["paths"] as? [String]) ?? []
         self.deletePhotoAssets(paths: paths, result: result)
+      case "getAppVersion":
+        let info = Bundle.main.infoDictionary
+        let version = (info?["CFBundleShortVersionString"] as? String) ?? ""
+        let buildNumber = (info?["CFBundleVersion"] as? String) ?? ""
+        result([
+          "version": version,
+          "buildNumber": buildNumber,
+          "osVersion": "iOS \(UIDevice.current.systemVersion)",
+        ])
       case "getScreenBrightness":
         DispatchQueue.main.async {
           result(Double(UIScreen.main.brightness))

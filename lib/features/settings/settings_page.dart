@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/ai/local_llm_client.dart';
 import '../../core/cache/network_cache_policy.dart';
+import '../../core/config/app_version_service.dart';
 import '../../core/config/pro_features.dart';
 import '../../core/l10n/app_localizations.dart';
 import '../../core/models/source_config.dart';
@@ -1484,6 +1485,46 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   showQuickFeedbackSnackBar(
                     ScaffoldMessenger.of(context),
                     message: '已复制 QQ 群号：$kCommunityQqGroup',
+                  );
+                },
+              ),
+              const Divider(indent: 56),
+              Builder(
+                builder: (context) {
+                  final versionAsync = ref.watch(appVersionInfoProvider);
+                  final info = versionAsync.asData?.value;
+                  final subtitleText = info != null
+                      ? info.summarySubtitle
+                      : (versionAsync.isLoading ? '正在读取版本信息…' : '未知版本');
+                  final licenseLabel = prefs.verifiedProLicense != null
+                      ? 'Pro（${prefs.verifiedProLicense!.tierDisplayName}）'
+                      : (ref.watch(proEntitlementProvider).isPro
+                          ? 'Pro（开发调试）'
+                          : '免费版');
+                  return ListTile(
+                    key: const Key('settings_app_version_tile'),
+                    leading: const Icon(Icons.info_outline_rounded),
+                    title: const Text('软件版本'),
+                    subtitle: Text(
+                      subtitleText,
+                      style: TextStyle(fontSize: 12, color: tokens.mutedText),
+                    ),
+                    trailing: const Icon(Icons.copy_rounded, size: 18),
+                    onTap: info == null
+                        ? null
+                        : () {
+                            Clipboard.setData(
+                              ClipboardData(
+                                text: info.formatDiagnosticText(
+                                  licenseLabel: licenseLabel,
+                                ),
+                              ),
+                            );
+                            showQuickFeedbackSnackBar(
+                              ScaffoldMessenger.of(context),
+                              message: '已复制版本与环境信息',
+                            );
+                          },
                   );
                 },
               ),
