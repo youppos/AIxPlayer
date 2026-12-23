@@ -6,7 +6,7 @@
 
 ## 1. 项目概览 (Project Overview)
 
-- **项目名称 / 品牌**：**AIxPlayer**（Dart 包名 `aix_player`，Android `applicationId` / iOS `Bundle Identifier` 为 `dev.aixplayer.app`，当前版本 `0.2.3+7`）—— 跨平台 Flutter 本地与局域网 NAS（SMB / WebDAV / 订阅）短视频刷片播放器（支持 Android、iOS/iPadOS、Desktop 及 Web 预览）。
+- **项目名称 / 品牌**：**AIxPlayer**（Dart 包名 `aix_player`，Android `applicationId` / iOS `Bundle Identifier` 为 `dev.aixplayer.app`，当前版本 `0.2.13+17`）—— 跨平台 Flutter 本地与局域网 NAS（SMB / WebDAV / 订阅）短视频刷片播放器（支持 Android、iOS/iPadOS、Desktop 及 Web 预览）。
 - **本地路径**：仓库根目录（`<repo_root>`）
 - **GitHub 远端**：`https://github.com/youppos/AIxPlayer.git`（主分支 `main`，自动发版 Tag `v*`）
 - **真机调试设备**：Android 真机（如 Android 16 / SDK 36，运行 `adb devices` 获取 `<device_id>`）
@@ -53,7 +53,7 @@
   - `browser_storage.dart` / `browser_persistence.dart`（`_io.dart` / `_web.dart`）：书签（支持 `folder` 分组字段及 Chrome Netscape HTML `<H3>` 文件夹层级导入/导出）、历史记录与最近访问 URL（`browser_last_url_v1`）持久化。
   - `hls_downloader.dart` / `local_video_downloader.dart` / `download_foreground_bridge.dart`（`_io.dart` / `_web.dart`）：支持 `.mp4`（支持 `Accept-Ranges` 且 ≥ 2 MB 时自动多线程分段并发 + 每段断点续传）及 `.m3u8`（6 并发分片池 `HlsConcurrentDownloader`、Master Playlist、`AES-128-CBC`、`#EXT-X-MAP` 含 `BYTERANGE` 的 fMP4 初始化分片、任意分片集合级断点续传、分段进度可视化 `segmentProgress`、容器自动识别 `.mp4`/`.ts`）下载并写入系统公共 `Movies/AIxPlayer`；未完成分片持久化至 `ApplicationSupportDirectory/downloads/`。
 - `MainActivity.kt` & `DownloadForegroundService.kt`：Android 权限申请（含 `POST_NOTIFICATIONS`、`MANAGE_EXTERNAL_STORAGE` 一次性跳转授权）、`EventChannel('dev.aixplayer.app/local_media_events')` 实时媒体/电报目录监听、窗口亮度控制、`.nomedia` 文件夹隐藏与恢复、`dataSync` 前台服务与 `WakeLock`/`WifiLock` 后台下载保活、MediaStore 扫描、硬件缩略图提取（兼容 `.trashed-`）、`saveVideoToMovies`、Android 11+ Scoped Storage 回收站/删除确认，以及无线投屏设置跳转。
-- `thumbnail_service_io.dart` / `thumbnail_service_web.dart` + `local_thumbnail_image.dart`：`.nomedia` 隔离目录 500 MB LRU 缩略图缓存（文件名为 `sha256(itemId).jpg`），提供 `deleteThumbnail` / `deleteThumbnails` 在删除视频或清理失效记录时同步删除封面缓存并取消排队任务。
+- `thumbnail_service_io.dart` / `thumbnail_service_web.dart` + `local_thumbnail_image.dart`：`.nomedia` 隔离目录默认 1 GB（可选 500 MB/1 GB/2 GB/5 GB，`ThumbnailCacheMaxSize`）LRU 缩略图缓存（文件名为 `sha256(itemId).jpg`），提供 `deleteThumbnail` / `deleteThumbnails` 在删除视频或清理失效记录时同步删除封面缓存并取消排队任务。支持优先读取 NAS 现成预览图（`remote_thumbnail_matcher.dart`：扫描 SMB/WebDAV/NFS 时匹配同目录同名图及 `预览/.thumbnails/thumbs/thumbnails` 子目录，`aix-remote-thumb://` 前缀存入 `thumbnailPath`，3 并发 + 100ms 防抖拉取，Android 原生 `resizeImageToJpeg` 压缩至 480px）。
 - `local_file_probe.dart`（`_io.dart` / `_web.dart`）：`probeLocalFileExists(uri)` 三态探测——仅对明确的本地文件路径（`/...`、`C:\...`、`file://`）返回 `true`/`false`，对 `content://`、`http(s)://`、`smb://`、`mock://` 或权限异常一律返回 `null`（视为未知，绝不据此删除）。
 
 ### 2.6 四大核心业务模块 (`lib/features/`)
