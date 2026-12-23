@@ -1115,6 +1115,7 @@ class _StandaloneVideoPlayerPageState
     if (!mounted) return;
     await showPlaybackOptionsSheet(
       context: context,
+      isLandscape: _isLandscape,
       currentRate: _playbackRate,
       onSelectRate: (rate) {
         setState(() {

@@ -861,6 +861,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     if (!mounted) return;
     await showPlaybackOptionsSheet(
       context: context,
+      isLandscape: _isLandscape,
       currentRate: _playbackRate,
       onSelectRate: (rate) {
         setState(() {
@@ -2048,6 +2049,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                               unawaited(
                                 showSpeedPickerSheet(
                                   context: context,
+                                  isLandscape: widget.isLandscape,
                                   currentRate: widget.playbackRate,
                                   onSelectRate: (rate) {
                                     if ((rate - 1.0).abs() < 0.01 &&

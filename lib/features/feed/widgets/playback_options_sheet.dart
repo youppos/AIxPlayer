@@ -16,6 +16,7 @@ const kPlaybackSpeedOptions = <double>[0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
 /// audio-only mode, clear-screen toggle, system cast trigger, and cleanup.
 Future<void> showPlaybackOptionsSheet({
   required BuildContext context,
+  bool isLandscape = false,
   required double currentRate,
   required ValueChanged<double> onSelectRate,
   required FeedPlaybackMode currentMode,
@@ -48,9 +49,6 @@ Future<void> showPlaybackOptionsSheet({
   String? currentFeedSourceLabel,
   VoidCallback? onSelectFeedSourceTap,
 }) {
-  final size = MediaQuery.sizeOf(context);
-  final isLandscape = size.width > size.height;
-
   Widget buildContent(BuildContext sheetContext, {required bool isDrawer}) {
     return _PlaybackOptionsSheet(
       sheetContext: sheetContext,
@@ -133,14 +131,12 @@ Future<void> showPlaybackOptionsSheet({
 /// compact bottom sheet in portrait).
 Future<void> showSpeedPickerSheet({
   required BuildContext context,
+  bool isLandscape = false,
   required double currentRate,
   required ValueChanged<double> onSelectRate,
 }) {
-  final size = MediaQuery.sizeOf(context);
-  final isLandscape = size.width > size.height;
-
-  if (isLandscape) {
-    return showGeneralDialog<void>(
+    if (isLandscape) {
+      return showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
@@ -1290,30 +1286,40 @@ class _SheetActionRow extends StatelessWidget {
           children: [
             Icon(icon, color: iconColor ?? accent, size: 21),
             const SizedBox(width: 12),
-            Text(
-              title,
-              style: TextStyle(
-                color: accent,
-                fontSize: 15,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            const SizedBox(width: 12),
             Expanded(
-              child: trailingText != null
-                  ? Text(
-                      trailingText!,
-                      textAlign: TextAlign.end,
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: highlighted
-                            ? palette.accent
-                            : palette.secondaryText,
-                        fontSize: 12,
+                        color: accent,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
                       ),
-                    )
-                  : const SizedBox.shrink(),
+                    ),
+                  ),
+                  if (trailingText != null) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        trailingText!,
+                        textAlign: TextAlign.end,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: highlighted
+                              ? palette.accent
+                              : palette.secondaryText,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
             const SizedBox(width: 4),
             Icon(
