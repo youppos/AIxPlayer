@@ -1412,6 +1412,7 @@ class _VideoDetailsDialog extends StatelessWidget {
         MediaSourceType.local => '本地媒体库',
         MediaSourceType.smb => 'SMB 局域网共享',
         MediaSourceType.webdav => 'WebDAV 远程库',
+        MediaSourceType.nfs => 'NFS 局域网共享',
         MediaSourceType.remoteFeed => '网络订阅 / 嗅探流',
         MediaSourceType.script => '扩展源',
       };

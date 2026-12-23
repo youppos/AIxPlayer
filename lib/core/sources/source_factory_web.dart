@@ -68,6 +68,12 @@ class MediaSourceRegistry {
   ) async =>
       throw UnsupportedError('Web 预览不支持 SMB 共享列表浏览');
 
+  Future<String?> testNfsConnection(SourceConfig config) async =>
+      'Web 预览不支持 NFS 直连测试';
+
+  Future<List<String>> listNfsExports(SourceConfig config) async =>
+      throw UnsupportedError('Web 预览不支持 NFS 导出列表浏览');
+
   Future<Stream<List<int>>?> openDownloadStream(
     SourceConfig config,
     MediaItem item,

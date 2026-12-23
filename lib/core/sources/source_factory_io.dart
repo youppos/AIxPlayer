@@ -11,6 +11,7 @@ import 'native/cached_byte_source.dart';
 import 'native/http_range_byte_source.dart';
 import 'native/local_folder_source.dart';
 import 'native/local_media_bridge.dart';
+import 'native/nfs_media_source.dart';
 import 'native/random_access_byte_source.dart';
 import 'native/smb_media_source.dart';
 import 'native/smb_stream_proxy.dart';
@@ -67,6 +68,12 @@ class MediaSourceRegistry {
       case MediaSourceType.webdav:
         final password = await vault.readSourcePassword(config.id) ?? '';
         created = WebDavMediaSource(config, password: password);
+      case MediaSourceType.nfs:
+        created = NfsMediaSource(
+          config: config,
+          proxy: _proxy,
+          onNetworkBytes: _proxy.recordUpstreamBytes,
+        );
       case MediaSourceType.remoteFeed:
         created = RemoteFeedSource(
           config,
@@ -129,7 +136,8 @@ class MediaSourceRegistry {
       return null;
     }
 
-    if (item.sourceType == MediaSourceType.smb) {
+    if (item.sourceType == MediaSourceType.smb ||
+        item.sourceType == MediaSourceType.nfs) {
       final pathKey = item.isTrashed ? item.uri : item.relativePath;
       _smbItemIdsByKey['${item.sourceId}::$pathKey'] = item.id;
       return directUri;
@@ -183,6 +191,13 @@ class MediaSourceRegistry {
           '$sourceId::$relativePath';
       return _wrapWithRangeCache(itemId, inner);
     }
+    if (source is NfsMediaSource) {
+      final inner = await source.openByteSource(relativePath);
+      if (inner == null) return null;
+      final itemId = _smbItemIdsByKey['$sourceId::$relativePath'] ??
+          '$sourceId::$relativePath';
+      return _wrapWithRangeCache(itemId, inner);
+    }
     return null;
   }
 
@@ -218,6 +233,11 @@ class MediaSourceRegistry {
       final host = config.host.trim();
       if (host.isEmpty) return null;
       return (host: host, port: config.port > 0 ? config.port : 445);
+    }
+    if (config.type == MediaSourceType.nfs) {
+      final host = config.host.trim();
+      if (host.isEmpty) return null;
+      return (host: host, port: config.port > 0 ? config.port : 2049);
     }
     final rawRoot = config.rootPath.trim();
     if (rawRoot.startsWith('http://') || rawRoot.startsWith('https://')) {
@@ -289,22 +309,24 @@ class MediaSourceRegistry {
     var sampledBytes = 0;
 
     try {
-      if (config.type == MediaSourceType.smb) {
+      if (config.type == MediaSourceType.smb ||
+          config.type == MediaSourceType.nfs) {
         final source = await getOrCreate(config);
-        if (source is SmbMediaSource) {
-          final byteSource =
-              await source.openByteSource(sampleItem.relativePath);
-          if (byteSource != null) {
-            final len = await byteSource.getLength();
-            final targetEnd = len < maxSampleBytes ? len : maxSampleBytes;
-            if (targetEnd > 0) {
-              await for (final chunk in byteSource.openRange(0, targetEnd)) {
-                if (!dlSw.isRunning) dlSw.start();
-                sampledBytes += chunk.length;
-                if (sampledBytes >= maxSampleBytes ||
-                    dlSw.elapsed >= maxSampleDuration) {
-                  break;
-                }
+        final byteSource = switch (source) {
+          SmbMediaSource s => await s.openByteSource(sampleItem.relativePath),
+          NfsMediaSource n => await n.openByteSource(sampleItem.relativePath),
+          _ => null,
+        };
+        if (byteSource != null) {
+          final len = await byteSource.getLength();
+          final targetEnd = len < maxSampleBytes ? len : maxSampleBytes;
+          if (targetEnd > 0) {
+            await for (final chunk in byteSource.openRange(0, targetEnd)) {
+              if (!dlSw.isRunning) dlSw.start();
+              sampledBytes += chunk.length;
+              if (sampledBytes >= maxSampleBytes ||
+                  dlSw.elapsed >= maxSampleDuration) {
+                break;
               }
             }
           }
@@ -399,16 +421,46 @@ class MediaSourceRegistry {
     }
   }
 
-  /// Opens a sequential byte stream for [item] if it belongs to an SMB source,
-  /// enabling background disk caching without exposing `dart:io` to UI layers.
+  /// Tests NFSv3 connectivity and export mount accessibility; returns `null`
+  /// on success or a concise error description on failure.
+  Future<String?> testNfsConnection(SourceConfig config) async {
+    final temp = NfsMediaSource(config: config, proxy: _proxy);
+    try {
+      await temp.testConnection().timeout(const Duration(seconds: 10));
+      return null;
+    } catch (e) {
+      return formatNfsErrorMessage(e);
+    } finally {
+      await temp.dispose();
+    }
+  }
+
+  /// Enumerates visible NFS export paths exposed by the server via `MOUNT3 EXPORT`.
+  Future<List<String>> listNfsExports(SourceConfig config) async {
+    final temp = NfsMediaSource(config: config, proxy: _proxy);
+    try {
+      return await temp.listExports().timeout(const Duration(seconds: 10));
+    } finally {
+      await temp.dispose();
+    }
+  }
+
+  /// Opens a sequential byte stream for [item] if it belongs to an SMB or NFS
+  /// source, enabling background disk caching without exposing `dart:io` to UI.
   Future<Stream<List<int>>?> openDownloadStream(
     SourceConfig config,
     MediaItem item,
   ) async {
-    if (config.type != MediaSourceType.smb) return null;
+    if (config.type != MediaSourceType.smb &&
+        config.type != MediaSourceType.nfs) {
+      return null;
+    }
     final source = await getOrCreate(config);
-    if (source is! SmbMediaSource) return null;
-    final byteSource = await source.openByteSource(item.relativePath);
+    final byteSource = switch (source) {
+      SmbMediaSource s => await s.openByteSource(item.relativePath),
+      NfsMediaSource n => await n.openByteSource(item.relativePath),
+      _ => null,
+    };
     if (byteSource == null) return null;
     final length = await byteSource.getLength();
     if (length <= 0) return null;

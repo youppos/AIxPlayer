@@ -174,6 +174,44 @@ String formatSmbErrorMessage(Object error) {
   return raw;
 }
 
+/// Translates common NFSv3 / ONC-RPC / MOUNT errors into clear, actionable
+/// Chinese diagnostics.
+String formatNfsErrorMessage(Object error) {
+  final raw = error.toString().trim();
+  final lower = raw.toLowerCase();
+  if (lower.contains('nfs3err_rofs') || lower.contains('read-only file system')) {
+    return '当前 NFS 导出为只读模式（ro），无法移入回收站或删除文件。请在 NAS 的 NFS 规则中将权限改为读写（rw）。';
+  }
+  if (lower.contains('nfs3err_acces') ||
+      lower.contains('nfs3err_perm') ||
+      lower.contains('permission denied') ||
+      lower.contains('mount_err_acces')) {
+    return 'NFS 权限不足或服务器拒绝访问。请确认：1) 导出规则已允许「非特权端口」(insecure)；2) 读写操作需开启 rw 并检查 UID/GID 权限。';
+  }
+  if (lower.contains('nfs3err_noent') ||
+      lower.contains('mount_err_noent') ||
+      lower.contains('no such file')) {
+    return '找不到指定的 NFS 导出路径或目录。请点「浏览」选择 NAS 实际导出的路径。';
+  }
+  if (lower.contains('nfs3err_exist')) {
+    return '目标文件或回收站目录已存在，请重试。';
+  }
+  if (lower.contains('nfs3err_notempty')) {
+    return '目标目录非空，无法删除。';
+  }
+  if (lower.contains('prog_unavail') ||
+      lower.contains('prog_mismatch') ||
+      lower.contains('rpc')) {
+    return 'NFS 服务未响应兼容的 NFSv3/MOUNT 协议。请确认 NAS 已开启 NFSv3（端口 111 / 2049）。';
+  }
+  if (lower.contains('connection refused') ||
+      lower.contains('socketexception') ||
+      lower.contains('timed out')) {
+    return '无法连接到 NFS 服务器（默认端口 111 / 2049）。请检查 IP 地址、端口号、NAS NFS 开关及防火墙设置。';
+  }
+  return raw;
+}
+
 /// Thrown when a trash / restore request was declined (e.g. the user dismissed
 /// the Android system confirmation dialog), so callers can show feedback
 /// instead of failing silently.

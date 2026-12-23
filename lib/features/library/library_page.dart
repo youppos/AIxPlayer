@@ -661,6 +661,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     return ref.read(mediaSourceRegistryProvider).listSmbShares(cfg, pwd);
   }
 
+  Future<String?> _testNfsConnection(SourceConfig cfg) {
+    return ref.read(mediaSourceRegistryProvider).testNfsConnection(cfg);
+  }
+
+  Future<List<String>> _listNfsExports(SourceConfig cfg) {
+    return ref.read(mediaSourceRegistryProvider).listNfsExports(cfg);
+  }
+
   Future<void> _addSource() async {
     final result = await showDialog<AddSourceResult>(
       context: context,
@@ -669,6 +677,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         lockType: true,
         onTestSmbConnection: _testSmbConnection,
         onListSmbShares: _listSmbShares,
+        onTestNfsConnection: _testNfsConnection,
+        onListNfsExports: _listNfsExports,
       ),
     );
     if (result == null) return;
@@ -690,6 +700,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         initialConfig: config,
         onTestSmbConnection: _testSmbConnection,
         onListSmbShares: _listSmbShares,
+        onTestNfsConnection: _testNfsConnection,
+        onListNfsExports: _listNfsExports,
       ),
     );
     if (result == null) return;
@@ -861,7 +873,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       if (isWebDav || isProgressive) {
         _cancelNetworkScan = false;
         _networkScanProgress = NetworkScanProgress(
-          protocolLabel: isWebDav ? 'WebDAV' : 'SMB',
+          protocolLabel: isWebDav
+              ? 'WebDAV'
+              : (config.type == MediaSourceType.nfs ? 'NFS' : 'SMB'),
           scannedDirs: 0,
           discoveredVideos: 0,
           skippedDirs: 0,
@@ -974,9 +988,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         _showSnack('扫描完成：在「${config.name}」发现 ${discovered.length} 个视频');
       }
     } catch (e) {
-      final msg = config.type == MediaSourceType.smb
-          ? formatSmbErrorMessage(e)
-          : '$e';
+      final msg = switch (config.type) {
+        MediaSourceType.smb => formatSmbErrorMessage(e),
+        MediaSourceType.nfs => formatNfsErrorMessage(e),
+        _ => '$e',
+      };
       _showSnack('扫描失败：$msg');
     } finally {
       if (mounted && _networkScanProgress != null) {
@@ -3092,7 +3108,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                 ? '正在扫描 WebDAV：已扫 ${_networkScanProgress!.scannedDirs} 个目录 · '
                                     '发现 ${_networkScanProgress!.discoveredVideos} 个视频 · '
                                     '并发 ${_networkScanProgress!.concurrency}'
-                                : '正在扫描 SMB：已扫 ${_networkScanProgress!.scannedDirs} 个目录 · '
+                                : '正在扫描 ${_networkScanProgress!.protocolLabel}：已扫 ${_networkScanProgress!.scannedDirs} 个目录 · '
                                     '发现 ${_networkScanProgress!.discoveredVideos} 个视频'
                                     '${_networkScanProgress!.skippedDirs > 0 ? ' · 跳过 ${_networkScanProgress!.skippedDirs}' : ''}',
                             maxLines: 1,

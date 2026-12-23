@@ -31,6 +31,8 @@ class AddSourceDialog extends StatefulWidget {
     this.lockType = false,
     this.onTestSmbConnection,
     this.onListSmbShares,
+    this.onTestNfsConnection,
+    this.onListNfsExports,
   });
 
   final SourceConfig? initialConfig;
@@ -40,6 +42,8 @@ class AddSourceDialog extends StatefulWidget {
       onTestSmbConnection;
   final Future<List<String>> Function(SourceConfig config, String password)?
       onListSmbShares;
+  final Future<String?> Function(SourceConfig config)? onTestNfsConnection;
+  final Future<List<String>> Function(SourceConfig config)? onListNfsExports;
 
   @override
   State<AddSourceDialog> createState() => _AddSourceDialogState();
@@ -162,6 +166,143 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
       });
       return false;
     }
+  }
+
+  Future<bool> _browseNfsExports() async {
+    final host = _hostCtrl.text.trim();
+    if (host.isEmpty || widget.onListNfsExports == null) {
+      setState(() {
+        _testStatus = '请先填写主机 / IP 地址';
+        _testSuccess = false;
+      });
+      return false;
+    }
+    setState(() {
+      _browsingShares = true;
+      _testStatus = '正在获取 NFS 导出列表…';
+      _testSuccess = false;
+    });
+    final cfg = SourceConfig(
+      id: widget.initialConfig?.id ?? 'test_nfs',
+      name: host,
+      type: MediaSourceType.nfs,
+      host: host,
+      port: int.tryParse(_portCtrl.text.trim()) ?? 2049,
+      shareName: _shareCtrl.text.trim(),
+      rootPath: '',
+      extraConfigJson: widget.initialConfig?.extraConfigJson ?? '',
+    );
+    try {
+      final exports = await widget.onListNfsExports!(cfg);
+      if (!mounted) return false;
+      if (exports.isEmpty) {
+        setState(() {
+          _browsingShares = false;
+          _testSuccess = false;
+          _testStatus = '连接成功，但未发现可见导出路径，请手动输入（如 /volume1/video）';
+        });
+        return false;
+      }
+      setState(() {
+        _browsingShares = false;
+        _testSuccess = true;
+        _testStatus = '发现 ${exports.length} 个导出路径，请选择';
+      });
+      final picked = await showDialog<String>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: Text('选择 NFS 导出路径 ($host)', style: const TextStyle(fontSize: 18)),
+          children: [
+            for (final exportPath in exports)
+              SimpleDialogOption(
+                onPressed: () => Navigator.of(ctx).pop(exportPath),
+                child: Row(
+                  children: [
+                    const Icon(Icons.folder_shared_outlined, size: 20),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        exportPath,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      );
+      if (!mounted || picked == null) return false;
+      setState(() {
+        _shareCtrl.text = picked;
+        if (_nameCtrl.text.trim().isEmpty) {
+          _nameCtrl.text = '$host:$picked';
+        }
+        _testSuccess = true;
+        _testStatus = '已选择导出：$picked';
+      });
+      return true;
+    } catch (e) {
+      if (!mounted) return false;
+      setState(() {
+        _browsingShares = false;
+        _testSuccess = false;
+        _testStatus = '获取导出列表失败：${formatNfsErrorMessage(e)}';
+      });
+      return false;
+    }
+  }
+
+  Future<void> _runNfsConnectionTest() async {
+    final host = _hostCtrl.text.trim();
+    if (host.isEmpty || widget.onTestNfsConnection == null) {
+      setState(() {
+        _testStatus = '请先填写主机地址和导出路径';
+        _testSuccess = false;
+      });
+      return;
+    }
+    var exportPath = _shareCtrl.text.trim();
+    if (exportPath.isEmpty && widget.onListNfsExports != null) {
+      final ok = await _browseNfsExports();
+      if (!mounted || !ok) return;
+      exportPath = _shareCtrl.text.trim();
+    }
+    if (exportPath.isEmpty) {
+      setState(() {
+        _testStatus = '请先填写或浏览选择导出路径';
+        _testSuccess = false;
+      });
+      return;
+    }
+    setState(() {
+      _testing = true;
+      _testStatus = '正在测试 NFS 连接…';
+      _testSuccess = false;
+    });
+    final cfg = SourceConfig(
+      id: widget.initialConfig?.id ?? 'test_nfs',
+      name: _nameCtrl.text.trim().isEmpty ? '$host:$exportPath' : _nameCtrl.text.trim(),
+      type: MediaSourceType.nfs,
+      host: host,
+      port: int.tryParse(_portCtrl.text.trim()) ?? 2049,
+      shareName: exportPath,
+      rootPath: _pathCtrl.text.trim(),
+      extraConfigJson: widget.initialConfig?.extraConfigJson ?? '',
+    );
+    final error = await widget.onTestNfsConnection!(cfg);
+    if (!mounted) return;
+    setState(() {
+      _testing = false;
+      if (error == null) {
+        _testSuccess = true;
+        _testStatus = '连接成功，NFS 导出目录可访问';
+      } else {
+        _testSuccess = false;
+        _testStatus = '连接失败：${formatNfsErrorMessage(error)}';
+      }
+    });
   }
 
   Future<void> _runConnectionTest() async {
@@ -388,6 +529,42 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
       });
       return;
     }
+    if (_type == MediaSourceType.nfs) {
+      final exportPath = _shareCtrl.text.trim();
+      if (exportPath.isEmpty) {
+        if (widget.onListNfsExports != null) {
+          final picked = await _browseNfsExports();
+          if (!mounted || !picked) return;
+        }
+      }
+      final finalExport = _shareCtrl.text.trim();
+      if (finalExport.isEmpty) {
+        setState(() {
+          _testStatus = '请先填写或浏览选择 NFS 导出路径';
+          _testSuccess = false;
+        });
+        return;
+      }
+      final defaultName = '$host:$finalExport';
+      final name = _nameCtrl.text.trim().isEmpty ? defaultName : _nameCtrl.text.trim();
+      final port = int.tryParse(_portCtrl.text.trim()) ?? 2049;
+      Navigator.of(context).pop(
+        AddSourceResult(
+          config: SourceConfig(
+            id: sourceId,
+            name: name,
+            type: MediaSourceType.nfs,
+            host: host,
+            port: port,
+            shareName: finalExport,
+            rootPath: _pathCtrl.text.trim(),
+            extraConfigJson: existing?.extraConfigJson ?? '',
+            createdAt: createdAt,
+          ),
+        ),
+      );
+      return;
+    }
     var shares = _parsedShares;
     if (shares.isEmpty) {
       if (widget.onListSmbShares != null) {
@@ -484,12 +661,29 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                       child: Text('WebDAV'),
                     ),
                     DropdownMenuItem(
+                      value: MediaSourceType.nfs,
+                      child: Text('NFS'),
+                    ),
+                    DropdownMenuItem(
                       value: MediaSourceType.remoteFeed,
                       child: Text('M3U / JSON 订阅'),
                     ),
                   ],
                   onChanged: (v) {
-                    if (v != null) setState(() => _type = v);
+                    if (v != null) {
+                      setState(() {
+                        _type = v;
+                        _testStatus = null;
+                        if (v == MediaSourceType.nfs &&
+                            (_portCtrl.text.trim().isEmpty ||
+                                _portCtrl.text.trim() == '445')) {
+                          _portCtrl.text = '2049';
+                        } else if (v == MediaSourceType.smb &&
+                            _portCtrl.text.trim() == '2049') {
+                          _portCtrl.text = '445';
+                        }
+                      });
+                    }
                   },
                 ),
                 const SizedBox(height: 12),
@@ -520,6 +714,94 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                     labelText: _isEditing ? '密码（留空保留）' : '密码（可选）',
                   ),
                 ),
+              ] else if (_type == MediaSourceType.nfs) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _hostCtrl,
+                        decoration: _fieldDecoration(
+                          labelText: '主机 / IP 地址 *',
+                          hintText: '192.168.1.100',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 86,
+                      child: TextField(
+                        controller: _portCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: _fieldDecoration(labelText: '端口'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _shareCtrl,
+                        decoration: _fieldDecoration(
+                          labelText: '导出路径 *',
+                          hintText: '/volume1/video',
+                          helperText: 'NAS 需开启「非特权端口」(insecure)；删除/回收站需 rw 权限',
+                          helperMaxLines: 2,
+                        ),
+                      ),
+                    ),
+                    if (widget.onListNfsExports != null) ...[
+                      const SizedBox(width: 8),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: FilledButton.tonalIcon(
+                          key: const Key('add_source_browse_nfs_exports'),
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 11,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed:
+                              _browsingShares ? null : _browseNfsExports,
+                          icon: _browsingShares
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.folder_shared_outlined, size: 17),
+                          label: const Text('浏览'),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _pathCtrl,
+                  decoration: _fieldDecoration(
+                    labelText: '子目录（可选）',
+                    hintText: '/movies',
+                  ),
+                ),
+                if (_testStatus != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _testStatus!,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: _testSuccess
+                          ? Colors.green
+                          : Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ],
               ] else if (_type == MediaSourceType.remoteFeed) ...[
                 TextField(
                   controller: _pathCtrl,
@@ -736,6 +1018,19 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
           TextButton.icon(
             key: const Key('add_source_test_connection'),
             onPressed: _testing ? null : _runConnectionTest,
+            icon: _testing
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.network_check_rounded, size: 17),
+            label: const Text('测试连接'),
+          ),
+        if (_type == MediaSourceType.nfs && widget.onTestNfsConnection != null)
+          TextButton.icon(
+            key: const Key('add_source_test_nfs_connection'),
+            onPressed: _testing ? null : _runNfsConnectionTest,
             icon: _testing
                 ? const SizedBox(
                     width: 14,

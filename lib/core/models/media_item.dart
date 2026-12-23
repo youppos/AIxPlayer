@@ -5,6 +5,7 @@ enum MediaSourceType {
   local,
   smb,
   webdav,
+  nfs,
   remoteFeed,
   script,
 }
