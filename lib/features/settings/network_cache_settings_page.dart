@@ -115,6 +115,62 @@ class _NetworkCacheSettingsPageState
     );
   }
 
+  Future<void> _pickNetworkThumbnailPolicy(
+    AppPreferences prefs,
+    AppPreferencesNotifier notifier,
+  ) async {
+    final tokens = AppThemeTokens.of(context);
+    final accent = Theme.of(context).colorScheme.primary;
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      backgroundColor: tokens.cardBackground,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(height: 10),
+          Container(
+            width: 38,
+            height: 4,
+            decoration: BoxDecoration(
+              color: tokens.hairlineSeparator,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 14, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '网络视频封面抽取策略',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+          for (final policy in NetworkThumbnailPolicy.values)
+            ListTile(
+              title: Text(policy.label),
+              subtitle: Text(
+                policy.description,
+                style: TextStyle(fontSize: 12, color: tokens.mutedText),
+              ),
+              trailing: prefs.networkThumbnailPolicy == policy
+                  ? Icon(Icons.check_circle_rounded, color: accent)
+                  : null,
+              onTap: () {
+                notifier.setNetworkThumbnailPolicy(policy);
+                Navigator.of(sheetCtx).pop();
+              },
+            ),
+          const SizedBox(height: 10),
+        ],
+      ),
+    );
+  }
+
   Future<void> _pickRetention(
     AppPreferences prefs,
     AppPreferencesNotifier notifier,
@@ -522,6 +578,39 @@ class _NetworkCacheSettingsPageState
                     ],
                   ),
                   onTap: () => _pickMaxSize(prefs, notifier),
+                ),
+                const Divider(indent: 48),
+                ListTile(
+                  key: const Key('settings_network_thumbnail_policy'),
+                  leading: Icon(
+                    Icons.image_outlined,
+                    size: 20,
+                    color: tokens.mutedText,
+                  ),
+                  title: const Text(
+                    '网络视频封面抽取',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                  ),
+                  subtitle: Text(
+                    prefs.networkThumbnailPolicy.description,
+                    style: TextStyle(fontSize: 12, color: tokens.mutedText),
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        prefs.networkThumbnailPolicy.label,
+                        style: TextStyle(fontSize: 13, color: tokens.mutedText),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: tokens.mutedText,
+                      ),
+                    ],
+                  ),
+                  onTap: () => _pickNetworkThumbnailPolicy(prefs, notifier),
                 ),
                 if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) ...[
                   const Divider(indent: 48),

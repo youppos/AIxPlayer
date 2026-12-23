@@ -299,6 +299,12 @@ class _MediaKitPlayerHandle
     if (_disposed) return;
     _disposed = true;
     try {
+      await _player.setVolume(0);
+    } catch (_) {}
+    try {
+      await _player.pause();
+    } catch (_) {}
+    try {
       await _player.stop();
       // Give libmpv's wakeup thread a brief grace window before NativeCallable closes.
       await Future<void>.delayed(const Duration(milliseconds: 50));

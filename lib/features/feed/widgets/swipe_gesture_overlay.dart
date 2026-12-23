@@ -27,7 +27,7 @@ class SwipeGestureOverlay extends StatefulWidget {
     this.gesturePreset = GesturePreset.classicSwipe,
     this.isLandscape = false,
     this.longPressSpeed = 2.0,
-    this.speedBarStyle = EdgeSpeedBarStyle.tiered,
+    this.speedBarStyle = EdgeSpeedBarStyle.capsule,
     this.isSpeedLocked = false,
     this.lockedSpeed,
     this.onToggleControls,
@@ -317,64 +317,73 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay> {
     );
   }
 
+  Widget _buildFloatingSpeedBubble(String label) {
+    return Container(
+      key: const Key('hold_speed_floating_bubble'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.24),
+          width: 1.0,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.32),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+          fontFeatures: [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+  }
+
   Widget _buildCapsuleSpeedBar() {
     const minSpeed = 0.75;
     const maxSpeed = 2.0;
     final fillFraction =
         ((_activeHoldSpeed - minSpeed) / (maxSpeed - minSpeed)).clamp(0.0, 1.0);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          margin: const EdgeInsets.only(bottom: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.48),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Text(
-            _formatEdgeSpeed(_activeHoldSpeed),
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              fontFeatures: [FontFeature.tabularFigures()],
-            ),
-          ),
+    return Container(
+      key: const Key('hold_speed_tier_bar'),
+      width: 32,
+      height: 180,
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.36),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.16),
+          width: 0.8,
         ),
-        Container(
-          key: const Key('hold_speed_tier_bar'),
-          width: 32,
-          height: 180,
-          decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.36),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.16),
-              width: 0.8,
-            ),
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: Stack(
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: Stack(
+          alignment: Alignment.bottomCenter,
+          children: [
+            FractionallySizedBox(
               alignment: Alignment.bottomCenter,
-              children: [
-                FractionallySizedBox(
-                  alignment: Alignment.bottomCenter,
-                  heightFactor: fillFraction,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(
-                        alpha: _isHoldSpeeding ? 0.84 : 0.64,
-                      ),
-                    ),
+              heightFactor: fillFraction,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(
+                    alpha: _isHoldSpeeding ? 0.86 : 0.64,
                   ),
                 ),
-              ],
+              ),
             ),
-          ),
+          ],
         ),
-      ],
+      ),
     );
   }
 
@@ -441,6 +450,37 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay> {
                         ? _buildCapsuleSpeedBar()
                         : _buildTieredSpeedBar(),
                   ),
+                ),
+              if (_isHoldSpeeding)
+                Builder(
+                  builder: (context) {
+                    final isCapsule =
+                        widget.speedBarStyle == EdgeSpeedBarStyle.capsule;
+                    final barHeight = isCapsule ? 180.0 : 200.0;
+                    final barTop = (height - barHeight) / 2;
+                    final tierIdx = SwipeGestureOverlay.edgeSpeedTiers
+                        .indexWhere((t) => (t - _activeHoldSpeed).abs() < 0.01);
+                    final normalizedY = tierIdx >= 0
+                        ? (tierIdx + 0.5) /
+                            SwipeGestureOverlay.edgeSpeedTiers.length
+                        : 0.5;
+                    final bubbleTop =
+                        (barTop + normalizedY * barHeight - 21).clamp(
+                      12.0,
+                      (height - 54.0).clamp(12.0, height),
+                    );
+                    final horizontalOffset = isCapsule ? 56.0 : 72.0;
+                    return AnimatedPositioned(
+                      duration: const Duration(milliseconds: 100),
+                      curve: Curves.easeOutCubic,
+                      left: _holdOnLeftSide ? horizontalOffset : null,
+                      right: _holdOnLeftSide ? null : horizontalOffset,
+                      top: bubbleTop,
+                      child: IgnorePointer(
+                        child: _buildFloatingSpeedBubble(speedLabel),
+                      ),
+                    );
+                  },
                 ),
               if (_isHoldSpeeding && _canLock)
                 Positioned(

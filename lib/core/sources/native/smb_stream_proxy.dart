@@ -208,38 +208,38 @@ class SmbStreamProxy {
   ) async {
     _activeStreams++;
     _ensureSpeedTimer();
-    final subscription = source.listen(
-      (chunk) {
-        _bytesSinceLastTick += chunk.length;
-        response.add(chunk);
-      },
-      cancelOnError: true,
-    );
+    response.bufferOutput = false;
     var clientClosed = false;
     unawaited(
       response.done.then<void>(
         (_) {
           clientClosed = true;
-          return subscription.cancel();
         },
         onError: (_) {
           clientClosed = true;
-          return subscription.cancel();
         },
       ),
     );
     try {
-      await subscription.asFuture<void>();
+      // Use `addStream` instead of `source.listen(response.add)` so dart:io
+      // applies real TCP backpressure and pauses the upstream SMB reader when
+      // mpv's demuxer cache is full, preventing unbounded RAM growth and SMB
+      // socket starvation across preloaded/seeked streams.
+      await response.addStream(
+        source.map((chunk) {
+          _bytesSinceLastTick += chunk.length;
+          return chunk;
+        }),
+      );
       if (!clientClosed) {
         await response.flush();
         await response.close();
       }
     } on SocketException {
-      await subscription.cancel();
+      // Client disconnected (e.g. seek or swipe).
     } on HttpException {
-      await subscription.cancel();
+      // Connection closed mid-stream.
     } catch (_) {
-      await subscription.cancel();
       if (!clientClosed) rethrow;
     } finally {
       _activeStreams = (_activeStreams - 1).clamp(0, 1 << 20);

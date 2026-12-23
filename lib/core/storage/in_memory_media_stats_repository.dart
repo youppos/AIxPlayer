@@ -268,10 +268,22 @@ class InMemoryMediaStatsRepository implements MediaStatsRepository {
         final aTime = a.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
         final bTime = b.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
         return bTime.compareTo(aTime);
+      case LibrarySort.oldestAdded:
+        final aTime = a.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+        final bTime = b.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+        return aTime.compareTo(bTime);
       case LibrarySort.nameAsc:
         return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+      case LibrarySort.nameDesc:
+        return b.title.toLowerCase().compareTo(a.title.toLowerCase());
       case LibrarySort.sizeDesc:
         return b.sizeBytes.compareTo(a.sizeBytes);
+      case LibrarySort.sizeAsc:
+        return a.sizeBytes.compareTo(b.sizeBytes);
+      case LibrarySort.durationDesc:
+        return b.durationMs.compareTo(a.durationMs);
+      case LibrarySort.durationAsc:
+        return a.durationMs.compareTo(b.durationMs);
       case LibrarySort.playCountAsc:
         return a.playCount.compareTo(b.playCount);
       case LibrarySort.playCountDesc:

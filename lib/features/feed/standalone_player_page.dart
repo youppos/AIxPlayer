@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,6 +20,7 @@ import '../../core/sources/local_file_probe.dart';
 import '../../core/sources/media_source.dart';
 import '../../core/sources/source_factory.dart';
 import '../../core/sources/system_cast_bridge.dart';
+import '../../core/storage/media_stats_repository.dart';
 import '../../core/ui/ios_download_destination_dialog.dart';
 import '../../core/ui/quick_snackbar.dart';
 import 'feed_controller.dart';
@@ -78,9 +80,18 @@ class _StandaloneVideoPlayerPageState
   bool _cacheTriggeredForItem = false;
   bool _isTrackingBuffering = false;
   Duration _lastCacheTickPosition = Duration.zero;
+  int _lastSavedPositionMs = -1;
+  bool _autoResumeCheckedForItem = false;
+  String? _resumeTipText;
+  Timer? _resumeTipTimer;
   Timer? _viewTickTimer;
+  late final MediaStatsRepository _statsRepo;
+  bool _disposing = false;
   Timer? _autoClearTimer;
+  Timer? _networkStallCheckTimer;
   bool _wasPlayingForAutoClear = false;
+  String? _playbackErrorMessage;
+  String? _playbackErrorItemId;
   StreamSubscription<bool>? _completedSub;
   StreamSubscription<bool>? _trackingBufferingSub;
   StreamSubscription<int>? _speedSub;
@@ -106,6 +117,7 @@ class _StandaloneVideoPlayerPageState
   @override
   void initState() {
     super.initState();
+    _statsRepo = ref.read(mediaStatsRepositoryProvider);
     _items = List<MediaItem>.of(widget.items);
     _currentIndex = _items.isEmpty
         ? 0
@@ -121,14 +133,20 @@ class _StandaloneVideoPlayerPageState
         .read(mediaSourceRegistryProvider)
         .streamSpeedBytesPerSecond
         .listen((bps) {
-      if (mounted && bps != _streamSpeedBps) {
+      if (!_disposing && mounted && bps != _streamSpeedBps) {
         setState(() => _streamSpeedBps = bps);
       }
     });
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      // Ensure any active background feed player stops before standalone playback.
+      ref.read(activePauseHookProvider)?.call();
       if (_items.isEmpty) return;
+      final initialItem = _currentItem;
+      if (initialItem != null) {
+        _scheduleNetworkStallCheck(initialItem);
+      }
       unawaited(
         _pool
             .setPlaylist(
@@ -147,6 +165,9 @@ class _StandaloneVideoPlayerPageState
           }
           _bindViewTracker(_currentItem, handle, reset: true);
           setState(() {});
+        }).catchError((Object error) {
+          if (!mounted || initialItem == null) return;
+          _handlePlaybackOpenError(initialItem, error);
         }),
       );
     });
@@ -154,8 +175,14 @@ class _StandaloneVideoPlayerPageState
 
   @override
   void dispose() {
+    _disposing = true;
+    try {
+      _persistCurrentPositionNow();
+    } catch (_) {}
+    _resumeTipTimer?.cancel();
     _viewTickTimer?.cancel();
     _autoClearTimer?.cancel();
+    _networkStallCheckTimer?.cancel();
     unawaited(_completedSub?.cancel());
     unawaited(_trackingBufferingSub?.cancel());
     unawaited(_speedSub?.cancel());
@@ -184,7 +211,7 @@ class _StandaloneVideoPlayerPageState
     }
     final prefs = ref.read(appPreferencesProvider);
     if (prefs.portraitGesturePreset != GesturePreset.classicSwipe) return;
-    final delay = prefs.portraitAutoClearDelay.duration;
+    final delay = prefs.effectivePortraitAutoClearDuration;
     if (delay == null) return;
     _autoClearTimer = Timer(delay, () {
       if (!mounted ||
@@ -452,6 +479,82 @@ class _StandaloneVideoPlayerPageState
     );
   }
 
+  void _persistCurrentPositionNow({bool forceZero = false}) {
+    final trackedId = _trackedItemId;
+    if (trackedId == null) return;
+    final activeHandle = _pool.handleAt(_currentIndex);
+    if (activeHandle == null && !forceZero) return;
+    final posMs = forceZero ? 0 : activeHandle!.currentPosition.inMilliseconds;
+    final durMs = activeHandle == null
+        ? 0
+        : (activeHandle.currentDuration > Duration.zero
+            ? activeHandle.currentDuration.inMilliseconds
+            : (_currentItem?.durationMs ?? 0));
+    final normalizedPosMs =
+        (!forceZero && durMs > 0 && posMs >= durMs - 5000) ? 0 : posMs;
+    if (!forceZero && normalizedPosMs < 5000) return;
+    if (_lastSavedPositionMs == normalizedPosMs) return;
+    _lastSavedPositionMs = normalizedPosMs;
+    final rate = durMs > 0 ? (normalizedPosMs / durMs).clamp(0.0, 1.0) : 0.0;
+    final idx = _items.indexWhere((e) => e.id == trackedId);
+    if (idx != -1) {
+      _items[idx] = _items[idx].copyWith(lastPositionMs: normalizedPosMs);
+    }
+    unawaited(
+      _statsRepo.recordPlayback(
+        itemId: trackedId,
+        positionMs: normalizedPosMs,
+        completionRate: rate,
+        incrementPlayCount: false,
+      ),
+    );
+  }
+
+  String _formatResumeTimestamp(int positionMs) {
+    final totalSec = (positionMs / 1000).floor();
+    final h = totalSec ~/ 3600;
+    final m = (totalSec % 3600) ~/ 60;
+    final s = totalSec % 60;
+    if (h > 0) {
+      return '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+    }
+    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  }
+
+  void _maybeAutoResume(
+    MediaItem item,
+    VideoPlayerHandle handle,
+    Duration dur,
+  ) {
+    if (_autoResumeCheckedForItem) return;
+    final durMs = dur.inMilliseconds;
+    if (durMs <= 0) return;
+    _autoResumeCheckedForItem = true;
+    final prefs = ref.read(appPreferencesProvider);
+    if (!shouldAutoResumePlayback(
+      enabled: prefs.autoResumeEnabled,
+      minDurationMinutes: prefs.autoResumeMinDurationMinutes,
+      lastPositionMs: item.lastPositionMs,
+      totalDurationMs: durMs,
+    )) {
+      return;
+    }
+    final targetMs = item.lastPositionMs;
+    _lastSavedPositionMs = targetMs;
+    unawaited(handle.seek(Duration(milliseconds: targetMs)));
+    if (prefs.autoResumeShowToast && mounted) {
+      _resumeTipTimer?.cancel();
+      setState(() {
+        _resumeTipText = '已为您定位至 ${_formatResumeTimestamp(targetMs)}';
+      });
+      _resumeTipTimer = Timer(const Duration(milliseconds: 2500), () {
+        if (mounted) {
+          setState(() => _resumeTipText = null);
+        }
+      });
+    }
+  }
+
   void _bindViewTracker(
     MediaItem? item,
     VideoPlayerHandle? handle, {
@@ -459,12 +562,17 @@ class _StandaloneVideoPlayerPageState
   }) {
     const tickInterval = Duration(milliseconds: 250);
     if (reset || item?.id != _trackedItemId) {
+      if (_trackedItemId != null && _trackedItemId != item?.id) {
+        _persistCurrentPositionNow();
+      }
       _viewTracker = PlaybackViewTracker();
       _trackedItemId = item?.id;
       _cacheActivePlayMs = 0;
       _cacheTriggeredForItem = false;
       _isTrackingBuffering = false;
       _lastCacheTickPosition = Duration.zero;
+      _lastSavedPositionMs = -1;
+      _autoResumeCheckedForItem = false;
       _wasPlayingForAutoClear = false;
       _autoOverlayHidden = false;
       _cancelAutoClearTimer();
@@ -482,6 +590,7 @@ class _StandaloneVideoPlayerPageState
       _completedSub = handle.completedStream.listen((completed) {
         if (!completed) return;
         _viewTracker.onLoopRestarted();
+        _persistCurrentPositionNow(forceZero: true);
         if (_playbackMode == FeedPlaybackMode.singleLoop) {
           unawaited(handle.seek(Duration.zero));
           unawaited(handle.play());
@@ -506,14 +615,21 @@ class _StandaloneVideoPlayerPageState
           ? activeHandle.currentDuration
           : Duration(milliseconds: item.durationMs);
 
+      _maybeAutoResume(item, activeHandle, dur);
+
       if (activeHandle.isPlaying) {
         if (!_wasPlayingForAutoClear) {
           _wasPlayingForAutoClear = true;
           _scheduleAutoClearTimer();
         }
+        final posMs = pos.inMilliseconds;
+        if (posMs >= 5000 && (posMs - _lastSavedPositionMs).abs() >= 5000) {
+          _persistCurrentPositionNow();
+        }
       } else if (_wasPlayingForAutoClear) {
         _wasPlayingForAutoClear = false;
         _cancelAutoClearTimer();
+        _persistCurrentPositionNow();
       }
 
       final countedNow = _viewTracker.onTick(
@@ -600,14 +716,108 @@ class _StandaloneVideoPlayerPageState
     }
   }
 
+  void _scheduleNetworkStallCheck(MediaItem item) {
+    _networkStallCheckTimer?.cancel();
+    if (!item.sourceType.isNetworkSource) return;
+    _networkStallCheckTimer = Timer(const Duration(seconds: 5), () async {
+      if (!mounted || _currentItem?.id != item.id) return;
+      final handle = _pool.handleAt(_currentIndex);
+      if (handle != null &&
+          (handle.currentDuration > Duration.zero ||
+              handle.currentPosition > Duration.zero)) {
+        return;
+      }
+      final cache = ref.read(networkVideoCacheProvider);
+      if (await cache.getDownloadedFileUri(item.id) != null) return;
+      final prefs = ref.read(appPreferencesProvider);
+      if (await cache.getCachedFileUri(
+            item.id,
+            maxAge: prefs.networkCacheRetention.maxAge,
+          ) !=
+          null) {
+        return;
+      }
+      final sources = await ref.read(mediaStatsRepositoryProvider).getSources();
+      final cfg = sources.where((s) => s.id == item.sourceId).firstOrNull;
+      if (cfg == null) return;
+      final error = await ref
+          .read(mediaSourceRegistryProvider)
+          .checkSourceReachable(cfg);
+      if (!mounted || _currentItem?.id != item.id || error == null) return;
+      setState(() {
+        _playbackErrorMessage = error;
+        _playbackErrorItemId = item.id;
+      });
+      _showFeedback(error, duration: const Duration(seconds: 4));
+    });
+  }
+
+  void _handlePlaybackOpenError(MediaItem item, Object error) {
+    _networkStallCheckTimer?.cancel();
+    final msg = item.sourceType.isNetworkSource
+        ? '当前无法播放网络视频，请检查网络或确认服务器在线后再试'
+        : '视频加载失败：$error';
+    setState(() {
+      _playbackErrorMessage = msg;
+      _playbackErrorItemId = item.id;
+    });
+    _showFeedback(msg, duration: const Duration(seconds: 4));
+  }
+
+  Future<void> _retryCurrentVideo() async {
+    final item = _currentItem;
+    if (item == null) return;
+    setState(() {
+      _playbackErrorMessage = null;
+      _playbackErrorItemId = null;
+    });
+    _scheduleNetworkStallCheck(item);
+    try {
+      await _pool.setPlaylist(
+        _items,
+        initialIndex: _currentIndex,
+        autoPlay: true,
+      );
+      if (!mounted || _currentItem?.id != item.id) return;
+      final handle = _pool.handleAt(_currentIndex);
+      if ((_playbackRate - 1.0).abs() > 0.01) {
+        unawaited(handle?.setRate(_playbackRate));
+      }
+      if ((_volume - 100.0).abs() > 0.5) {
+        unawaited(handle?.setVolume(_volume));
+      }
+      _bindViewTracker(item, handle, reset: true);
+      setState(() {});
+    } catch (e) {
+      if (!mounted) return;
+      _handlePlaybackOpenError(item, e);
+    }
+  }
+
   Future<void> _onPageChanged(int index) async {
     if (!mounted || index < 0 || index >= _items.length) return;
-    final itemId = _items[index].id;
+    final item = _items[index];
+    final itemId = item.id;
     if (_autoOverlayHidden) {
       setState(() => _autoOverlayHidden = false);
     }
-    setState(() => _currentIndex = index);
-    await _pool.activateIndex(index);
+    setState(() {
+      _currentIndex = index;
+      if (_playbackErrorItemId != itemId) {
+        _playbackErrorMessage = null;
+        _playbackErrorItemId = null;
+      }
+    });
+    _scheduleNetworkStallCheck(item);
+    try {
+      await _pool.activateIndex(index);
+    } catch (e) {
+      if (!mounted || _currentIndex != index || _currentItem?.id != itemId) {
+        return;
+      }
+      _handlePlaybackOpenError(item, e);
+      return;
+    }
     if (!mounted || _currentIndex != index || _currentItem?.id != itemId) return;
     final activeHandle = _pool.handleAt(index);
     if ((_playbackRate - 1.0).abs() > 0.01) {
@@ -1028,7 +1238,15 @@ class _StandaloneVideoPlayerPageState
     return PopScope(
       canPop: !_isLandscape && !_clearScreenMode && !_isScreenLocked,
       onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
+        if (didPop) {
+          _disposing = true;
+          try {
+            _persistCurrentPositionNow();
+          } catch (_) {}
+          _networkStallCheckTimer?.cancel();
+          unawaited(_pool.dispose());
+          return;
+        }
         if (_isScreenLocked) return;
         if (_isLandscape) {
           _setLandscape(false);
@@ -1108,31 +1326,33 @@ class _StandaloneVideoPlayerPageState
                 right: 12,
                 child: Row(
                   children: [
-                    Material(
-                      color: Colors.black.withValues(alpha: 0.48),
-                      shape: const CircleBorder(
-                        side: BorderSide(color: Colors.white24, width: 0.7),
-                      ),
-                      child: IconButton(
-                        key: const Key('standalone_player_back_button'),
-                        tooltip: '返回',
-                        visualDensity: VisualDensity.compact,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 38,
-                          height: 38,
+                    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS)
+                      Material(
+                        color: Colors.black.withValues(alpha: 0.48),
+                        shape: const CircleBorder(
+                          side: BorderSide(color: Colors.white24, width: 0.7),
                         ),
-                        padding: EdgeInsets.zero,
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(
-                          Icons.arrow_back_ios_new_rounded,
-                          size: 18,
-                          color: Colors.white,
+                        child: IconButton(
+                          key: const Key('standalone_player_back_button'),
+                          tooltip: '返回',
+                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 38,
+                            height: 38,
+                          ),
+                          padding: EdgeInsets.zero,
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: const Icon(
+                            Icons.arrow_back_ios_new_rounded,
+                            size: 18,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
-                    ),
                     if (widget.title != null &&
                         widget.title!.trim().isNotEmpty) ...[
-                      const SizedBox(width: 8),
+                      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS)
+                        const SizedBox(width: 8),
                       Flexible(
                         child: Container(
                           padding: const EdgeInsets.symmetric(
@@ -1157,6 +1377,87 @@ class _StandaloneVideoPlayerPageState
                       ),
                     ],
                   ],
+                ),
+              ),
+            if (_playbackErrorMessage != null &&
+                _playbackErrorItemId == _currentItem?.id)
+              Center(
+                child: Container(
+                  key: const Key('standalone_network_error_overlay'),
+                  margin: const EdgeInsets.symmetric(horizontal: 28),
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.78),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: Colors.white24, width: 0.8),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.wifi_off_rounded,
+                        size: 38,
+                        color: Colors.white70,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        _playbackErrorMessage!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13.5,
+                          height: 1.45,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          OutlinedButton(
+                            onPressed: () => Navigator.of(context).pop(),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              side: const BorderSide(color: Colors.white30),
+                            ),
+                            child: const Text('返回'),
+                          ),
+                          const SizedBox(width: 12),
+                          FilledButton.icon(
+                            onPressed: _retryCurrentVideo,
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: const Text('重试'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (_resumeTipText != null)
+              Positioned(
+                right: 14,
+                bottom: MediaQuery.paddingOf(context).bottom + 76,
+                child: IgnorePointer(
+                  child: Container(
+                    key: const Key('standalone_resume_tip'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      _resumeTipText!,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
                 ),
               ),
           ],

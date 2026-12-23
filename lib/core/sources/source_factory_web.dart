@@ -30,6 +30,21 @@ class MediaSourceRegistry {
     });
   }
 
+  Future<String?> checkSourceReachable(
+    SourceConfig config, {
+    Duration timeout = const Duration(seconds: 2),
+  }) async =>
+      null;
+
+  Future<NetworkSpeedTestResult> testSourceSpeed(
+    SourceConfig config, {
+    MediaItem? sampleItem,
+  }) async =>
+      const NetworkSpeedTestResult(
+        latencyMs: 0,
+        error: 'Web 预览不支持网络测速',
+      );
+
   Future<String?> testSmbConnection(
     SourceConfig config,
     String password,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -15,6 +16,7 @@ import '../../core/models/tag_category.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/privacy/private_vault_service.dart';
 import '../../core/sources/media_source.dart';
+import '../../core/sources/remote/webdav_media_source.dart';
 import '../../core/theme/app_themes.dart';
 import '../../core/thumbnails/local_thumbnail_image.dart';
 import '../../core/thumbnails/thumbnail_service.dart';
@@ -54,7 +56,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   List<String> _availableTags = const [];
   String? _selectedSourceId;
   _LibraryFilter _filter = _LibraryFilter.all;
-  LibrarySort _sort = LibrarySort.coldLargeFirst;
+  LibrarySort _sort = LibrarySort.newestAdded;
   String _currentFolderPath = '';
   final Set<String> _selectedTags = {};
   final Set<String> _selectedCategoryIds = {};
@@ -63,6 +65,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   bool _loading = false;
   bool _selectionMode = false;
   bool _batchBusy = false;
+  final Map<String, String> _unreachableSources = {};
+  bool _checkingNetworkSources = false;
+  bool _hasAutoCheckedNetwork = false;
+  bool _notifiedOfflineThisSession = false;
+  bool _offlineBannerDismissed = false;
+  int _networkCheckGeneration = 0;
+  WebDavScanProgress? _webDavScanProgress;
+  bool _cancelWebDavScan = false;
   bool get _iosLocal => widget.scope == LibraryScope.local &&
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
   final Set<String> _selectedItemIds = {};
@@ -84,8 +94,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS && widget.scope == LibraryScope.local) {
       unawaited(_checkLegacyVideos());
     }
+    final prefs = ref.read(appPreferencesProvider);
+    final persistedFolder = widget.scope == LibraryScope.network
+        ? prefs.lastNetworkFolderPath
+        : prefs.lastLocalFolderPath;
     _currentFolderPath =
-        ref.read(libraryFolderPathsProvider)[widget.scope.name] ?? '';
+        ref.read(libraryFolderPathsProvider)[widget.scope.name] ??
+            persistedFolder;
     _searchFocusNode.addListener(() {
       if (mounted) setState(() {});
     });
@@ -97,6 +112,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     ref
         .read(libraryFolderPathsProvider.notifier)
         .setPath(widget.scope.name, nextPath);
+    ref
+        .read(appPreferencesProvider.notifier)
+        .setLastLibraryFolderPath(widget.scope.name, nextPath);
   }
 
   @override
@@ -214,6 +232,73 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       _selectedItemIds.retainAll(visibleIds);
       _loading = false;
     });
+    if (widget.scope == LibraryScope.network &&
+        !_hasAutoCheckedNetwork &&
+        scopedSources.isNotEmpty) {
+      _hasAutoCheckedNetwork = true;
+      unawaited(
+        _checkNetworkSourcesReachability(
+          scopedSources,
+          showSnackOnFailure: true,
+        ),
+      );
+    }
+  }
+
+  Future<void> _checkNetworkSourcesReachability(
+    List<SourceConfig> sources, {
+    bool showSnackOnFailure = false,
+  }) async {
+    if (widget.scope != LibraryScope.network || sources.isEmpty) return;
+    final checkGen = ++_networkCheckGeneration;
+    if (mounted) {
+      setState(() => _checkingNetworkSources = true);
+    }
+    final registry = ref.read(mediaSourceRegistryProvider);
+    final entries = await Future.wait(
+      sources.map((cfg) async {
+        final error = await registry.checkSourceReachable(cfg);
+        return (id: cfg.id, name: cfg.name, error: error);
+      }),
+    );
+    if (!mounted || checkGen != _networkCheckGeneration) return;
+    final nextUnreachable = <String, String>{};
+    for (final entry in entries) {
+      if (entry.error != null) {
+        nextUnreachable[entry.id] = entry.error!;
+      }
+    }
+    setState(() {
+      _unreachableSources
+        ..clear()
+        ..addAll(nextUnreachable);
+      _checkingNetworkSources = false;
+      if (nextUnreachable.isEmpty) {
+        _offlineBannerDismissed = false;
+      } else if (showSnackOnFailure) {
+        _offlineBannerDismissed = false;
+      }
+    });
+    if (nextUnreachable.isNotEmpty &&
+        (showSnackOnFailure || !_notifiedOfflineThisSession)) {
+      _notifiedOfflineThisSession = true;
+      final firstMsg = nextUnreachable.values.first;
+      final suffix = nextUnreachable.length > 1
+          ? '（共 ${nextUnreachable.length} 个网络源暂时离线）'
+          : '';
+      _showSnack('$firstMsg$suffix', duration: const Duration(seconds: 4));
+    }
+  }
+
+  Future<bool> _isNetworkItemLocallyCached(MediaItem item) async {
+    final cache = ref.read(networkVideoCacheProvider);
+    if (await cache.getDownloadedFileUri(item.id) != null) return true;
+    final prefs = ref.read(appPreferencesProvider);
+    return await cache.getCachedFileUri(
+          item.id,
+          maxAge: prefs.networkCacheRetention.maxAge,
+        ) !=
+        null;
   }
 
   void _toggleSelectionMode() {
@@ -708,6 +793,20 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               _scanSource(config);
             },
           ),
+          if (config.type == MediaSourceType.smb ||
+              config.type == MediaSourceType.webdav ||
+              (config.type == MediaSourceType.remoteFeed &&
+                  (config.rootPath.startsWith('http://') ||
+                      config.rootPath.startsWith('https://'))))
+            ListTile(
+              key: const Key('source_sheet_speed_test'),
+              leading: const Icon(Icons.speed_rounded),
+              title: const Text('网络测速'),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                _showSourceSpeedTestDialog(config);
+              },
+            ),
           ListTile(
             leading: Icon(Icons.delete_outline_rounded, color: scheme.error),
             title: Text('删除数据源', style: TextStyle(color: scheme.error)),
@@ -722,12 +821,69 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     );
   }
 
+  Future<void> _showSourceSpeedTestDialog(SourceConfig config) async {
+    final sampleItem =
+        _items.where((e) => e.sourceId == config.id && e.sizeBytes > 0).firstOrNull;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _SourceSpeedTestDialog(
+        config: config,
+        sampleItem: sampleItem,
+        runTest: () => ref.read(mediaSourceRegistryProvider).testSourceSpeed(
+              config,
+              sampleItem: sampleItem,
+            ),
+      ),
+    );
+  }
+
   Future<void> _scanSource(SourceConfig config) async {
-    setState(() => _loading = true);
+    ref.read(thumbnailServiceProvider).clearFailureCache();
+    final source =
+        await ref.read(mediaSourceRegistryProvider).getOrCreate(config);
+    final isWebDav = source is WebDavMediaSource;
+    setState(() {
+      if (isWebDav) {
+        _cancelWebDavScan = false;
+        _webDavScanProgress = const WebDavScanProgress(
+          scannedDirs: 0,
+          discoveredVideos: 0,
+          skippedDirs: 0,
+          concurrency: 3,
+          currentDir: '/',
+        );
+      } else {
+        _loading = true;
+      }
+    });
     try {
-      final source =
-          await ref.read(mediaSourceRegistryProvider).getOrCreate(config);
-      final discovered = <MediaItem>[...await source.scanMedia()];
+      final repo = ref.read(mediaStatsRepositoryProvider);
+      final List<MediaItem> discovered;
+      if (source is WebDavMediaSource) {
+        discovered = await source.scanMediaWithProgress(
+          isCancelled: () => _cancelWebDavScan || !mounted,
+          onProgress: (progress) {
+            if (!mounted) return;
+            setState(() => _webDavScanProgress = progress);
+          },
+          onBatch: (batch) async {
+            await repo.upsertDiscoveredItems(batch);
+            if (mounted) {
+              unawaited(_loadData(silent: true));
+            }
+          },
+        );
+        await repo.upsertDiscoveredItems(discovered);
+        await ref.read(feedControllerProvider.notifier).reloadFromRepository();
+        final skipped = source.lastScanErrors.length;
+        final cancelledNote = _cancelWebDavScan ? '（已手动停止，保留已扫描内容）' : '';
+        final skipNote = skipped > 0 ? '，跳过 $skipped 个异常目录' : '';
+        _showSnack(
+          '扫描完成：在「${config.name}」发现 ${discovered.length} 个视频$skipNote$cancelledNote',
+        );
+        return;
+      }
+      discovered = <MediaItem>[...await source.scanMedia()];
       if (config.type == MediaSourceType.local) {
         final hiddenPaths = ref.read(appPreferencesProvider).hiddenFolderPaths;
         if (hiddenPaths.isNotEmpty) {
@@ -746,9 +902,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           }
         }
       }
-      await ref
-          .read(mediaStatsRepositoryProvider)
-          .upsertDiscoveredItems(discovered);
+      await repo.upsertDiscoveredItems(discovered);
       var removedCount = 0;
       if (config.type == MediaSourceType.local) {
         removedCount = await ref
@@ -767,8 +921,17 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         _showSnack('扫描完成：在「${config.name}」发现 ${discovered.length} 个视频');
       }
     } catch (e) {
-      _showSnack('扫描失败：$e');
+      final msg = config.type == MediaSourceType.smb
+          ? formatSmbErrorMessage(e)
+          : '$e';
+      _showSnack('扫描失败：$msg');
     } finally {
+      if (mounted && _webDavScanProgress != null) {
+        setState(() {
+          _webDavScanProgress = null;
+          _cancelWebDavScan = false;
+        });
+      }
       await _loadData();
     }
   }
@@ -1220,6 +1383,23 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   }
 
   Future<Uri?> _resolveThumbUri(MediaItem item) async {
+    if (item.sourceType.isNetworkSource) {
+      final prefs = ref.read(appPreferencesProvider);
+      if (prefs.networkThumbnailPolicy == NetworkThumbnailPolicy.disabled) {
+        return null;
+      }
+      final cache = ref.read(networkVideoCacheProvider);
+      final downloadedUri = await cache.getDownloadedFileUri(item.id);
+      if (downloadedUri != null) return downloadedUri;
+      final cachedUri = await cache.getCachedFileUri(
+        item.id,
+        maxAge: prefs.networkCacheRetention.maxAge,
+      );
+      if (cachedUri != null) return cachedUri;
+      if (prefs.networkThumbnailPolicy == NetworkThumbnailPolicy.cachedOnly) {
+        return null;
+      }
+    }
     final cfg = _sources.where((s) => s.id == item.sourceId).firstOrNull;
     if (cfg == null) return Uri.tryParse(item.uri);
     final src = await ref.read(mediaSourceRegistryProvider).getOrCreate(cfg);
@@ -1312,17 +1492,58 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 
   void _openQueueInFeed(List<MediaItem> queue, int index) {
     if (_filter == _LibraryFilter.trashed || queue.isEmpty) return;
+    final clampedIndex = index.clamp(0, queue.length - 1);
+    final tapped = queue[clampedIndex];
+    if (tapped.sourceType.isNetworkSource) {
+      unawaited(_openNetworkItemWithGuard(queue, clampedIndex, tapped));
+      return;
+    }
     unawaited(
       StandaloneVideoPlayerPage.open(
         context,
         items: queue,
-        initialIndex: index.clamp(0, queue.length - 1),
+        initialIndex: clampedIndex,
       ).then((_) {
         if (mounted) {
           unawaited(_loadData(silent: true));
         }
       }),
     );
+  }
+
+  Future<void> _openNetworkItemWithGuard(
+    List<MediaItem> queue,
+    int index,
+    MediaItem tapped,
+  ) async {
+    final cached = await _isNetworkItemLocallyCached(tapped);
+    if (!mounted) return;
+    if (!cached) {
+      final cfg = _sources.where((s) => s.id == tapped.sourceId).firstOrNull;
+      if (cfg != null) {
+        final error = await ref
+            .read(mediaSourceRegistryProvider)
+            .checkSourceReachable(cfg);
+        if (!mounted) return;
+        if (error != null) {
+          setState(() {
+            _unreachableSources[cfg.id] = error;
+            _offlineBannerDismissed = false;
+          });
+          _showSnack(error, duration: const Duration(seconds: 4));
+          return;
+        }
+        setState(() => _unreachableSources.remove(cfg.id));
+      }
+    }
+    await StandaloneVideoPlayerPage.open(
+      context,
+      items: queue,
+      initialIndex: index,
+    );
+    if (mounted) {
+      unawaited(_loadData(silent: true));
+    }
   }
 
   void _navigateUpFolder() {
@@ -1345,20 +1566,30 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 
   String _sortLabel(LibrarySort sort) {
     switch (sort) {
-      case LibrarySort.coldLargeFirst:
-        return '冷门大文件';
-      case LibrarySort.sizeDesc:
-        return '体积最大';
-      case LibrarySort.playCountAsc:
-        return '浏览最少';
-      case LibrarySort.playCountDesc:
-        return '浏览最多';
       case LibrarySort.newestAdded:
         return '最近更新';
+      case LibrarySort.oldestAdded:
+        return '最早更新';
       case LibrarySort.nameAsc:
         return '名称 A-Z';
+      case LibrarySort.nameDesc:
+        return '名称 Z-A';
+      case LibrarySort.sizeDesc:
+        return '体积最大';
+      case LibrarySort.sizeAsc:
+        return '体积最小';
+      case LibrarySort.durationDesc:
+        return '时长最长';
+      case LibrarySort.durationAsc:
+        return '时长最短';
       case LibrarySort.lastPlayedDesc:
         return '最近观看';
+      case LibrarySort.playCountDesc:
+        return '浏览最多';
+      case LibrarySort.playCountAsc:
+        return '浏览最少';
+      case LibrarySort.coldLargeFirst:
+        return '冷门大文件';
     }
   }
 
@@ -1711,151 +1942,401 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final hasAnyFilter =
         _selectedTags.isNotEmpty || _selectedCategoryIds.isNotEmpty;
     final filterCount = _selectedTags.length + _selectedCategoryIds.length;
-    final selectedSorted = _selectedTags.toList()
-      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-    final unselected = _availableTags
-        .where((t) => !_selectedTags.contains(t))
-        .take(12)
-        .toList(growable: false);
-    final orderedTags = [...selectedSorted, ...unselected];
 
-    return SizedBox(
-      key: const Key('library_tag_filter_row'),
-      height: 38,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+    return InkWell(
+      key: const Key('library_tag_filter_button'),
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => _openTagFilterDropdown(context, l10n, tokens),
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: 10,
+          vertical: 5,
+        ),
+        decoration: BoxDecoration(
+          color: hasAnyFilter
+              ? accent.withValues(alpha: 0.18)
+              : tokens.secondaryFill.withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(14),
+        ),
         child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            InkWell(
-              key: const Key('library_tag_filter_button'),
-              borderRadius: BorderRadius.circular(14),
-              onTap: () => _openTagFilterDropdown(context, l10n, tokens),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 5,
-                ),
-                decoration: BoxDecoration(
-                  color: hasAnyFilter
-                      ? accent.withValues(alpha: 0.18)
-                      : tokens.secondaryFill.withValues(alpha: 0.72),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.category_outlined,
-                      size: 14,
-                      color: hasAnyFilter ? accent : tokens.mutedText,
-                    ),
-                    const SizedBox(width: 3),
-                    Text(
-                      !hasAnyFilter
-                          ? '分类/标签'
-                          : '分类/标签($filterCount)',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight:
-                            hasAnyFilter ? FontWeight.w600 : FontWeight.w400,
-                        color: hasAnyFilter ? accent : tokens.mutedText,
-                      ),
-                    ),
-                    Icon(
-                      Icons.arrow_drop_down_rounded,
-                      size: 16,
-                      color: hasAnyFilter ? accent : tokens.mutedText,
-                    ),
-                  ],
-                ),
+            Icon(
+              Icons.category_outlined,
+              size: 14,
+              color: hasAnyFilter ? accent : tokens.mutedText,
+            ),
+            const SizedBox(width: 3),
+            Text(
+              !hasAnyFilter ? '分类/标签' : '分类/标签($filterCount)',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: hasAnyFilter ? FontWeight.w600 : FontWeight.w400,
+                color: hasAnyFilter ? accent : tokens.mutedText,
               ),
             ),
-            if (hasAnyFilter) ...[
-              const SizedBox(width: 4),
-              Tooltip(
-                message: l10n.clearTagFilter,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () {
-                    _selectedTags.clear();
-                    _selectedCategoryIds.clear();
-                    _tagMatchMode = TagMatchMode.any;
-                    _loadData();
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.all(5),
-                    decoration: BoxDecoration(
-                      color: tokens.secondaryFill.withValues(alpha: 0.72),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      Icons.close_rounded,
-                      size: 14,
-                      color: tokens.mutedText,
+            Icon(
+              Icons.arrow_drop_down_rounded,
+              size: 16,
+              color: hasAnyFilter ? accent : tokens.mutedText,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static const List<({LibrarySort value, String label})> _sortOptions = [
+    (value: LibrarySort.newestAdded, label: '最近更新（日期倒序）'),
+    (value: LibrarySort.oldestAdded, label: '最早更新（日期顺序）'),
+    (value: LibrarySort.lastPlayedDesc, label: '最近观看'),
+    (value: LibrarySort.sizeDesc, label: '体积从大到小'),
+    (value: LibrarySort.sizeAsc, label: '体积从小到大'),
+    (value: LibrarySort.nameAsc, label: '按名称 A-Z'),
+    (value: LibrarySort.nameDesc, label: '按名称 Z-A'),
+    (value: LibrarySort.durationDesc, label: '时长从长到短'),
+    (value: LibrarySort.durationAsc, label: '时长从短到长'),
+    (value: LibrarySort.playCountDesc, label: '最常看优先'),
+    (value: LibrarySort.playCountAsc, label: '播放次数从少到多'),
+    (value: LibrarySort.coldLargeFirst, label: '冷门大文件优先'),
+  ];
+
+  Future<void> _openSortPopover(
+    BuildContext buttonContext,
+    AppThemeTokens tokens,
+  ) async {
+    final box = buttonContext.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final overlayBox =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    final screenSize = overlayBox?.size ?? MediaQuery.sizeOf(context);
+    final topLeft = box.localToGlobal(Offset.zero, ancestor: overlayBox);
+    final buttonRect = topLeft & box.size;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = Theme.of(context).colorScheme.primary;
+    final maxHeight = (screenSize.height * 0.40).clamp(220.0, 320.0);
+    const menuWidth = 228.0;
+    final left = buttonRect.left.clamp(
+      12.0,
+      (screenSize.width - menuWidth - 12.0).clamp(12.0, screenSize.width),
+    );
+    final top = (buttonRect.bottom + 6).clamp(
+      12.0,
+      (screenSize.height - maxHeight - 16.0).clamp(12.0, screenSize.height),
+    );
+
+    final selected = await showGeneralDialog<LibrarySort>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '关闭排序菜单',
+      barrierColor: Colors.black.withValues(alpha: isDark ? 0.24 : 0.12),
+      transitionDuration: const Duration(milliseconds: 180),
+      pageBuilder: (dialogCtx, _, _) {
+        return Stack(
+          children: [
+            Positioned(
+              left: left,
+              top: top,
+              width: menuWidth,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: maxHeight),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                    child: Material(
+                      color: tokens.cardBackground.withValues(
+                        alpha: isDark ? 0.62 : 0.72,
+                      ),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: isDark
+                                ? Colors.white.withValues(alpha: 0.14)
+                                : Colors.black.withValues(alpha: 0.08),
+                            width: 0.8,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.28),
+                              blurRadius: 24,
+                              offset: const Offset(0, 10),
+                            ),
+                          ],
+                        ),
+                        child: Scrollbar(
+                          thumbVisibility: true,
+                          radius: const Radius.circular(8),
+                          child: ListView.builder(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            shrinkWrap: true,
+                            physics: const BouncingScrollPhysics(),
+                            itemCount: _sortOptions.length,
+                            itemBuilder: (_, idx) {
+                              final option = _sortOptions[idx];
+                              final isSelected = _sort == option.value;
+                              return InkWell(
+                                onTap: () =>
+                                    Navigator.of(dialogCtx).pop(option.value),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 11,
+                                  ),
+                                  color: isSelected
+                                      ? accent.withValues(alpha: 0.16)
+                                      : Colors.transparent,
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          option.label,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: isSelected
+                                                ? FontWeight.w600
+                                                : FontWeight.w400,
+                                            color: isSelected
+                                                ? accent
+                                                : Theme.of(dialogCtx)
+                                                    .colorScheme
+                                                    .onSurface,
+                                          ),
+                                        ),
+                                      ),
+                                      if (isSelected)
+                                        Icon(
+                                          Icons.check_rounded,
+                                          size: 16,
+                                          color: accent,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
-            ],
-            const SizedBox(width: 6),
-            Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    if (_selectedTags.length >= 2) ...[
-                      InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () {
-                          _tagMatchMode = _tagMatchMode == TagMatchMode.any
-                              ? TagMatchMode.all
-                              : TagMatchMode.any;
-                          _loadData();
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: accent.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Text(
-                            _tagMatchMode == TagMatchMode.any
-                                ? l10n.tagMatchAny
-                                : l10n.tagMatchAll,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: accent,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                    ],
-                    for (var i = 0; i < orderedTags.length; i++) ...[
-                      if (i > 0) const SizedBox(width: 6),
-                      _FilterPill(
-                        label: '#${orderedTags[i]}',
-                        selected: _selectedTags.contains(orderedTags[i]),
-                        onTap: () {
-                          final tag = orderedTags[i];
-                          if (_selectedTags.contains(tag)) {
-                            _selectedTags.remove(tag);
-                          } else {
-                            _selectedTags.add(tag);
-                          }
-                          _loadData();
-                        },
-                      ),
-                    ],
-                  ],
-                ),
-              ),
             ),
           ],
+        );
+      },
+      transitionBuilder: (_, animation, _, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            alignment: Alignment.topLeft,
+            scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    );
+
+    if (selected != null && selected != _sort && mounted) {
+      _sort = selected;
+      await _loadData();
+    }
+  }
+
+  Widget _buildNetworkOfflineBanner(
+    BuildContext context,
+    AppThemeTokens tokens,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final offlineCount = _unreachableSources.length;
+    final firstMsg = _unreachableSources.values.first;
+    final summary = offlineCount > 1
+        ? '$firstMsg（共 $offlineCount 个网络源离线）'
+        : firstMsg;
+    return Container(
+      key: const Key('library_network_offline_banner'),
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: scheme.errorContainer.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: scheme.error.withValues(alpha: 0.32),
+          width: 0.8,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.wifi_off_rounded,
+            size: 18,
+            color: scheme.error,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '$summary\n当前显示本地缓存记录，已缓存视频仍可播放。',
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.35,
+                color: scheme.onSurface,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: _checkingNetworkSources
+                ? null
+                : () => _checkNetworkSourcesReachability(
+                      _sources,
+                      showSnackOnFailure: true,
+                    ),
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
+            child: Text(_checkingNetworkSources ? '检测中' : '重试'),
+          ),
+          InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => setState(() => _offlineBannerDismissed = true),
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Icon(
+                Icons.close_rounded,
+                size: 16,
+                color: tokens.mutedText,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSortRow(
+    BuildContext context,
+    AppLocalizations l10n,
+    AppThemeTokens tokens, {
+    bool showTagsButton = false,
+  }) {
+    final hasAnyFilter =
+        _selectedTags.isNotEmpty || _selectedCategoryIds.isNotEmpty;
+
+    return SizedBox(
+      key: const Key('library_tag_filter_row'),
+      width: double.infinity,
+      height: 38,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+              Builder(
+                builder: (btnCtx) => Tooltip(
+                  message: '排序方式',
+                  child: InkWell(
+                    key: const Key('library_sort_menu_button'),
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => _openSortPopover(btnCtx, tokens),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.secondaryFill.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.sort_rounded,
+                            size: 15,
+                            color: tokens.mutedText,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            _sortLabel(_sort),
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelMedium
+                                ?.copyWith(
+                                  color: tokens.mutedText,
+                                ),
+                          ),
+                          Icon(
+                            Icons.arrow_drop_down_rounded,
+                            size: 16,
+                            color: tokens.mutedText,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (showTagsButton) ...[
+                const SizedBox(width: 8),
+                _buildTagFilterRow(context, l10n, tokens),
+              ],
+              if (hasAnyFilter) ...[
+                const SizedBox(width: 8),
+                Tooltip(
+                  message: l10n.clearTagFilter,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () {
+                      _selectedTags.clear();
+                      _selectedCategoryIds.clear();
+                      _tagMatchMode = TagMatchMode.any;
+                      _loadData();
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.secondaryFill.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.close_rounded,
+                            size: 13,
+                            color: tokens.mutedText,
+                          ),
+                          const SizedBox(width: 2),
+                          Text(
+                            '清除筛选',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: tokens.mutedText,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
         ),
       ),
     );
@@ -2063,9 +2544,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final hasTagsBar = _availableTags.isNotEmpty ||
         _selectedTags.isNotEmpty ||
         _selectedCategoryIds.isNotEmpty;
+    final showOfflineBanner = widget.scope == LibraryScope.network &&
+        _unreachableSources.isNotEmpty &&
+        !_offlineBannerDismissed;
     final bottomHeight = 44.0 +
-        (_sources.isNotEmpty ? 38.0 : 0.0) +
-        (hasTagsBar ? 38.0 : 0.0);
+        38.0 +
+        (_sources.isNotEmpty ? 38.0 : 0.0);
 
     final prefs = ref.watch(appPreferencesProvider);
     final canUseFolderLock =
@@ -2425,7 +2909,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                       },
                                       onDeleted: () => _showSourceActions(s),
                                       deleteIcon: const Icon(
-                                        Icons.more_horiz_rounded,
+                                        Icons.settings_outlined,
                                         size: 15,
                                       ),
                                       deleteButtonTooltipMessage: '管理数据源',
@@ -2508,72 +2992,79 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                   icon: const Icon(Icons.delete_forever_outlined),
                                   onPressed: _batchBusy ? null : _emptyIosTrash,
                                 ),
-                              PopupMenuButton<LibrarySort>(
-                                tooltip: '排序方式',
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                color: tokens.cardBackground,
-                                initialValue: _sort,
-                                onSelected: (val) {
-                                  _sort = val;
-                                  _loadData();
-                                },
-                                itemBuilder: (_) => const [
-                                  PopupMenuItem(
-                                    value: LibrarySort.coldLargeFirst,
-                                    child: Text('冷门大文件优先'),
-                                  ),
-                                  PopupMenuItem(
-                                    value: LibrarySort.sizeDesc,
-                                    child: Text('体积从大到小'),
-                                  ),
-                                  PopupMenuItem(
-                                    value: LibrarySort.playCountAsc,
-                                    child: Text('播放次数从少到多'),
-                                  ),
-                                  PopupMenuItem(
-                                    value: LibrarySort.playCountDesc,
-                                    child: Text('最常看优先'),
-                                  ),
-                                  PopupMenuItem(
-                                    value: LibrarySort.newestAdded,
-                                    child: Text('最近更新'),
-                                  ),
-                                  PopupMenuItem(
-                                    value: LibrarySort.nameAsc,
-                                    child: Text('按名称 A-Z'),
-                                  ),
-                                ],
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 4,
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(Icons.sort, size: 17),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        _sortLabel(_sort),
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .labelMedium,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
                             ],
                           ),
                         ),
                       ),
-                      if (hasTagsBar) _buildTagFilterRow(context, l10n, tokens),
+                      _buildSortRow(
+                        context,
+                        l10n,
+                        tokens,
+                        showTagsButton: hasTagsBar,
+                      ),
                     ],
                   ),
                 ),
               ),
+              if (_webDavScanProgress != null)
+                SliverToBoxAdapter(
+                  child: Container(
+                    key: const Key('library_webdav_scan_progress_banner'),
+                    margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.cardBackground,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: tokens.hairlineSeparator,
+                        width: 0.7,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            '正在扫描 WebDAV：已扫 ${_webDavScanProgress!.scannedDirs} 个目录 · '
+                            '发现 ${_webDavScanProgress!.discoveredVideos} 个视频 · '
+                            '并发 ${_webDavScanProgress!.concurrency}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: tokens.mutedText,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                            ),
+                          ),
+                          onPressed: () =>
+                              setState(() => _cancelWebDavScan = true),
+                          child: const Text('停止'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (showOfflineBanner)
+                SliverToBoxAdapter(
+                  child: _buildNetworkOfflineBanner(context, tokens),
+                ),
               if (_loading)
                 const SliverFillRemaining(
                   child: Center(child: CircularProgressIndicator()),
@@ -2813,12 +3304,156 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     ),
                   ),
                 ),
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: MediaQuery.paddingOf(context).bottom + 20,
+                ),
+              ),
             ],
           ),
           );
         },
       ),
       ),
+    );
+  }
+}
+
+class _SourceSpeedTestDialog extends StatefulWidget {
+  const _SourceSpeedTestDialog({
+    required this.config,
+    required this.sampleItem,
+    required this.runTest,
+  });
+
+  final SourceConfig config;
+  final MediaItem? sampleItem;
+  final Future<NetworkSpeedTestResult> Function() runTest;
+
+  @override
+  State<_SourceSpeedTestDialog> createState() => _SourceSpeedTestDialogState();
+}
+
+class _SourceSpeedTestDialogState extends State<_SourceSpeedTestDialog> {
+  bool _testing = true;
+  NetworkSpeedTestResult? _result;
+
+  @override
+  void initState() {
+    super.initState();
+    _execute();
+  }
+
+  Future<void> _execute() async {
+    setState(() {
+      _testing = true;
+      _result = null;
+    });
+    final res = await widget.runTest();
+    if (!mounted) return;
+    setState(() {
+      _testing = false;
+      _result = res;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final res = _result;
+    return AlertDialog(
+      title: Row(
+        children: [
+          Icon(Icons.speed_rounded, color: scheme.primary, size: 22),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '网络测速 · ${widget.config.name}',
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 300,
+        child: _testing
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator(),
+                    SizedBox(height: 14),
+                    Text('正在测试连接延迟与实际读取速度…'),
+                  ],
+                ),
+              )
+            : res == null
+                ? const SizedBox.shrink()
+                : res.ok
+                    ? Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '连接延迟：${res.latencyMs} ms',
+                            style: const TextStyle(fontSize: 15),
+                          ),
+                          const SizedBox(height: 8),
+                          if (res.throughputMBps != null) ...[
+                            Text(
+                              '读取速度：${res.throughputMBps!.toStringAsFixed(1)} MB/s '
+                              '（${(res.throughputMBps! * 8).toStringAsFixed(0)} Mbps）',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.primary,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              '采样：${(res.sampledBytes / (1024 * 1024)).toStringAsFixed(1)} MB / '
+                              '${(res.elapsedMs / 1000).toStringAsFixed(2)} 秒',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                          ] else ...[
+                            Text(
+                              widget.sampleItem == null
+                                  ? '当前源暂无视频，未进行吞吐测速'
+                                  : '未能采样到有效吞吐数据',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                          ],
+                          Text(
+                            '流畅度评估：${res.qualityLabel}',
+                            style: const TextStyle(fontSize: 13.5),
+                          ),
+                        ],
+                      )
+                    : Text(
+                        res.error ?? '测速失败',
+                        style: TextStyle(color: scheme.error),
+                      ),
+      ),
+      actions: [
+        if (!_testing)
+          TextButton(
+            onPressed: _execute,
+            child: const Text('重新测速'),
+          ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('关闭'),
+        ),
+      ],
     );
   }
 }

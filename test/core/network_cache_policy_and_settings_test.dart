@@ -11,6 +11,7 @@ import 'package:aix_player/core/l10n/app_localizations.dart';
 import 'package:aix_player/core/models/media_item.dart';
 import 'package:aix_player/core/models/source_config.dart';
 import 'package:aix_player/core/providers/app_providers.dart';
+import 'package:aix_player/core/sources/media_source.dart';
 import 'package:aix_player/core/storage/in_memory_media_stats_repository.dart';
 import 'package:aix_player/core/theme/app_themes.dart';
 import 'package:aix_player/core/thumbnails/thumbnail_service.dart';
@@ -22,6 +23,7 @@ import 'package:aix_player/features/library/widgets/add_source_dialog.dart';
 import 'package:aix_player/features/library/widgets/poster_placeholder_cover.dart';
 import 'package:aix_player/features/settings/favorite_icon_settings_page.dart';
 import 'package:aix_player/features/settings/gesture_settings_page.dart';
+import 'package:aix_player/features/settings/playback_display_settings_page.dart';
 import 'package:aix_player/features/settings/settings_page.dart';
 
 class _NoopThumbnailService extends Fake implements ThumbnailService {
@@ -436,19 +438,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('已缓存网络视频'), findsOneWidget);
       expect(find.text('未缓存网络视频'), findsNothing);
+      // Let the background 2s TCP reachability probe timer settle.
+      await tester.pump(const Duration(seconds: 3));
     },
   );
 
   testWidgets(
-    'GestureSettingsPage lets user configure portrait auto-clear delay (default 3s)',
+    'GestureSettingsPage no longer contains portrait auto-clear section',
     (WidgetTester tester) async {
       final container = ProviderContainer();
       addTearDown(container.dispose);
-
-      expect(
-        container.read(appPreferencesProvider).portraitAutoClearDelay,
-        PortraitAutoClearDelay.sec3,
-      );
 
       await tester.pumpWidget(
         UncontrolledProviderScope(
@@ -460,18 +459,166 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('竖屏自动清屏（经典刷片模式）'), findsOneWidget);
-      expect(find.text('3 秒（默认）'), findsOneWidget);
-
-      await tester.tap(find.byKey(const Key('gesture_auto_clear_never')));
-      await tester.pumpAndSettle();
-
-      expect(
-        container.read(appPreferencesProvider).portraitAutoClearDelay,
-        PortraitAutoClearDelay.never,
-      );
+      expect(find.text('竖屏自动清屏（经典刷片模式）'), findsNothing);
+      expect(find.text('竖屏刷片模式'), findsOneWidget);
+      expect(find.text('全屏横屏模式'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'PlaybackDisplaySettingsPage configures custom auto-clear seconds and auto-resume',
+    (WidgetTester tester) async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      expect(
+        container.read(appPreferencesProvider).effectivePortraitAutoClearDuration,
+        const Duration(seconds: 3),
+      );
+      expect(container.read(appPreferencesProvider).autoResumeEnabled, isTrue);
+      expect(
+        container.read(appPreferencesProvider).autoResumeMinDurationMinutes,
+        3,
+      );
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: PlaybackDisplaySettingsPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('竖屏自动清屏（经典刷片模式）'), findsOneWidget);
+      expect(find.text('开启自动续播'), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const Key('playback_auto_clear_seconds_input')),
+        '7',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        container.read(appPreferencesProvider).effectivePortraitAutoClearDuration,
+        const Duration(seconds: 7),
+      );
+
+      await tester.tap(find.byKey(const Key('playback_auto_clear_never')));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(appPreferencesProvider).effectivePortraitAutoClearDuration,
+        isNull,
+      );
+
+      await tester.enterText(
+        find.byKey(const Key('playback_auto_resume_min_minutes_input')),
+        '5',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        container.read(appPreferencesProvider).autoResumeMinDurationMinutes,
+        5,
+      );
+
+      await tester.tap(find.byKey(const Key('playback_auto_resume_switch')));
+      await tester.pumpAndSettle();
+      expect(container.read(appPreferencesProvider).autoResumeEnabled, isFalse);
+    },
+  );
+
+  test('shouldAutoResumePlayback enforces mainstream safety boundaries', () {
+    expect(
+      shouldAutoResumePlayback(
+        enabled: false,
+        minDurationMinutes: 3,
+        lastPositionMs: 60000,
+        totalDurationMs: 300000,
+      ),
+      isFalse,
+    );
+    // Shorter than min duration (2 min < 3 min)
+    expect(
+      shouldAutoResumePlayback(
+        enabled: true,
+        minDurationMinutes: 3,
+        lastPositionMs: 30000,
+        totalDurationMs: 120000,
+      ),
+      isFalse,
+    );
+    // Min duration 0 means any length allowed
+    expect(
+      shouldAutoResumePlayback(
+        enabled: true,
+        minDurationMinutes: 0,
+        lastPositionMs: 15000,
+        totalDurationMs: 60000,
+      ),
+      isTrue,
+    );
+    // Too close to start (< 10s)
+    expect(
+      shouldAutoResumePlayback(
+        enabled: true,
+        minDurationMinutes: 3,
+        lastPositionMs: 9000,
+        totalDurationMs: 300000,
+      ),
+      isFalse,
+    );
+    // Too close to end (< 15s left)
+    expect(
+      shouldAutoResumePlayback(
+        enabled: true,
+        minDurationMinutes: 3,
+        lastPositionMs: 286000,
+        totalDurationMs: 300000,
+      ),
+      isFalse,
+    );
+    // Progress >= 95%
+    expect(
+      shouldAutoResumePlayback(
+        enabled: true,
+        minDurationMinutes: 3,
+        lastPositionMs: 950000,
+        totalDurationMs: 1000000,
+      ),
+      isFalse,
+    );
+    // Valid resume
+    expect(
+      shouldAutoResumePlayback(
+        enabled: true,
+        minDurationMinutes: 3,
+        lastPositionMs: 120000,
+        totalDurationMs: 300000,
+      ),
+      isTrue,
+    );
+  });
+
+  test('formatSmbErrorMessage translates common SMB errors to Chinese hints', () {
+    expect(
+      formatSmbErrorMessage(
+        'The specified network name is no longer available.',
+      ),
+      contains('共享会话已断开或共享名不可用'),
+    );
+    expect(
+      formatSmbErrorMessage('The network name cannot be found.'),
+      contains('找不到指定的共享名'),
+    );
+    expect(
+      formatSmbErrorMessage('Logon failure: unknown user name or bad password.'),
+      contains('手机号'),
+    );
+    expect(
+      formatSmbErrorMessage('SocketException: Connection refused'),
+      contains('445'),
+    );
+  });
 
   testWidgets(
     'FavoriteIconSettingsPage lets user switch built-in soft icon styles',

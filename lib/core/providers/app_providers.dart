@@ -71,6 +71,27 @@ extension PortraitAutoClearDelayX on PortraitAutoClearDelay {
       };
 }
 
+/// Decides whether playback should automatically seek to [lastPositionMs]
+/// following mainstream player rules:
+/// - [enabled] must be `true`
+/// - [totalDurationMs] must be known and >= [minDurationMinutes] (0 = any)
+/// - [lastPositionMs] must be >= 10s (avoid resuming accidental opens)
+/// - remaining duration must be >= 15s and progress < 95% (avoid near-end resumes)
+bool shouldAutoResumePlayback({
+  required bool enabled,
+  required int minDurationMinutes,
+  required int lastPositionMs,
+  required int totalDurationMs,
+}) {
+  if (!enabled) return false;
+  if (totalDurationMs <= 0 || lastPositionMs < 10000) return false;
+  final minDurationMs = minDurationMinutes <= 0 ? 0 : minDurationMinutes * 60000;
+  if (totalDurationMs < minDurationMs) return false;
+  if (lastPositionMs >= totalDurationMs - 15000) return false;
+  if (lastPositionMs / totalDurationMs >= 0.95) return false;
+  return true;
+}
+
 /// Built-in & custom favorite button icon styles in the feed player.
 enum FavoriteIconStyle {
   star,
@@ -484,6 +505,27 @@ enum IosDownloadSaveLocation {
   final String subtitle;
 }
 
+/// Policy controlling automatic thumbnail extraction for network videos.
+enum NetworkThumbnailPolicy {
+  always,
+  cachedOnly,
+  disabled,
+}
+
+extension NetworkThumbnailPolicyX on NetworkThumbnailPolicy {
+  String get label => switch (this) {
+        NetworkThumbnailPolicy.always => '始终自动抽取',
+        NetworkThumbnailPolicy.cachedOnly => '仅已缓存/已下载',
+        NetworkThumbnailPolicy.disabled => '关闭网络封面',
+      };
+
+  String get description => switch (this) {
+        NetworkThumbnailPolicy.always => '浏览网络库时自动抽取可见视频封面（失败重试 1 次）',
+        NetworkThumbnailPolicy.cachedOnly => '仅对已缓存或已下载到本地的视频抽帧，节省带宽与流量',
+        NetworkThumbnailPolicy.disabled => '不自动抽取网络视频封面，仅显示海报占位图',
+      };
+}
+
 /// Application preferences state managed by [AppPreferencesNotifier].
 class AppPreferences {
   const AppPreferences({
@@ -500,13 +542,18 @@ class AppPreferences {
     this.portraitGesturePreset = GesturePreset.classicSwipe,
     this.landscapeGesturePreset = GesturePreset.douyinSelected,
     this.portraitAutoClearDelay = PortraitAutoClearDelay.sec3,
+    this.portraitAutoClearSeconds,
+    this.autoResumeEnabled = true,
+    this.autoResumeShowToast = true,
+    this.autoResumeMinDurationMinutes = 3,
     this.longPressSpeed = 2.0,
-    this.edgeSpeedBarStyle = EdgeSpeedBarStyle.tiered,
+    this.edgeSpeedBarStyle = EdgeSpeedBarStyle.capsule,
     this.portraitVideoFit = VideoFitMode.contain,
     this.landscapeVideoFit = VideoFitMode.contain,
     this.networkCacheStrategy = NetworkCacheStrategy.deepWatch,
     this.networkCacheRetention = NetworkCacheRetention.sevenDays,
     this.networkCacheMaxSize = NetworkCacheMaxSize.gb2,
+    this.networkThumbnailPolicy = NetworkThumbnailPolicy.always,
     this.favoriteIconStyle = FavoriteIconStyle.star,
     this.customFavoriteIconPath,
     this.tmdbApiKey = '',
@@ -515,6 +562,9 @@ class AppPreferences {
     this.tagTaxonomy,
     this.localBrowseMode = LibraryBrowseMode.folder,
     this.networkBrowseMode = LibraryBrowseMode.grid2,
+    this.lastLibraryScope = 'local',
+    this.lastLocalFolderPath = '',
+    this.lastNetworkFolderPath = '',
     this.networkFeedSettings = const NetworkFeedSettings(),
     this.hiddenFolderPaths = const [],
     this.appHiddenFolderKeys = const [],
@@ -547,6 +597,32 @@ class AppPreferences {
   final GesturePreset portraitGesturePreset;
   final GesturePreset landscapeGesturePreset;
   final PortraitAutoClearDelay portraitAutoClearDelay;
+
+  /// Optional custom portrait auto-clear delay in seconds.
+  /// When non-null, overrides [portraitAutoClearDelay]: `<= 0` means never hide.
+  final int? portraitAutoClearSeconds;
+
+  /// Whether playback automatically jumps to the saved position.
+  final bool autoResumeEnabled;
+
+  /// Whether to show a transient snackbar with a "从头播放" action after resuming.
+  final bool autoResumeShowToast;
+
+  /// Minimum video duration (in minutes) required to trigger auto-resume. `0` = any.
+  final int autoResumeMinDurationMinutes;
+
+  Duration? get effectivePortraitAutoClearDuration {
+    final custom = portraitAutoClearSeconds;
+    if (custom != null) {
+      return custom <= 0 ? null : Duration(seconds: custom);
+    }
+    return portraitAutoClearDelay.duration;
+  }
+
+  String get portraitAutoClearLabel {
+    final d = effectivePortraitAutoClearDuration;
+    return d == null ? '永不隐藏' : '${d.inSeconds} 秒';
+  }
   final double longPressSpeed;
   final EdgeSpeedBarStyle edgeSpeedBarStyle;
   final VideoFitMode portraitVideoFit;
@@ -554,6 +630,7 @@ class AppPreferences {
   final NetworkCacheStrategy networkCacheStrategy;
   final NetworkCacheRetention networkCacheRetention;
   final NetworkCacheMaxSize networkCacheMaxSize;
+  final NetworkThumbnailPolicy networkThumbnailPolicy;
   final FavoriteIconStyle favoriteIconStyle;
   final String? customFavoriteIconPath;
   final String tmdbApiKey;
@@ -562,6 +639,15 @@ class AppPreferences {
   final TagTaxonomy? tagTaxonomy;
   final LibraryBrowseMode localBrowseMode;
   final LibraryBrowseMode networkBrowseMode;
+
+  /// Persisted active library scope (`'local'` or `'network'`).
+  final String lastLibraryScope;
+
+  /// Persisted last opened folder path inside Local Library.
+  final String lastLocalFolderPath;
+
+  /// Persisted last opened folder path inside Network Library.
+  final String lastNetworkFolderPath;
   final NetworkFeedSettings networkFeedSettings;
   final List<String> hiddenFolderPaths;
   final List<String> appHiddenFolderKeys;
@@ -626,6 +712,11 @@ class AppPreferences {
     GesturePreset? portraitGesturePreset,
     GesturePreset? landscapeGesturePreset,
     PortraitAutoClearDelay? portraitAutoClearDelay,
+    int? portraitAutoClearSeconds,
+    bool clearPortraitAutoClearSeconds = false,
+    bool? autoResumeEnabled,
+    bool? autoResumeShowToast,
+    int? autoResumeMinDurationMinutes,
     double? longPressSpeed,
     EdgeSpeedBarStyle? edgeSpeedBarStyle,
     VideoFitMode? portraitVideoFit,
@@ -633,6 +724,7 @@ class AppPreferences {
     NetworkCacheStrategy? networkCacheStrategy,
     NetworkCacheRetention? networkCacheRetention,
     NetworkCacheMaxSize? networkCacheMaxSize,
+    NetworkThumbnailPolicy? networkThumbnailPolicy,
     FavoriteIconStyle? favoriteIconStyle,
     String? customFavoriteIconPath,
     bool clearCustomFavoriteIcon = false,
@@ -642,6 +734,9 @@ class AppPreferences {
     TagTaxonomy? tagTaxonomy,
     LibraryBrowseMode? localBrowseMode,
     LibraryBrowseMode? networkBrowseMode,
+    String? lastLibraryScope,
+    String? lastLocalFolderPath,
+    String? lastNetworkFolderPath,
     NetworkFeedSettings? networkFeedSettings,
     List<String>? hiddenFolderPaths,
     List<String>? appHiddenFolderKeys,
@@ -673,6 +768,13 @@ class AppPreferences {
           landscapeGesturePreset ?? this.landscapeGesturePreset,
       portraitAutoClearDelay:
           portraitAutoClearDelay ?? this.portraitAutoClearDelay,
+      portraitAutoClearSeconds: clearPortraitAutoClearSeconds
+          ? null
+          : (portraitAutoClearSeconds ?? this.portraitAutoClearSeconds),
+      autoResumeEnabled: autoResumeEnabled ?? this.autoResumeEnabled,
+      autoResumeShowToast: autoResumeShowToast ?? this.autoResumeShowToast,
+      autoResumeMinDurationMinutes:
+          autoResumeMinDurationMinutes ?? this.autoResumeMinDurationMinutes,
       longPressSpeed: longPressSpeed ?? this.longPressSpeed,
       edgeSpeedBarStyle: edgeSpeedBarStyle ?? this.edgeSpeedBarStyle,
       portraitVideoFit: portraitVideoFit ?? this.portraitVideoFit,
@@ -682,6 +784,8 @@ class AppPreferences {
       networkCacheRetention:
           networkCacheRetention ?? this.networkCacheRetention,
       networkCacheMaxSize: networkCacheMaxSize ?? this.networkCacheMaxSize,
+      networkThumbnailPolicy:
+          networkThumbnailPolicy ?? this.networkThumbnailPolicy,
       favoriteIconStyle: favoriteIconStyle ?? this.favoriteIconStyle,
       customFavoriteIconPath: clearCustomFavoriteIcon
           ? null
@@ -692,6 +796,10 @@ class AppPreferences {
       tagTaxonomy: tagTaxonomy ?? this.tagTaxonomy,
       localBrowseMode: localBrowseMode ?? this.localBrowseMode,
       networkBrowseMode: networkBrowseMode ?? this.networkBrowseMode,
+      lastLibraryScope: lastLibraryScope ?? this.lastLibraryScope,
+      lastLocalFolderPath: lastLocalFolderPath ?? this.lastLocalFolderPath,
+      lastNetworkFolderPath:
+          lastNetworkFolderPath ?? this.lastNetworkFolderPath,
       networkFeedSettings: networkFeedSettings ?? this.networkFeedSettings,
       hiddenFolderPaths: hiddenFolderPaths ?? this.hiddenFolderPaths,
       appHiddenFolderKeys: appHiddenFolderKeys ?? this.appHiddenFolderKeys,
@@ -736,6 +844,14 @@ Future<AppPreferences> loadPersistedAppPreferences(
     final savedLandscapeGesture = await vault.readAppPref('landscape_gesture');
     final savedAutoClearDelay =
         await vault.readAppPref('portrait_auto_clear_delay');
+    final savedAutoClearSeconds =
+        await vault.readAppPref('portrait_auto_clear_seconds');
+    final savedAutoResumeEnabled =
+        await vault.readAppPref('auto_resume_enabled');
+    final savedAutoResumeShowToast =
+        await vault.readAppPref('auto_resume_show_toast');
+    final savedAutoResumeMinMinutes =
+        await vault.readAppPref('auto_resume_min_duration_minutes');
     final savedLongPressSpeed = await vault.readAppPref('long_press_speed');
     final savedEdgeSpeedBarStyle =
         await vault.readAppPref('edge_speed_bar_style');
@@ -746,6 +862,8 @@ Future<AppPreferences> loadPersistedAppPreferences(
     final savedCacheRetention =
         await vault.readAppPref('network_cache_retention');
     final savedCacheMaxSize = await vault.readAppPref('network_cache_max_size');
+    final savedNetworkThumbPolicy =
+        await vault.readAppPref('network_thumbnail_policy');
     final savedFavStyle = await vault.readAppPref('favorite_icon_style');
     final savedCustomFavPath =
         await vault.readAppPref('custom_favorite_icon_path');
@@ -757,6 +875,12 @@ Future<AppPreferences> loadPersistedAppPreferences(
     final savedTaxonomyJson = await vault.readAppPref('tag_taxonomy_json');
     final savedLocalBrowse = await vault.readAppPref('local_browse_mode');
     final savedNetworkBrowse = await vault.readAppPref('network_browse_mode');
+    final savedLastLibraryScope =
+        await vault.readAppPref('last_library_scope');
+    final savedLastLocalFolderPath =
+        await vault.readAppPref('last_local_folder_path');
+    final savedLastNetworkFolderPath =
+        await vault.readAppPref('last_network_folder_path');
     final savedFeedSettings = await vault.readAppPref('network_feed_settings');
     final savedHiddenFolders = await vault.readAppPref('hidden_folder_paths');
     final savedAppHiddenFolders =
@@ -870,6 +994,20 @@ Future<AppPreferences> loadPersistedAppPreferences(
               .where((d) => d.name == savedAutoClearDelay)
               .firstOrNull ??
           prefs.portraitAutoClearDelay,
+      portraitAutoClearSeconds: savedAutoClearSeconds != null
+          ? int.tryParse(savedAutoClearSeconds)?.clamp(0, 600)
+          : prefs.portraitAutoClearSeconds,
+      autoResumeEnabled: savedAutoResumeEnabled != null
+          ? savedAutoResumeEnabled == 'true'
+          : prefs.autoResumeEnabled,
+      autoResumeShowToast: savedAutoResumeShowToast != null
+          ? savedAutoResumeShowToast == 'true'
+          : prefs.autoResumeShowToast,
+      autoResumeMinDurationMinutes: savedAutoResumeMinMinutes != null
+          ? (int.tryParse(savedAutoResumeMinMinutes) ??
+                  prefs.autoResumeMinDurationMinutes)
+              .clamp(0, 999)
+          : prefs.autoResumeMinDurationMinutes,
       longPressSpeed:
           (parsedLongPressSpeed != null && parsedLongPressSpeed >= 1.25)
               ? parsedLongPressSpeed
@@ -893,6 +1031,10 @@ Future<AppPreferences> loadPersistedAppPreferences(
               .where((e) => e.name == savedCacheMaxSize)
               .firstOrNull ??
           prefs.networkCacheMaxSize,
+      networkThumbnailPolicy: NetworkThumbnailPolicy.values
+              .where((e) => e.name == savedNetworkThumbPolicy)
+              .firstOrNull ??
+          prefs.networkThumbnailPolicy,
       iosDownloadSaveLocation: IosDownloadSaveLocation.values
               .where((e) => e.name == savedIosDownloadLocation)
               .firstOrNull ??
@@ -928,6 +1070,10 @@ Future<AppPreferences> loadPersistedAppPreferences(
               .where((e) => e.name == savedNetworkBrowse)
               .firstOrNull ??
           prefs.networkBrowseMode,
+      lastLibraryScope: savedLastLibraryScope == 'network' ? 'network' : 'local',
+      lastLocalFolderPath: savedLastLocalFolderPath ?? prefs.lastLocalFolderPath,
+      lastNetworkFolderPath:
+          savedLastNetworkFolderPath ?? prefs.lastNetworkFolderPath,
       networkFeedSettings:
           NetworkFeedSettings.fromJsonString(savedFeedSettings),
       hiddenFolderPaths: loadedHiddenFolders,
@@ -1042,8 +1188,46 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
   }
 
   void setPortraitAutoClearDelay(PortraitAutoClearDelay delay) {
-    state = state.copyWith(portraitAutoClearDelay: delay);
+    state = state.copyWith(
+      portraitAutoClearDelay: delay,
+      clearPortraitAutoClearSeconds: true,
+    );
     unawaited(_savePref('portrait_auto_clear_delay', delay.name));
+    unawaited(_savePref('portrait_auto_clear_seconds', ''));
+  }
+
+  void setPortraitAutoClearSeconds(int seconds) {
+    final clamped = seconds.clamp(0, 600);
+    final legacy = switch (clamped) {
+      0 => PortraitAutoClearDelay.never,
+      1 => PortraitAutoClearDelay.sec1,
+      3 => PortraitAutoClearDelay.sec3,
+      5 => PortraitAutoClearDelay.sec5,
+      10 => PortraitAutoClearDelay.sec10,
+      _ => PortraitAutoClearDelay.sec3,
+    };
+    state = state.copyWith(
+      portraitAutoClearDelay: legacy,
+      portraitAutoClearSeconds: clamped,
+    );
+    unawaited(_savePref('portrait_auto_clear_seconds', clamped.toString()));
+    unawaited(_savePref('portrait_auto_clear_delay', legacy.name));
+  }
+
+  void setAutoResumeEnabled(bool enabled) {
+    state = state.copyWith(autoResumeEnabled: enabled);
+    unawaited(_savePref('auto_resume_enabled', enabled.toString()));
+  }
+
+  void setAutoResumeShowToast(bool show) {
+    state = state.copyWith(autoResumeShowToast: show);
+    unawaited(_savePref('auto_resume_show_toast', show.toString()));
+  }
+
+  void setAutoResumeMinDurationMinutes(int minutes) {
+    final clamped = minutes.clamp(0, 999);
+    state = state.copyWith(autoResumeMinDurationMinutes: clamped);
+    unawaited(_savePref('auto_resume_min_duration_minutes', clamped.toString()));
   }
 
   void setLongPressSpeed(double speed) {
@@ -1079,6 +1263,11 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
   void setNetworkCacheMaxSize(NetworkCacheMaxSize maxSize) {
     state = state.copyWith(networkCacheMaxSize: maxSize);
     unawaited(_savePref('network_cache_max_size', maxSize.name));
+  }
+
+  void setNetworkThumbnailPolicy(NetworkThumbnailPolicy policy) {
+    state = state.copyWith(networkThumbnailPolicy: policy);
+    unawaited(_savePref('network_thumbnail_policy', policy.name));
   }
 
   void setIosDownloadSaveLocation(IosDownloadSaveLocation location) {
@@ -1133,6 +1322,22 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
     } else {
       state = state.copyWith(networkBrowseMode: mode);
       unawaited(_savePref('network_browse_mode', mode.name));
+    }
+  }
+
+  void setLastLibraryScope(String scope) {
+    final normalized = scope == 'network' ? 'network' : 'local';
+    state = state.copyWith(lastLibraryScope: normalized);
+    unawaited(_savePref('last_library_scope', normalized));
+  }
+
+  void setLastLibraryFolderPath(String scope, String path) {
+    if (scope == 'network') {
+      state = state.copyWith(lastNetworkFolderPath: path);
+      unawaited(_savePref('last_network_folder_path', path));
+    } else {
+      state = state.copyWith(lastLocalFolderPath: path);
+      unawaited(_savePref('last_local_folder_path', path));
     }
   }
 

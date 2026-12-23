@@ -32,6 +32,7 @@ class PlayerPoolController {
   final Map<int, VideoPlayerHandle> _slots = {};
   final List<VideoPlayerHandle> _recycled = [];
   final Map<int, Future<VideoPlayerHandle?>> _loads = {};
+  final Set<VideoPlayerHandle> _inFlightHandles = {};
   List<MediaItem> _items = const [];
   int _activeIndex = -1;
   int _playlistEpoch = 0;
@@ -197,6 +198,7 @@ class PlayerPoolController {
       return null;
     }
 
+    _inFlightHandles.add(handle);
     try {
       await handle.setVolume(autoPlay ? 100 : 0);
       await handle.open(
@@ -204,17 +206,24 @@ class PlayerPoolController {
         play: autoPlay,
         httpHeaders: resolved.headers,
       );
-      if (!autoPlay || index != _activeIndex) await handle.pause();
+      if (!autoPlay || index != _activeIndex || _disposed) {
+        await handle.pause();
+      }
     } catch (_) {
+      _inFlightHandles.remove(handle);
       await handle.dispose();
       rethrow;
+    } finally {
+      _inFlightHandles.remove(handle);
     }
     if (_disposed ||
         epoch != _playlistEpoch ||
         (index - _activeIndex).abs() > 1) {
-      await handle.pause();
-      await handle.stop();
+      await handle.setVolume(0).catchError((_) {});
+      await handle.pause().catchError((_) {});
+      await handle.stop().catchError((_) {});
       if (!_disposed) {
+        await handle.setRate(1.0).catchError((_) {});
         _recycled.add(handle);
       } else {
         await handle.dispose();
@@ -229,27 +238,42 @@ class PlayerPoolController {
     final handles = _slots.values.toList(growable: false);
     _slots.clear();
     _loads.clear();
-    for (final handle in handles) {
-      if (!handle.isDisposed) {
-        await handle.pause();
-        await handle.stop();
+    await Future.wait(
+      handles.where((h) => !h.isDisposed).map((handle) async {
+        await handle.setVolume(0).catchError((_) {});
+        await handle.pause().catchError((_) {});
+        await handle.setRate(1.0).catchError((_) {});
+        await handle.stop().catchError((_) {});
         _recycled.add(handle);
-      }
-    }
+      }),
+    );
   }
 
   /// Disposes every player handle in the pool while keeping controller reusable.
   Future<void> disposeAllHandles() async {
-    final all = <VideoPlayerHandle>[..._slots.values, ..._recycled];
+    final all = <VideoPlayerHandle>[
+      ..._slots.values,
+      ..._recycled,
+      ..._inFlightHandles,
+    ];
     _slots.clear();
     _recycled.clear();
+    _inFlightHandles.clear();
     _playlistEpoch++;
     _loads.clear();
-    for (final handle in all) {
-      if (!handle.isDisposed) {
-        await handle.dispose();
-      }
-    }
+    final active = all.where((h) => !h.isDisposed).toList(growable: false);
+    // Silence and pause every decoder concurrently first so no sibling slot
+    // keeps playing audio while waiting for sequential native disposal.
+    await Future.wait(
+      active.map((handle) async {
+        await handle.setVolume(0).catchError((_) {});
+        await handle.pause().catchError((_) {});
+        await handle.stop().catchError((_) {});
+      }),
+    );
+    await Future.wait(
+      active.map((handle) => handle.dispose().catchError((_) {})),
+    );
   }
 
   /// Permanently disposes this pool controller and all handles.

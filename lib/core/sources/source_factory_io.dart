@@ -1,3 +1,8 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show debugPrint;
+
 import '../models/media_item.dart';
 import '../models/source_config.dart';
 import '../privacy/credential_vault.dart';
@@ -67,6 +72,179 @@ class MediaSourceRegistry {
       return source.openByteSource(relativePath);
     }
     return null;
+  }
+
+  /// Quickly probes whether a network source endpoint is reachable over TCP.
+  /// Returns `null` when reachable (or not applicable to local sources), or a
+  /// concise, user-friendly Chinese message when unreachable.
+  Future<String?> checkSourceReachable(
+    SourceConfig config, {
+    Duration timeout = const Duration(seconds: 2),
+  }) async {
+    if (!config.type.isNetworkSource) return null;
+    final endpoint = _resolveTcpEndpoint(config);
+    if (endpoint == null) return null;
+    try {
+      final socket = await Socket.connect(
+        endpoint.host,
+        endpoint.port,
+        timeout: timeout,
+      );
+      socket.destroy();
+      return null;
+    } on SocketException {
+      return '无法连接到「${config.name}」（${endpoint.host}:${endpoint.port}），请检查网络或确认设备与服务器处于同一局域网';
+    } on TimeoutException {
+      return '连接「${config.name}」（${endpoint.host}:${endpoint.port}）超时，服务器可能已离线或当前网络不通';
+    } catch (_) {
+      return '无法连接到「${config.name}」，请检查网络设置后再试';
+    }
+  }
+
+  ({String host, int port})? _resolveTcpEndpoint(SourceConfig config) {
+    if (config.type == MediaSourceType.smb) {
+      final host = config.host.trim();
+      if (host.isEmpty) return null;
+      return (host: host, port: config.port > 0 ? config.port : 445);
+    }
+    final rawRoot = config.rootPath.trim();
+    if (rawRoot.startsWith('http://') || rawRoot.startsWith('https://')) {
+      final uri = Uri.tryParse(rawRoot);
+      if (uri == null || uri.host.isEmpty) return null;
+      final defaultPort = uri.isScheme('https') ? 443 : 80;
+      return (host: uri.host, port: uri.hasPort ? uri.port : defaultPort);
+    }
+    final host = config.host.trim();
+    if (host.isEmpty) return null;
+    final defaultPort = config.port == 443 ? 443 : 80;
+    return (host: host, port: config.port > 0 ? config.port : defaultPort);
+  }
+
+  /// Runs a lightweight TCP latency check followed by an optional throughput
+  /// sample (up to 8 MB or 3 seconds) using [sampleItem] when available.
+  Future<NetworkSpeedTestResult> testSourceSpeed(
+    SourceConfig config, {
+    MediaItem? sampleItem,
+  }) async {
+    if (!config.type.isNetworkSource) {
+      return const NetworkSpeedTestResult(
+        latencyMs: 0,
+        error: '本地目录无需网络测速',
+      );
+    }
+    final endpoint = _resolveTcpEndpoint(config);
+    if (endpoint == null) {
+      return const NetworkSpeedTestResult(
+        latencyMs: 0,
+        error: '未配置有效的主机地址',
+      );
+    }
+
+    final latencySw = Stopwatch()..start();
+    try {
+      final socket = await Socket.connect(
+        endpoint.host,
+        endpoint.port,
+        timeout: const Duration(seconds: 3),
+      );
+      latencySw.stop();
+      socket.destroy();
+    } on SocketException {
+      return NetworkSpeedTestResult(
+        latencyMs: 0,
+        error: '无法连接到 ${endpoint.host}:${endpoint.port}，请检查网络或防火墙设置',
+      );
+    } on TimeoutException {
+      return NetworkSpeedTestResult(
+        latencyMs: 0,
+        error: '连接 ${endpoint.host}:${endpoint.port} 超时，服务器可能离线',
+      );
+    } catch (e) {
+      return NetworkSpeedTestResult(
+        latencyMs: 0,
+        error: formatSmbErrorMessage(e),
+      );
+    }
+
+    final latencyMs = latencySw.elapsedMilliseconds;
+    if (sampleItem == null) {
+      return NetworkSpeedTestResult(latencyMs: latencyMs);
+    }
+
+    const maxSampleBytes = 12 * 1024 * 1024;
+    const maxSampleDuration = Duration(seconds: 3);
+    final dlSw = Stopwatch();
+    var sampledBytes = 0;
+
+    try {
+      if (config.type == MediaSourceType.smb) {
+        final source = await getOrCreate(config);
+        if (source is SmbMediaSource) {
+          final byteSource =
+              await source.openByteSource(sampleItem.relativePath);
+          if (byteSource != null) {
+            final len = await byteSource.getLength();
+            final targetEnd = len < maxSampleBytes ? len : maxSampleBytes;
+            if (targetEnd > 0) {
+              await for (final chunk in byteSource.openRange(0, targetEnd)) {
+                if (!dlSw.isRunning) dlSw.start();
+                sampledBytes += chunk.length;
+                if (sampledBytes >= maxSampleBytes ||
+                    dlSw.elapsed >= maxSampleDuration) {
+                  break;
+                }
+              }
+            }
+          }
+        }
+      } else {
+        final uri = Uri.tryParse(sampleItem.uri);
+        if (uri != null && (uri.isScheme('http') || uri.isScheme('https'))) {
+          final client = HttpClient()
+            ..connectionTimeout = const Duration(seconds: 3);
+          try {
+            final req = await client.getUrl(uri);
+            sampleItem.httpHeaders.forEach(req.headers.set);
+            req.headers.set(
+              HttpHeaders.rangeHeader,
+              'bytes=0-${maxSampleBytes - 1}',
+            );
+            final resp = await req.close().timeout(const Duration(seconds: 4));
+            await for (final chunk in resp) {
+              if (!dlSw.isRunning) dlSw.start();
+              sampledBytes += chunk.length;
+              if (sampledBytes >= maxSampleBytes ||
+                  dlSw.elapsed >= maxSampleDuration) {
+                break;
+              }
+            }
+          } finally {
+            client.close(force: true);
+          }
+        }
+      }
+    } catch (e, st) {
+      debugPrint('[SpeedTest] $config error: $e\n$st');
+      if (sampledBytes == 0) {
+        return NetworkSpeedTestResult(
+          latencyMs: latencyMs,
+          error: config.type == MediaSourceType.smb
+              ? formatSmbErrorMessage(e)
+              : '吞吐测速失败：$e',
+        );
+      }
+    }
+    dlSw.stop();
+    final elapsedMs = dlSw.elapsedMilliseconds;
+    final throughputMBps = (sampledBytes > 0 && elapsedMs > 0)
+        ? (sampledBytes / (1024 * 1024)) / (elapsedMs / 1000.0)
+        : null;
+    return NetworkSpeedTestResult(
+      latencyMs: latencyMs,
+      throughputMBps: throughputMBps,
+      sampledBytes: sampledBytes,
+      elapsedMs: elapsedMs,
+    );
   }
 
   /// Tests SMB connectivity and share accessibility; returns `null` on success

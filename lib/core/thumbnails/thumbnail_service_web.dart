@@ -14,6 +14,8 @@ class ThumbnailService {
   final int maxCacheBytes;
   final Duration interJobDelay;
 
+  void clearFailureCache() {}
+
   Future<String?> getCachedPath(String itemId) async => null;
 
   Future<String?> requestThumbnail(

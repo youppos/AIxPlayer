@@ -26,10 +26,67 @@ const String kSwipeTrashFolderName = '.swipe_trash';
 const String kDefaultDeviceMediaSourceId = 'local_device_media_default';
 const String kDefaultDeviceMediaRoot = 'mediastore://all';
 
+/// Result returned when running a quick latency + throughput speed test
+/// against a network [SourceConfig] (SMB / WebDAV / Remote Feed).
+class NetworkSpeedTestResult {
+  const NetworkSpeedTestResult({
+    required this.latencyMs,
+    this.throughputMBps,
+    this.sampledBytes = 0,
+    this.elapsedMs = 0,
+    this.error,
+  });
+
+  final int latencyMs;
+  final double? throughputMBps;
+  final int sampledBytes;
+  final int elapsedMs;
+  final String? error;
+
+  bool get ok => error == null;
+
+  String get qualityLabel {
+    final speed = throughputMBps;
+    if (speed == null || speed <= 0) return '仅完成延迟测试';
+    if (speed >= 20) return '极速（畅播 4K 原盘）';
+    if (speed >= 8) return '流畅（轻松 1080p / 4K）';
+    if (speed >= 2) return '良好（流畅 1080p）';
+    return '偏慢（高码率可能卡顿）';
+  }
+}
+
 /// Deterministic SHA-256 media ID derived from [sourceId] and [relativePath].
 String computeMediaId(String sourceId, String relativePath) {
   final normalized = relativePath.replaceAll('\\', '/');
   return sha256.convert(utf8.encode('$sourceId::$normalized')).toString();
+}
+
+/// Translates common raw SMB / `smb_connect` error messages into actionable
+/// Chinese diagnostics without hiding the underlying message when unknown.
+String formatSmbErrorMessage(Object error) {
+  final raw = error.toString().trim();
+  final lower = raw.toLowerCase();
+  if (lower.contains('network name is no longer available') ||
+      lower.contains('0xc00000c9')) {
+    return '共享会话已断开或共享名不可用。请确认共享名与文件管理器中看到的一致（勿含 /），并确保设备与 NAS 在同一局域网。';
+  }
+  if (lower.contains('network name cannot be found') ||
+      lower.contains('0xc00000cc')) {
+    return '找不到指定的共享名。请核对大小写及共享文件夹名称（勿把子目录填进共享名）。';
+  }
+  if (lower.contains('logon failure') ||
+      lower.contains('access is denied') ||
+      lower.contains('network access is denied') ||
+      lower.contains('account')) {
+    return '账号或密码校验失败；若连接的是使用手机号/微软账号登录的 Windows 电脑，请改用本地账户名。';
+  }
+  if (lower.contains('connection refused') ||
+      lower.contains('socketexception') ||
+      lower.contains('timed out') ||
+      lower.contains("can't connect to")) {
+    return '无法连接到服务器 445 端口。请检查 IP 地址、路由器 SMB 开关及防火墙设置。';
+  }
+  return raw;
 }
 
 /// Thrown when a trash / restore request was declined (e.g. the user dismissed

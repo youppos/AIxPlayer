@@ -496,10 +496,20 @@ class DriftMediaStatsRepository implements MediaStatsRepository {
     switch (sort) {
       case LibrarySort.newestAdded:
         return [(t) => OrderingTerm.desc(t.updatedAt)];
+      case LibrarySort.oldestAdded:
+        return [(t) => OrderingTerm.asc(t.updatedAt)];
       case LibrarySort.nameAsc:
         return [(t) => OrderingTerm.asc(t.title)];
+      case LibrarySort.nameDesc:
+        return [(t) => OrderingTerm.desc(t.title)];
       case LibrarySort.sizeDesc:
         return [(t) => OrderingTerm.desc(t.sizeBytes)];
+      case LibrarySort.sizeAsc:
+        return [(t) => OrderingTerm.asc(t.sizeBytes)];
+      case LibrarySort.durationDesc:
+        return [(t) => OrderingTerm.desc(t.durationMs)];
+      case LibrarySort.durationAsc:
+        return [(t) => OrderingTerm.asc(t.durationMs)];
       case LibrarySort.playCountAsc:
         return [
           (t) => OrderingTerm.asc(t.playCount),

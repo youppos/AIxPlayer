@@ -1,4 +1,7 @@
+import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -8,6 +11,23 @@ import '../../models/media_item.dart';
 import '../../models/source_config.dart';
 import '../media_source.dart';
 
+/// Snapshot reported periodically while scanning a large WebDAV library.
+class WebDavScanProgress {
+  const WebDavScanProgress({
+    required this.scannedDirs,
+    required this.discoveredVideos,
+    required this.skippedDirs,
+    required this.concurrency,
+    required this.currentDir,
+  });
+
+  final int scannedDirs;
+  final int discoveredVideos;
+  final int skippedDirs;
+  final int concurrency;
+  final String currentDir;
+}
+
 /// WebDAV media source supporting `PROPFIND` directory discovery and
 /// Basic-authenticated HTTP Range streaming.
 class WebDavMediaSource with SequentialBatchTrash implements MediaSource {
@@ -15,8 +35,11 @@ class WebDavMediaSource with SequentialBatchTrash implements MediaSource {
     this.config, {
     this.password = '',
     http.Client? httpClient,
-    this.maxDepth = 16,
-    this.maxItems = 20000,
+    this.maxDepth = 20,
+    this.maxItems = 50000,
+    this.initialConcurrency = 3,
+    this.minConcurrency = 1,
+    this.maxConcurrency = 8,
   }) : _http = httpClient ?? http.Client();
 
   @override
@@ -25,6 +48,9 @@ class WebDavMediaSource with SequentialBatchTrash implements MediaSource {
   final http.Client _http;
   final int maxDepth;
   final int maxItems;
+  final int initialConcurrency;
+  final int minConcurrency;
+  final int maxConcurrency;
 
   /// Non-fatal subdirectory scan errors encountered during the most recent
   /// [scanMedia] call (e.g. HTTP 403/404 or timeout on a nested folder).
@@ -91,33 +117,68 @@ class WebDavMediaSource with SequentialBatchTrash implements MediaSource {
 
   @override
   Future<List<MediaItem>> scanMedia() async {
+    return scanMediaWithProgress();
+  }
+
+  /// Scans the WebDAV tree using adaptive-concurrency BFS:
+  /// - Measures each `PROPFIND` response latency to scale concurrency up on
+  ///   fast LAN servers (`< 150ms` -> +1 up to [maxConcurrency]) and back off
+  ///   on slow or throttled responses (`> 800ms` / HTTP 429 / 502 / 503 / 504).
+  /// - Retries transient subdirectory errors once before skipping.
+  /// - Emits incremental batches via [onBatch] so large libraries persist
+  ///   progress even if cancelled early.
+  Future<List<MediaItem>> scanMediaWithProgress({
+    void Function(WebDavScanProgress progress)? onProgress,
+    Future<void> Function(List<MediaItem> batch)? onBatch,
+    bool Function()? isCancelled,
+    int batchSize = 200,
+  }) async {
     lastScanErrors.clear();
     final root = _buildRootUri();
     final results = <MediaItem>[];
-    final visited = <String>{};
-    await _walkDirectory(
-      dirUri: root,
-      rootUri: root,
-      depth: 0,
-      visited: visited,
-      out: results,
-    );
-    return results;
-  }
+    final pendingBatch = <MediaItem>[];
+    final visited = <String>{_normalizedDirKey(root)};
+    final queue = Queue<({Uri uri, int depth})>()..add((uri: root, depth: 0));
 
-  Future<void> _walkDirectory({
-    required Uri dirUri,
-    required Uri rootUri,
-    required int depth,
-    required Set<String> visited,
-    required List<MediaItem> out,
-  }) async {
-    if (depth > maxDepth || out.length >= maxItems) return;
-    final key = _normalizedDirKey(dirUri);
-    if (!visited.add(key)) return;
+    var scannedDirs = 0;
+    var activeWorkers = 0;
+    var targetConcurrency = initialConcurrency.clamp(minConcurrency, maxConcurrency);
+    var fastStreak = 0;
+    Object? rootError;
+    Future<void>? batchFlushChain;
 
-    late final http.Response resp;
-    try {
+    Future<void> flushBatch({bool force = false}) async {
+      if (onBatch == null || pendingBatch.isEmpty) return;
+      if (!force && pendingBatch.length < batchSize) return;
+      final chunk = List<MediaItem>.of(pendingBatch);
+      pendingBatch.clear();
+      final prev = batchFlushChain;
+      final next = () async {
+        if (prev != null) await prev;
+        await onBatch(chunk);
+      }();
+      batchFlushChain = next;
+      await next;
+    }
+
+    void adjustConcurrency({required int elapsedMs, required bool throttledOrSlow}) {
+      if (throttledOrSlow) {
+        fastStreak = 0;
+        targetConcurrency = math.max(minConcurrency, (targetConcurrency / 2).floor());
+        return;
+      }
+      if (elapsedMs < 150) {
+        fastStreak++;
+        if (fastStreak >= 3 && targetConcurrency < maxConcurrency) {
+          targetConcurrency++;
+          fastStreak = 0;
+        }
+      } else {
+        fastStreak = 0;
+      }
+    }
+
+    Future<http.Response> sendPropfind(Uri dirUri) async {
       final req = http.Request('PROPFIND', dirUri)
         ..headers.addAll({
           ..._authHeaders,
@@ -125,72 +186,109 @@ class WebDavMediaSource with SequentialBatchTrash implements MediaSource {
           'Content-Type': 'application/xml; charset=utf-8',
         })
         ..body = _propfindBody;
-      final streamed = await _http.send(req).timeout(const Duration(seconds: 15));
-      resp = await http.Response.fromStream(streamed);
-      if (resp.statusCode >= 400) {
-        throw StateError('WebDAV PROPFIND 失败 (HTTP ${resp.statusCode})');
-      }
-    } catch (e) {
-      if (depth == 0) rethrow;
-      final msg = 'WebDAV 跳过子目录 ${dirUri.path}: $e';
-      lastScanErrors.add(msg);
-      debugPrint(msg);
-      return;
+      final streamed = await _http.send(req).timeout(const Duration(seconds: 12));
+      return http.Response.fromStream(streamed);
     }
 
-    final List<WebDavEntry> entries;
-    try {
-      final body = utf8.decode(resp.bodyBytes, allowMalformed: true);
-      entries = parseWebDavPropfindXml(body, baseUri: dirUri);
-    } catch (e) {
-      if (depth == 0) rethrow;
-      final msg = 'WebDAV 解析子目录 XML 失败 ${dirUri.path}: $e';
-      lastScanErrors.add(msg);
-      debugPrint(msg);
-      return;
-    }
+    bool isTransientStatus(int code) =>
+        code == 429 || code == 502 || code == 503 || code == 504;
 
-    for (final entry in entries) {
-      if (out.length >= maxItems) break;
-      final entryPath = entry.uri.path;
-      if (_normalizeDirPath(entryPath) == _normalizeDirPath(dirUri.path)) {
-        continue;
-      }
-      if (entryPath.contains('/$kSwipeTrashFolderName')) continue;
+    Future<void> processDir(Uri dirUri, int depth) async {
+      http.Response? resp;
+      Object? lastErr;
+      var throttled = false;
+      final sw = Stopwatch()..start();
 
-      if (entry.isDirectory) {
-        final subUri = entry.uri.path.endsWith('/')
-            ? entry.uri
-            : entry.uri.replace(
-                pathSegments: [
-                  ...entry.uri.pathSegments.where((s) => s.isNotEmpty),
-                  '',
-                ],
-              );
+      for (var attempt = 0; attempt < 2; attempt++) {
+        if (isCancelled?.call() == true) return;
         try {
-          await _walkDirectory(
-            dirUri: subUri,
-            rootUri: rootUri,
-            depth: depth + 1,
-            visited: visited,
-            out: out,
-          );
+          final r = await sendPropfind(dirUri);
+          if (r.statusCode >= 400) {
+            throttled = isTransientStatus(r.statusCode);
+            lastErr = StateError('WebDAV PROPFIND 失败 (HTTP ${r.statusCode})');
+            if (throttled && attempt == 0) {
+              await Future<void>.delayed(const Duration(milliseconds: 300));
+              continue;
+            }
+            break;
+          }
+          resp = r;
+          break;
         } catch (e) {
-          final msg = 'WebDAV 跳过子目录 ${subUri.path}: $e';
-          lastScanErrors.add(msg);
-          debugPrint(msg);
+          throttled = true;
+          lastErr = e;
+          if (attempt == 0) {
+            await Future<void>.delayed(const Duration(milliseconds: 300));
+            continue;
+          }
         }
-        continue;
+      }
+      sw.stop();
+
+      if (resp == null) {
+        adjustConcurrency(elapsedMs: sw.elapsedMilliseconds, throttledOrSlow: true);
+        if (depth == 0) {
+          rootError = lastErr ?? StateError('WebDAV 根目录扫描失败');
+          return;
+        }
+        final msg = 'WebDAV 跳过子目录 ${dirUri.path}: $lastErr';
+        lastScanErrors.add(msg);
+        debugPrint(msg);
+        return;
       }
 
-      final ext = p.extension(entry.uri.path).toLowerCase();
-      if (!kSupportedVideoExtensions.contains(ext)) continue;
+      adjustConcurrency(
+        elapsedMs: sw.elapsedMilliseconds,
+        throttledOrSlow: throttled || sw.elapsedMilliseconds > 800,
+      );
 
-      final rel = _relativePathFrom(rootUri.path, entry.uri.path);
-      final title =
-          _safeDecodeComponent(p.basenameWithoutExtension(entry.uri.path));
-      out.add(
-        MediaItem(
+      final List<WebDavEntry> entries;
+      try {
+        final body = utf8.decode(resp.bodyBytes, allowMalformed: true);
+        entries = parseWebDavPropfindXml(body, baseUri: dirUri);
+      } catch (e) {
+        if (depth == 0) {
+          rootError = e;
+          return;
+        }
+        final msg = 'WebDAV 解析子目录 XML 失败 ${dirUri.path}: $e';
+        lastScanErrors.add(msg);
+        debugPrint(msg);
+        return;
+      }
+
+      scannedDirs++;
+      for (final entry in entries) {
+        if (results.length >= maxItems || isCancelled?.call() == true) break;
+        final entryPath = entry.uri.path;
+        if (_normalizeDirPath(entryPath) == _normalizeDirPath(dirUri.path)) {
+          continue;
+        }
+        if (entryPath.contains('/$kSwipeTrashFolderName')) continue;
+
+        if (entry.isDirectory) {
+          if (depth + 1 > maxDepth) continue;
+          final subUri = entry.uri.path.endsWith('/')
+              ? entry.uri
+              : entry.uri.replace(
+                  pathSegments: [
+                    ...entry.uri.pathSegments.where((s) => s.isNotEmpty),
+                    '',
+                  ],
+                );
+          if (visited.add(_normalizedDirKey(subUri))) {
+            queue.add((uri: subUri, depth: depth + 1));
+          }
+          continue;
+        }
+
+        final ext = p.extension(entry.uri.path).toLowerCase();
+        if (!kSupportedVideoExtensions.contains(ext)) continue;
+
+        final rel = _relativePathFrom(root.path, entry.uri.path);
+        final title =
+            _safeDecodeComponent(p.basenameWithoutExtension(entry.uri.path));
+        final item = MediaItem(
           id: computeMediaId(config.id, rel),
           sourceId: config.id,
           sourceType: MediaSourceType.webdav,
@@ -200,9 +298,53 @@ class WebDavMediaSource with SequentialBatchTrash implements MediaSource {
           sizeBytes: entry.sizeBytes,
           headersJson: jsonEncode(_authHeaders),
           updatedAt: DateTime.now(),
+        );
+        results.add(item);
+        pendingBatch.add(item);
+      }
+
+      onProgress?.call(
+        WebDavScanProgress(
+          scannedDirs: scannedDirs,
+          discoveredVideos: results.length,
+          skippedDirs: lastScanErrors.length,
+          concurrency: targetConcurrency,
+          currentDir: _safeDecodeComponent(dirUri.path),
         ),
       );
+      await flushBatch();
     }
+
+    final running = <Future<void>>{};
+    while (true) {
+      if (isCancelled?.call() == true || results.length >= maxItems || rootError != null) {
+        break;
+      }
+      while (queue.isNotEmpty &&
+          activeWorkers < targetConcurrency &&
+          results.length < maxItems &&
+          isCancelled?.call() != true) {
+        final next = queue.removeFirst();
+        activeWorkers++;
+        late final Future<void> task;
+        task = processDir(next.uri, next.depth).whenComplete(() {
+          activeWorkers--;
+          running.remove(task);
+        });
+        running.add(task);
+      }
+      if (running.isEmpty) break;
+      await Future.any(running);
+    }
+
+    if (running.isNotEmpty) {
+      await Future.wait(running);
+    }
+    await flushBatch(force: true);
+    if (rootError != null) {
+      throw rootError!;
+    }
+    return results;
   }
 
   @override

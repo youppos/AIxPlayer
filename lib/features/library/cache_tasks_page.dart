@@ -34,9 +34,14 @@ class _CacheTasksPageState extends ConsumerState<CacheTasksPage>
   void initState() {
     super.initState();
     final tasks = ref.read(networkVideoCacheProvider).tasksNotifier.value;
+    final hasActiveDownloads = tasks.any((t) => t.isLocalDownload && t.isActive);
+    final hasActiveCaches = tasks.any((t) => !t.isLocalDownload && t.isActive);
     final hasDownloads = tasks.any((t) => t.isLocalDownload);
     final hasCaches = tasks.any((t) => !t.isLocalDownload);
-    final initialIndex = (!hasDownloads && hasCaches) ? 1 : 0;
+    final initialIndex = (!hasActiveDownloads && hasActiveCaches) ||
+            (!hasDownloads && hasCaches)
+        ? 1
+        : 0;
     _tabController = TabController(
       length: 2,
       vsync: this,
@@ -140,6 +145,9 @@ class _CacheTasksPageState extends ConsumerState<CacheTasksPage>
             .where((t) => !t.isLocalDownload)
             .toList(growable: false);
         final tasks = isDownloadTab ? downloadTasks : cacheTasks;
+        final downloadActiveCount =
+            downloadTasks.where((t) => t.isActive).length;
+        final cacheActiveCount = cacheTasks.where((t) => t.isActive).length;
         final activeCount = tasks.where((t) => t.isActive).length;
         final completedCount =
             tasks.where((t) => t.status == CacheTaskStatus.completed).length;
@@ -176,8 +184,16 @@ class _CacheTasksPageState extends ConsumerState<CacheTasksPage>
                   TabBar(
                     controller: _tabController,
                     tabs: [
-                      Tab(text: '下载 (${downloadTasks.length})'),
-                      Tab(text: '缓存 (${cacheTasks.length})'),
+                      Tab(
+                        text: downloadActiveCount > 0
+                            ? '下载 (${downloadTasks.length}) · $downloadActiveCount 进行中'
+                            : '下载 (${downloadTasks.length})',
+                      ),
+                      Tab(
+                        text: cacheActiveCount > 0
+                            ? '缓存 (${cacheTasks.length}) · $cacheActiveCount 进行中'
+                            : '缓存 (${cacheTasks.length})',
+                      ),
                     ],
                   ),
                   Padding(

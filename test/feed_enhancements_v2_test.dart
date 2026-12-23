@@ -619,8 +619,12 @@ void main() {
         ['feed_keep'],
       );
 
-      // Tap back button -> pops directly back to Library host
-      await tester.tap(find.byKey(const Key('standalone_player_back_button')));
+      // On Android, the redundant top-left back button is hidden; system back pops.
+      expect(
+        find.byKey(const Key('standalone_player_back_button')),
+        findsNothing,
+      );
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
 
       expect(find.text('PlayInLibrary'), findsOneWidget);

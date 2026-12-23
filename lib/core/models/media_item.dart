@@ -21,8 +21,13 @@ extension MediaSourceTypeX on MediaSourceType {
 /// Sorting options for the media library waterfall view.
 enum LibrarySort {
   newestAdded,
+  oldestAdded,
   nameAsc,
+  nameDesc,
   sizeDesc,
+  sizeAsc,
+  durationDesc,
+  durationAsc,
   playCountAsc,
   playCountDesc,
   lastPlayedDesc,

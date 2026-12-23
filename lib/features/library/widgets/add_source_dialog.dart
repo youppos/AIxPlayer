@@ -95,7 +95,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
         _testStatus = '连接成功，共享目录可访问';
       } else {
         _testSuccess = false;
-        _testStatus = '连接失败：$error';
+        _testStatus = '连接失败：${formatSmbErrorMessage(error)}';
       }
     });
   }
@@ -509,6 +509,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                   decoration: const InputDecoration(
                     labelText: '共享名 (Share Name) *',
                     hintText: 'movies',
+                    helperText: '填文件管理器里看到的共享文件夹名，勿含 /',
                     border: OutlineInputBorder(),
                   ),
                 ),

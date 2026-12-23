@@ -20,6 +20,7 @@ import 'favorite_icon_settings_page.dart';
 import 'gesture_settings_page.dart';
 import 'network_cache_settings_page.dart';
 import 'network_feed_settings_page.dart';
+import 'playback_display_settings_page.dart';
 import 'video_fit_settings_page.dart';
 import 'viewing_stats_page.dart';
 
@@ -143,7 +144,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     setState(() {
       _testingLlm = true;
-      _llmStatus = '正在测试局域网接口连通性...';
+      _llmStatus = '正在测试接口连通性...';
     });
     final (ok, msg) = await ref.read(localLlmClientProvider).testConnection(config);
     if (!mounted) return;
@@ -368,6 +369,128 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
+  Future<void> _showAiProtocolHelpSheet(BuildContext context) async {
+    final tokens = AppThemeTokens.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetCtx) {
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            12,
+            20,
+            24 + MediaQuery.paddingOf(sheetCtx).bottom,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: tokens.hairlineSeparator,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      '支持的协议与模型说明',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => Navigator.of(sheetCtx).pop(),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '1. 接口协议',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '使用标准 OpenAI 兼容 Chat Completions 协议：\n'
+                '• 测试连通性：GET <Base URL>/models\n'
+                '• 识片/搜片/推荐：POST <Base URL>/chat/completions\n'
+                '• 认证方式：Authorization: Bearer <API Key>（本地服务可留空）',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: tokens.mutedText,
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                '2. 模型要求（重要）',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'AI 识片通过 image_url（data:image/jpeg;base64,...）提交关键帧，'
+                '因此必须填写支持图片识别（Vision / 多模态）的模型；'
+                '纯文本模型仅可用于语义搜片与推荐，无法识别视频画面。',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: tokens.mutedText,
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                '3. 常见 Base URL 示例',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '• Ollama（本地/局域网）：http://192.168.1.100:11434/v1\n'
+                '  常用视觉模型：qwen2.5-vl:7b、gemma3\n'
+                '• LM Studio：http://192.168.1.100:1234/v1\n'
+                '• Google AI Studio（Gemini 兼容端点）：\n'
+                '  https://generativelanguage.googleapis.com/v1beta/openai\n'
+                '• 其他兼容服务（vLLM、OpenAI、OpenRouter、硅基流动、通义千问兼容模式等）：'
+                '填写以 /v1 结尾的 Base URL、对应 API Key 及视觉模型名称。',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: tokens.mutedText,
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                '4. 隐私说明',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '仅在你主动触发 AI 识片、搜片或推荐时，才会向你填写的接口发送抽帧画面或元数据；'
+                '使用局域网地址时数据不会上传公网。',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: tokens.mutedText,
+                  height: 1.5,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final prefs = ref.watch(appPreferencesProvider);
@@ -380,7 +503,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     return Scaffold(
       appBar: AppBar(title: Text(l10n.settingsTitle)),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          4,
+          16,
+          28 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
           // 1. Appearance & Language (iOS Inset Grouped Style)
           _SettingsSectionHeader(l10n.sectionAppearanceLanguage),
@@ -711,6 +839,64 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             const SizedBox(height: 2),
                             Text(
                               '竖屏 ${_gestureLabel(prefs.portraitGesturePreset)} · 全屏 ${_gestureLabel(prefs.landscapeGesturePreset)}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: tokens.mutedText,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: tokens.mutedText,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Divider(
+                height: 1,
+                indent: 48,
+                color: tokens.hairlineSeparator,
+              ),
+              InkWell(
+                key: const Key('settings_playback_display_entry'),
+                borderRadius: BorderRadius.circular(14),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const PlaybackDisplaySettingsPage(),
+                    ),
+                  );
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.display_settings_outlined,
+                        size: 20,
+                        color: tokens.mutedText,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              '播放与显示设置',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '清屏 ${prefs.portraitAutoClearLabel} · ${prefs.autoResumeEnabled ? (prefs.autoResumeMinDurationMinutes > 0 ? '续播 ≥${prefs.autoResumeMinDurationMinutes} 分钟' : '续播 不限时长') : '已关闭续播'}',
                               style: TextStyle(
                                 fontSize: 12,
                                 color: tokens.mutedText,
@@ -1102,6 +1288,31 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    ListTile(
+                      key: const Key('settings_ai_protocol_help_entry'),
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      leading: Icon(
+                        Icons.help_outline_rounded,
+                        size: 19,
+                        color: tokens.mutedText,
+                      ),
+                      title: const Text(
+                        '支持的协议与模型说明',
+                        style: TextStyle(fontSize: 13.5),
+                      ),
+                      subtitle: Text(
+                        '查看 OpenAI 兼容协议、视觉模型要求与常用 Base URL 示例',
+                        style: TextStyle(fontSize: 11.5, color: tokens.mutedText),
+                      ),
+                      trailing: Icon(
+                        Icons.chevron_right_rounded,
+                        size: 19,
+                        color: tokens.mutedText,
+                      ),
+                      onTap: () => _showAiProtocolHelpSheet(context),
+                    ),
+                    Divider(height: 12, color: tokens.hairlineSeparator),
                     Text(
                       l10n.aiSubtitle,
                       style: TextStyle(

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -17,23 +18,28 @@ typedef ThumbnailUriResolver = Future<Uri?> Function(MediaItem item);
 /// Hybrid single-worker LIFO lazy thumbnail extraction service with `.nomedia`
 /// gallery isolation and a 500 MB LRU disk cache cap.
 ///
-/// - Local Android videos fast-path through native hardware `ThumbnailUtils` /
-///   `MediaMetadataRetriever` (~10–30 ms per frame).
-/// - SMB/NAS or unsupported formats fall back to a single `media_kit` keyframe
-///   capture worker with inter-job throttling so Wi-Fi streaming stays smooth.
+/// - Local Android/iOS videos fast-path through native hardware
+///   `ThumbnailUtils` / `MediaMetadataRetriever` (~10–30 ms per frame).
+/// - SMB/NAS, WebDAV, or unsupported formats fall back to a single `media_kit`
+///   keyframe capture worker that passes `item.httpHeaders`, waits for the
+///   first decoded video frame (up to [frameReadyTimeout]), retries once on
+///   transient failures, and logs concise failure reasons for debugging.
 class ThumbnailService {
   ThumbnailService({
     required this.engine,
     this.maxCacheBytes = 500 * 1024 * 1024,
     this.interJobDelay = const Duration(milliseconds: 250),
+    this.frameReadyTimeout = const Duration(seconds: 5),
   });
 
   final VideoEngine engine;
   final int maxCacheBytes;
   final Duration interJobDelay;
+  final Duration frameReadyTimeout;
 
   final ListQueue<_ThumbJob> _queue = ListQueue<_ThumbJob>();
   final Map<String, _ThumbJob> _pendingById = {};
+  final Set<String> _failedIds = <String>{};
   Directory? _cacheDir;
   VideoPlayerHandle? _workerPlayer;
   bool _processing = false;
@@ -58,6 +64,12 @@ class ThumbnailService {
     return sha256.convert(utf8.encode(itemId)).toString();
   }
 
+  /// Clears in-memory failure marks so the next request retries previously
+  /// failed items (e.g., after reconnecting to a NAS or manual refresh).
+  void clearFailureCache() {
+    _failedIds.clear();
+  }
+
   /// Returns cached thumbnail file path immediately if present on disk.
   Future<String?> getCachedPath(String itemId) async {
     final dir = await _ensureCacheDir();
@@ -77,6 +89,7 @@ class ThumbnailService {
     if (_disposed) return null;
     final cached = await getCachedPath(item.id);
     if (cached != null) return cached;
+    if (_failedIds.contains(item.id)) return null;
 
     final existing = _pendingById[item.id];
     if (existing != null) {
@@ -118,7 +131,22 @@ class ThumbnailService {
         _pendingById.remove(job.item.id);
         _activeJob = job;
         try {
-          final resultPath = await _extractSingle(job, dir);
+          String? resultPath;
+          for (var attempt = 0; attempt < 2; attempt++) {
+            if (_disposed || job.deleted) break;
+            try {
+              resultPath = await _extractSingle(job, dir);
+              if (resultPath != null) break;
+            } catch (e) {
+              debugPrint(
+                '[Thumb] attempt ${attempt + 1} failed for "${job.item.title}": $e',
+              );
+              await _workerPlayer?.stop().catchError((_) {});
+            }
+            if (attempt == 0 && !_disposed && !job.deleted) {
+              await Future<void>.delayed(const Duration(milliseconds: 200));
+            }
+          }
           if (job.deleted) {
             if (resultPath != null) {
               try {
@@ -128,13 +156,18 @@ class ThumbnailService {
             if (!job.completer.isCompleted) job.completer.complete(null);
             continue;
           }
+          if (resultPath == null) {
+            _failedIds.add(job.item.id);
+          } else {
+            _failedIds.remove(job.item.id);
+            await _enforceLruLimit(dir);
+          }
           if (!job.completer.isCompleted) {
             job.completer.complete(resultPath);
           }
-          if (resultPath != null) {
-            await _enforceLruLimit(dir);
-          }
-        } catch (_) {
+        } catch (e) {
+          debugPrint('[Thumb] unexpected error for "${job.item.title}": $e');
+          _failedIds.add(job.item.id);
           if (!job.completer.isCompleted) {
             job.completer.complete(null);
           }
@@ -150,6 +183,35 @@ class ThumbnailService {
       }
     } finally {
       _processing = false;
+    }
+  }
+
+  Future<void> _waitForFirstFrame(
+    VideoPlayerHandle player,
+    Duration timeout,
+  ) async {
+    if (player.videoWidth > 0 && player.videoHeight > 0) return;
+    final ready = Completer<void>();
+    StreamSubscription<({int width, int height})>? sizeSub;
+    StreamSubscription<Duration>? durSub;
+    try {
+      sizeSub = player.videoSizeStream.listen((size) {
+        if (!ready.isCompleted && size.width > 0 && size.height > 0) {
+          ready.complete();
+        }
+      });
+      durSub = player.durationStream.listen((dur) {
+        if (!ready.isCompleted &&
+            dur > Duration.zero &&
+            player.videoWidth > 0 &&
+            player.videoHeight > 0) {
+          ready.complete();
+        }
+      });
+      await ready.future.timeout(timeout, onTimeout: () {});
+    } finally {
+      await sizeSub?.cancel();
+      await durSub?.cancel();
     }
   }
 
@@ -172,25 +234,54 @@ class ThumbnailService {
 
     _workerPlayer ??= await engine.createPlayer();
     final player = _workerPlayer!;
-    await player.setVolume(0);
-    await player.open(uri, play: true);
+    try {
+      await player.setVolume(0);
+      await player.open(
+        uri,
+        play: true,
+        httpHeaders: job.item.httpHeaders,
+      );
 
-    await Future<void>.delayed(const Duration(milliseconds: 450));
-    final duration = player.currentDuration;
-    if (duration > Duration.zero) {
-      final targetMs = (duration.inMilliseconds * 0.1).round().clamp(500, 3000);
-      await player.seek(Duration(milliseconds: targetMs));
-      await Future<void>.delayed(const Duration(milliseconds: 250));
+      final isLocalFile = uri.isScheme('file') ||
+          job.item.sourceType == MediaSourceType.local;
+      await _waitForFirstFrame(
+        player,
+        isLocalFile ? const Duration(seconds: 2) : frameReadyTimeout,
+      );
+      if (_disposed || job.deleted) return null;
+
+      // Give the decoder a tiny settle window before seeking/screenshotting.
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      final duration = player.currentDuration;
+      Uint8List? bytes;
+      if (duration >= const Duration(seconds: 3)) {
+        final targetMs = (duration.inMilliseconds * 0.1).round().clamp(500, 3000);
+        await player.seek(Duration(milliseconds: targetMs));
+        await Future<void>.delayed(const Duration(milliseconds: 280));
+        await player.pause();
+        bytes = await player.screenshot();
+      } else {
+        await player.pause();
+      }
+
+      if (bytes == null || bytes.isEmpty) {
+        // Fallback: retry capturing the current frame directly without extra seek.
+        bytes = await player.screenshot();
+      }
+      if (bytes == null || bytes.isEmpty) {
+        debugPrint(
+          '[Thumb] empty screenshot for "${job.item.title}" '
+          '(size=${player.videoWidth}x${player.videoHeight}, dur=${duration.inMilliseconds}ms)',
+        );
+        return null;
+      }
+
+      final outFile = File(outPath);
+      await outFile.writeAsBytes(bytes, flush: true);
+      return outFile.path;
+    } finally {
+      await player.stop().catchError((_) {});
     }
-    await player.pause();
-
-    final bytes = await player.screenshot();
-    await player.stop();
-    if (bytes == null || bytes.isEmpty) return null;
-
-    final outFile = File(outPath);
-    await outFile.writeAsBytes(bytes, flush: true);
-    return outFile.path;
   }
 
   Future<void> _enforceLruLimit(Directory dir) async {
@@ -232,6 +323,7 @@ class ThumbnailService {
   /// Deletes the cached thumbnail JPEG for [itemId] and cancels any pending job.
   Future<void> deleteThumbnail(String itemId) async {
     if (_activeJob?.item.id == itemId) _activeJob!.deleted = true;
+    _failedIds.remove(itemId);
     cancelPending(itemId);
     final dir = await _ensureCacheDir();
     final file = File(p.join(dir.path, '${_cacheKey(itemId)}.jpg'));
@@ -247,6 +339,7 @@ class ThumbnailService {
     if (itemIds.isEmpty) return;
     for (final itemId in itemIds) {
       if (_activeJob?.item.id == itemId) _activeJob!.deleted = true;
+      _failedIds.remove(itemId);
       cancelPending(itemId);
     }
     final dir = await _ensureCacheDir();
@@ -262,6 +355,7 @@ class ThumbnailService {
 
   /// Clears all cached thumbnails while keeping `.nomedia` intact.
   Future<void> clearCache() async {
+    _failedIds.clear();
     final dir = await _ensureCacheDir();
     await for (final entity in dir.list(followLinks: false)) {
       if (entity is File && p.basename(entity.path) != '.nomedia') {
@@ -281,6 +375,7 @@ class ThumbnailService {
       }
     }
     _pendingById.clear();
+    _failedIds.clear();
     await _workerPlayer?.dispose();
     _workerPlayer = null;
   }

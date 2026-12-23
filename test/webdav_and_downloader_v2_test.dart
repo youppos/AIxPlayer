@@ -67,7 +67,7 @@ Uint8List _seqIv(int seq) {
 
 void main() {
   group('WebDavMediaSource deep directory scan (#11)', () {
-    test('defaults maxDepth to 16 and maxItems to 20000', () {
+    test('defaults maxDepth to 20 and maxItems to 50000', () {
       final source = WebDavMediaSource(
         const SourceConfig(
           id: 'wd_defaults',
@@ -76,8 +76,8 @@ void main() {
           rootPath: 'https://dav.test/root/',
         ),
       );
-      expect(source.maxDepth, 16);
-      expect(source.maxItems, 20000);
+      expect(source.maxDepth, 20);
+      expect(source.maxItems, 50000);
     });
 
     test('scans 6-level nested directories, skips forbidden subdirs, and prevents cycles', () async {

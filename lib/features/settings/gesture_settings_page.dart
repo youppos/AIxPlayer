@@ -29,43 +29,6 @@ class GestureSettingsPage extends ConsumerWidget {
             onSelect: notifier.setPortraitGesturePreset,
           ),
           const SizedBox(height: 20),
-          _SectionLabel(
-            label: '竖屏自动清屏（经典刷片模式）',
-            color: tokens.mutedText,
-          ),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: tokens.cardBackground,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: tokens.hairlineSeparator, width: 0.7),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '经典模式下播放视频无操作达到设定时长后自动隐藏浮层与底部栏，轻点屏幕可唤醒',
-                  style: TextStyle(fontSize: 13),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: PortraitAutoClearDelay.values.map((delay) {
-                    final active = prefs.portraitAutoClearDelay == delay;
-                    return ChoiceChip(
-                      key: Key('gesture_auto_clear_${delay.name}'),
-                      label: Text(delay.label),
-                      selected: active,
-                      onSelected: (_) =>
-                          notifier.setPortraitAutoClearDelay(delay),
-                    );
-                  }).toList(growable: false),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 20),
           _SectionLabel(label: '全屏横屏模式', color: tokens.mutedText),
           _PresetCard(
             tokens: tokens,

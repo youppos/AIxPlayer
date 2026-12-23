@@ -20,6 +20,7 @@ import '../../core/sources/local_file_probe.dart';
 import '../../core/sources/media_source.dart';
 import '../../core/sources/source_factory.dart';
 import '../../core/sources/system_cast_bridge.dart';
+import '../../core/storage/media_stats_repository.dart';
 import '../../core/ui/ios_download_destination_dialog.dart';
 import '../../core/ui/quick_snackbar.dart';
 import 'feed_controller.dart';
@@ -94,7 +95,13 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   bool _cacheTriggeredForItem = false;
   bool _isTrackingBuffering = false;
   Duration _lastCacheTickPosition = Duration.zero;
+  int _lastSavedPositionMs = -1;
+  bool _autoResumeCheckedForItem = false;
+  String? _resumeTipText;
+  Timer? _resumeTipTimer;
   Timer? _viewTickTimer;
+  late final MediaStatsRepository _statsRepo;
+  bool _disposing = false;
   Timer? _autoClearTimer;
   bool _wasPlayingForAutoClear = false;
   StreamSubscription<bool>? _completedSub;
@@ -116,6 +123,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   @override
   void initState() {
     super.initState();
+    _statsRepo = ref.read(mediaStatsRepositoryProvider);
     final initialIndex = ref.read(feedControllerProvider).currentIndex;
     _pageController = PageController(initialPage: initialIndex);
     _pool = PlayerPoolController(
@@ -128,7 +136,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
         .read(mediaSourceRegistryProvider)
         .streamSpeedBytesPerSecond
         .listen((bps) {
-      if (mounted && bps != _streamSpeedBps) {
+      if (!_disposing && mounted && bps != _streamSpeedBps) {
         setState(() => _streamSpeedBps = bps);
       }
     });
@@ -192,6 +200,30 @@ class _FeedPageState extends ConsumerState<FeedPage> {
 
   @override
   void dispose() {
+    _disposing = true;
+    try {
+      final trackedId = _trackedItemId;
+      final activeHandle = _pool.handleAt(_pool.activeIndex);
+      if (trackedId != null && activeHandle != null) {
+        final posMs = activeHandle.currentPosition.inMilliseconds;
+        final durMs = activeHandle.currentDuration.inMilliseconds;
+        final normalizedPosMs =
+            (durMs > 0 && posMs >= durMs - 5000) ? 0 : posMs;
+        if (normalizedPosMs >= 5000 && _lastSavedPositionMs != normalizedPosMs) {
+          _lastSavedPositionMs = normalizedPosMs;
+          final rate = durMs > 0 ? (normalizedPosMs / durMs).clamp(0.0, 1.0) : 0.0;
+          unawaited(
+            _statsRepo.recordPlayback(
+              itemId: trackedId,
+              positionMs: normalizedPosMs,
+              completionRate: rate,
+              incrementPlayCount: false,
+            ),
+          );
+        }
+      }
+    } catch (_) {}
+    _resumeTipTimer?.cancel();
     _viewTickTimer?.cancel();
     _autoClearTimer?.cancel();
     unawaited(_completedSub?.cancel());
@@ -228,7 +260,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     }
     final prefs = ref.read(appPreferencesProvider);
     if (prefs.portraitGesturePreset != GesturePreset.classicSwipe) return;
-    final delay = prefs.portraitAutoClearDelay.duration;
+    final delay = prefs.effectivePortraitAutoClearDuration;
     if (delay == null) return;
     _autoClearTimer = Timer(delay, () {
       if (!mounted ||
@@ -546,6 +578,79 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     );
   }
 
+  void _persistCurrentPositionNow({bool forceZero = false}) {
+    final trackedId = _trackedItemId;
+    if (trackedId == null) return;
+    final state = ref.read(feedControllerProvider);
+    final activeHandle = _pool.handleAt(state.currentIndex);
+    if (activeHandle == null && !forceZero) return;
+    final posMs = forceZero ? 0 : activeHandle!.currentPosition.inMilliseconds;
+    final durMs = activeHandle == null
+        ? 0
+        : (activeHandle.currentDuration > Duration.zero
+            ? activeHandle.currentDuration.inMilliseconds
+            : (state.currentItem?.durationMs ?? 0));
+    final normalizedPosMs =
+        (!forceZero && durMs > 0 && posMs >= durMs - 5000) ? 0 : posMs;
+    if (!forceZero && normalizedPosMs < 5000) return;
+    if (_lastSavedPositionMs == normalizedPosMs) return;
+    _lastSavedPositionMs = normalizedPosMs;
+    final rate = durMs > 0 ? (normalizedPosMs / durMs).clamp(0.0, 1.0) : 0.0;
+    unawaited(
+      _statsRepo.recordPlayback(
+        itemId: trackedId,
+        positionMs: normalizedPosMs,
+        completionRate: rate,
+        incrementPlayCount: false,
+      ),
+    );
+  }
+
+  String _formatResumeTimestamp(int positionMs) {
+    final totalSec = (positionMs / 1000).floor();
+    final h = totalSec ~/ 3600;
+    final m = (totalSec % 3600) ~/ 60;
+    final s = totalSec % 60;
+    if (h > 0) {
+      return '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+    }
+    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  }
+
+  void _maybeAutoResume(
+    MediaItem item,
+    VideoPlayerHandle handle,
+    Duration dur,
+  ) {
+    if (_autoResumeCheckedForItem) return;
+    final durMs = dur.inMilliseconds;
+    if (durMs <= 0) return;
+    _autoResumeCheckedForItem = true;
+    final prefs = ref.read(appPreferencesProvider);
+    if (!shouldAutoResumePlayback(
+      enabled: prefs.autoResumeEnabled,
+      minDurationMinutes: prefs.autoResumeMinDurationMinutes,
+      lastPositionMs: item.lastPositionMs,
+      totalDurationMs: durMs,
+    )) {
+      return;
+    }
+    final targetMs = item.lastPositionMs;
+    _lastSavedPositionMs = targetMs;
+    unawaited(handle.seek(Duration(milliseconds: targetMs)));
+    if (prefs.autoResumeShowToast && mounted) {
+      _resumeTipTimer?.cancel();
+      setState(() {
+        _resumeTipText = '已为您定位至 ${_formatResumeTimestamp(targetMs)}';
+      });
+      _resumeTipTimer = Timer(const Duration(milliseconds: 2500), () {
+        if (mounted) {
+          setState(() => _resumeTipText = null);
+        }
+      });
+    }
+  }
+
   void _bindViewTracker(
     MediaItem? item,
     VideoPlayerHandle? handle, {
@@ -553,12 +658,17 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   }) {
     const tickInterval = Duration(milliseconds: 250);
     if (reset || item?.id != _trackedItemId) {
+      if (_trackedItemId != null && _trackedItemId != item?.id) {
+        _persistCurrentPositionNow();
+      }
       _viewTracker = PlaybackViewTracker();
       _trackedItemId = item?.id;
       _cacheActivePlayMs = 0;
       _cacheTriggeredForItem = false;
       _isTrackingBuffering = false;
       _lastCacheTickPosition = Duration.zero;
+      _lastSavedPositionMs = -1;
+      _autoResumeCheckedForItem = false;
       _wasPlayingForAutoClear = false;
       _autoOverlayHidden = false;
       _cancelAutoClearTimer();
@@ -576,6 +686,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       _completedSub = handle.completedStream.listen((completed) {
         if (!completed) return;
         _viewTracker.onLoopRestarted();
+        _persistCurrentPositionNow(forceZero: true);
         _maybeAutoAdvance();
       });
       _trackingBufferingSub = handle.bufferingStream.listen((buffering) {
@@ -596,14 +707,21 @@ class _FeedPageState extends ConsumerState<FeedPage> {
           ? activeHandle.currentDuration
           : Duration(milliseconds: item.durationMs);
 
+      _maybeAutoResume(item, activeHandle, dur);
+
       if (activeHandle.isPlaying) {
         if (!_wasPlayingForAutoClear) {
           _wasPlayingForAutoClear = true;
           _scheduleAutoClearTimer();
         }
+        final posMs = pos.inMilliseconds;
+        if (posMs >= 5000 && (posMs - _lastSavedPositionMs).abs() >= 5000) {
+          _persistCurrentPositionNow();
+        }
       } else if (_wasPlayingForAutoClear) {
         _wasPlayingForAutoClear = false;
         _cancelAutoClearTimer();
+        _persistCurrentPositionNow();
       }
 
       final countedNow = _viewTracker.onTick(
@@ -1214,6 +1332,33 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                 );
               },
             ),
+            if (_resumeTipText != null)
+              Positioned(
+                right: 14,
+                bottom: MediaQuery.paddingOf(context).bottom + 76,
+                child: IgnorePointer(
+                  child: Container(
+                    key: const Key('feed_resume_tip'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      _resumeTipText!,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
