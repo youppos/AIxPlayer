@@ -1386,6 +1386,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                     setState(() => _customBrightness = b);
                     unawaited(setScreenBrightness(b));
                   },
+                  onDeleteCurrentVideo: () => _handleDeleteItem(item),
                   favoriteIconStyle: prefs.favoriteIconStyle,
                   customFavoriteIconPath: prefs.customFavoriteIconPath,
                   showResolutionBadge: prefs.showVideoResolutionBadge,
@@ -1516,6 +1517,7 @@ class FeedItemSlide extends StatefulWidget {
     required this.streamSpeedBps,
     required this.onToggleFavorite,
     required this.onOpenLongPressMenu,
+    this.onDeleteCurrentVideo,
     this.onLockSpeed,
     this.onUnlockSpeed,
     this.onHoldSpeedActiveChanged,
@@ -1565,6 +1567,7 @@ class FeedItemSlide extends StatefulWidget {
   final String? aiRecommendReason;
   final VoidCallback onToggleFavorite;
   final VoidCallback onOpenLongPressMenu;
+  final VoidCallback? onDeleteCurrentVideo;
   final ValueChanged<double>? onLockSpeed;
   final VoidCallback? onUnlockSpeed;
   final ValueChanged<bool>? onHoldSpeedActiveChanged;
@@ -2062,6 +2065,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
             currentBrightness: widget.currentBrightness,
             onVolumeChange: widget.onVolumeChange,
             onBrightnessChange: widget.onBrightnessChange,
+            onDeleteCurrentVideo: widget.onDeleteCurrentVideo,
             isSpeedLocked: widget.isSpeedLocked,
             lockedSpeed: widget.playbackRate,
             onToggleControls: _toggleControlsVisibility,

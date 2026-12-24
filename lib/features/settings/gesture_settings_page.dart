@@ -252,51 +252,70 @@ class GestureSettingsPage extends ConsumerWidget {
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-              child: Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            for (final action in EdgeLongPressAction.values)
-              ListTile(
-                key: Key('edge_action_option_${action.name}'),
-                dense: true,
-                title: Text(
-                  action.label,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight:
-                        action == current ? FontWeight.w600 : FontWeight.w500,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.85,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                subtitle: Text(
-                  action.description,
-                  style: TextStyle(fontSize: 12, color: tokens.mutedText),
-                ),
-                trailing: Icon(
-                  action == current
-                      ? Icons.check_circle_rounded
-                      : Icons.radio_button_unchecked_rounded,
-                  color: action == current ? accent : tokens.mutedText,
-                  size: 20,
-                ),
-                onTap: () {
-                  onSelected(action);
-                  Navigator.of(sheetContext).pop();
-                },
               ),
-            const SizedBox(height: 12),
-          ],
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final action in EdgeLongPressAction.values)
+                        ListTile(
+                          key: Key('edge_action_option_${action.name}'),
+                          dense: true,
+                          title: Text(
+                            action.label,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: action == current
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                          subtitle: Text(
+                            action.description,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: tokens.mutedText,
+                            ),
+                          ),
+                          trailing: Icon(
+                            action == current
+                                ? Icons.check_circle_rounded
+                                : Icons.radio_button_unchecked_rounded,
+                            color: action == current ? accent : tokens.mutedText,
+                            size: 20,
+                          ),
+                          onTap: () {
+                            onSelected(action);
+                            Navigator.of(sheetContext).pop();
+                          },
+                        ),
+                      const SizedBox(height: 12),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

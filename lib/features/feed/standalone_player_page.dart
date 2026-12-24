@@ -1358,6 +1358,7 @@ class _StandaloneVideoPlayerPageState
                     setState(() => _customBrightness = b);
                     unawaited(setScreenBrightness(b));
                   },
+                  onDeleteCurrentVideo: () => _handleDeleteItem(item),
                   favoriteIconStyle: prefs.favoriteIconStyle,
                   customFavoriteIconPath: prefs.customFavoriteIconPath,
                   showResolutionBadge: prefs.showVideoResolutionBadge,

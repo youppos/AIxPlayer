@@ -34,6 +34,7 @@ class SwipeGestureOverlay extends StatefulWidget {
     this.currentBrightness = 0.5,
     this.onVolumeChange,
     this.onBrightnessChange,
+    this.onDeleteCurrentVideo,
     this.isSpeedLocked = false,
     this.lockedSpeed,
     this.onToggleControls,
@@ -75,6 +76,7 @@ class SwipeGestureOverlay extends StatefulWidget {
   final double currentBrightness;
   final ValueChanged<double>? onVolumeChange;
   final ValueChanged<double>? onBrightnessChange;
+  final VoidCallback? onDeleteCurrentVideo;
   final bool isSpeedLocked;
   final double? lockedSpeed;
   final VoidCallback? onToggleControls;
@@ -104,6 +106,12 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
   bool _holdOnLeftSide = false;
   EdgeLongPressAction _activeEdgeAction = EdgeLongPressAction.variableSpeed;
   bool _isInFixed2xLockZone = false;
+  bool _isHoldingDelete = false;
+  bool _isInDeleteZone = false;
+  bool _deleteNearBottom = false;
+  Offset _deleteStartPos = Offset.zero;
+  Offset _deleteTargetPos = Offset.zero;
+  Offset _deletePointerPos = Offset.zero;
   bool _isAdjustingEdgeValue = false;
   bool _showValueBarAfterRelease = false;
   double _activeEdgeValue = 100.0;
@@ -154,6 +162,14 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
       _lastZoomPct = 100;
       _zoomToastText = null;
     }
+    if (oldWidget.leftEdgeAction != widget.leftEdgeAction ||
+        oldWidget.rightEdgeAction != widget.rightEdgeAction) {
+      _showValueBarAfterRelease = false;
+      _showSpeedBarAfterRelease = false;
+      if (!_isHoldSpeeding && !_isHoldingDelete && !_isAdjustingEdgeValue) {
+        _activeEdgeAction = widget.rightEdgeAction;
+      }
+    }
   }
 
   @override
@@ -178,7 +194,7 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
         _isSeeking = false;
       }
     });
-    if (active && _isHoldSpeeding) {
+    if (active && (_isHoldSpeeding || _isHoldingDelete || _isAdjustingEdgeValue)) {
       _finishHoldSpeed(cancelled: true);
     }
     widget.onMultiTouchChanged?.call(active);
@@ -393,10 +409,44 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
   void _beginHoldAction({
     required bool onLeftSide,
     required EdgeLongPressAction action,
-    required double startY,
+    required Offset startPos,
+    required double viewportWidth,
+    required double viewportHeight,
   }) {
     if (action == EdgeLongPressAction.menu) {
       widget.onLongPressMenu?.call();
+      return;
+    }
+    if (action == EdgeLongPressAction.deleteSlide) {
+      if (widget.onDeleteCurrentVideo == null) return;
+      HapticFeedback.mediumImpact();
+      _speedBarHideTimer?.cancel();
+      final nearBottom = startPos.dy > viewportHeight - 170.0;
+      final minX = math.min(56.0, viewportWidth / 2);
+      final maxX = math.max(minX, viewportWidth - 56.0);
+      final minY = math.min(72.0, viewportHeight / 2);
+      final maxY = math.max(minY, viewportHeight - 72.0);
+      final targetX = (startPos.dx +
+              (nearBottom
+                  ? (onLeftSide ? 96.0 : -96.0)
+                  : (onLeftSide ? 56.0 : -56.0)))
+          .clamp(minX, maxX);
+      final targetY = (startPos.dy + (nearBottom ? -32.0 : 88.0))
+          .clamp(minY, maxY);
+      setState(() {
+        _activeEdgeAction = action;
+        _holdOnLeftSide = onLeftSide;
+        _isHoldingDelete = true;
+        _isInDeleteZone = false;
+        _deleteNearBottom = nearBottom;
+        _deleteStartPos = startPos;
+        _deleteTargetPos = Offset(targetX, targetY);
+        _deletePointerPos = startPos;
+        _isAdjustingEdgeValue = false;
+        _showValueBarAfterRelease = false;
+        _showSpeedBarAfterRelease = false;
+      });
+      widget.onHoldSpeedActiveChanged?.call(true);
       return;
     }
     if (action == EdgeLongPressAction.volume ||
@@ -413,7 +463,7 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
         _isAdjustingEdgeValue = true;
         _showValueBarAfterRelease = false;
         _showSpeedBarAfterRelease = false;
-        _edgeDragStartY = startY;
+        _edgeDragStartY = startPos.dy;
         _edgeStartValue = startVal;
         _activeEdgeValue = startVal;
       });
@@ -476,6 +526,28 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
   ) {
     if (viewportHeight <= 0) return;
     final localY = details.localPosition.dy;
+    if (_isHoldingDelete) {
+      final pos = details.localPosition;
+      final dist = (pos - _deleteTargetPos).distance;
+      final slideThrough = !_deleteNearBottom &&
+          (pos.dy - _deleteStartPos.dy) >= 88.0 &&
+          (pos.dx - _deleteTargetPos.dx).abs() <= 96.0;
+      final inDeleteZone = _isInDeleteZone
+          ? (dist <= 66.0 || slideThrough)
+          : (dist <= 52.0 || slideThrough);
+      if (inDeleteZone != _isInDeleteZone) {
+        if (inDeleteZone) {
+          HapticFeedback.heavyImpact();
+        } else {
+          HapticFeedback.lightImpact();
+        }
+      }
+      setState(() {
+        _deletePointerPos = pos;
+        _isInDeleteZone = inDeleteZone;
+      });
+      return;
+    }
     if (_isAdjustingEdgeValue) {
       final isVolume = _activeEdgeAction == EdgeLongPressAction.volume;
       const dragSpan = 220.0;
@@ -531,6 +603,19 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
   }
 
   void _finishHoldSpeed({required bool cancelled}) {
+    if (_isHoldingDelete) {
+      final shouldDelete = !cancelled && _isInDeleteZone;
+      setState(() {
+        _isHoldingDelete = false;
+        _isInDeleteZone = false;
+      });
+      widget.onHoldSpeedActiveChanged?.call(false);
+      if (shouldDelete) {
+        HapticFeedback.heavyImpact();
+        widget.onDeleteCurrentVideo?.call();
+      }
+      return;
+    }
     if (_isAdjustingEdgeValue) {
       setState(() {
         _isAdjustingEdgeValue = false;
@@ -855,13 +940,16 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
                       widget.onHoldSpeedChange != null ||
                       widget.onVolumeChange != null ||
                       widget.onBrightnessChange != null ||
+                      widget.onDeleteCurrentVideo != null ||
                       widget.isSpeedLocked)) {
                 final action =
                     onLeft ? widget.leftEdgeAction : widget.rightEdgeAction;
                 _beginHoldAction(
                   onLeftSide: onLeft,
                   action: action,
-                  startY: details.localPosition.dy,
+                  startPos: details.localPosition,
+                  viewportWidth: width,
+                  viewportHeight: height,
                 );
               } else {
                 widget.onLongPressMenu?.call();
@@ -974,7 +1062,8 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
                         : _buildTieredSpeedBar(),
                   ),
                 ),
-              if (_isAdjustingEdgeValue || _showValueBarAfterRelease)
+              if ((_isAdjustingEdgeValue || _showValueBarAfterRelease) &&
+                  !_isHoldingDelete)
                 Positioned(
                   left: _holdOnLeftSide ? 14 : null,
                   right: _holdOnLeftSide ? null : 14,
@@ -1023,6 +1112,109 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
                       ),
                     );
                   },
+                ),
+              if (_isHoldingDelete)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: Builder(
+                      builder: (context) {
+                        final delta = _deletePointerPos - _deleteTargetPos;
+                        final dist = delta.distance;
+                        final proximity =
+                            (1.0 - (dist - 52.0) / 52.0).clamp(0.0, 1.0);
+                        final pull = _isInDeleteZone && dist > 1.0
+                            ? delta / dist * math.min(dist * 0.14, 7.0)
+                            : Offset.zero;
+                        final bubbleCenter = _deleteTargetPos + pull;
+                        final diameter = _isInDeleteZone
+                            ? 74.0
+                            : (60.0 + proximity * 6.0);
+                        final labelTop = math.max(
+                          MediaQuery.paddingOf(context).top + 12.0,
+                          bubbleCenter.dy - diameter / 2 - 30.0,
+                        );
+                        final fillColor = _isInDeleteZone
+                            ? const Color(0xFFFF3B30)
+                            : Color.lerp(
+                                Colors.black.withValues(alpha: 0.62),
+                                const Color(0xFFD93025).withValues(alpha: 0.72),
+                                proximity * 0.65,
+                              )!;
+                        return Stack(
+                          key: const Key('hold_delete_zone'),
+                          children: [
+                            Positioned(
+                              left: bubbleCenter.dx - diameter / 2,
+                              top: bubbleCenter.dy - diameter / 2,
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 130),
+                                curve: Curves.easeOutCubic,
+                                width: diameter,
+                                height: diameter,
+                                decoration: BoxDecoration(
+                                  color: fillColor,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.white.withValues(
+                                      alpha: _isInDeleteZone ? 0.95 : 0.42,
+                                    ),
+                                    width: _isInDeleteZone ? 2.0 : 1.0,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: (_isInDeleteZone
+                                              ? const Color(0xFFFF3B30)
+                                              : Colors.black)
+                                          .withValues(alpha: 0.36),
+                                      blurRadius: _isInDeleteZone ? 18 : 12,
+                                      spreadRadius: _isInDeleteZone ? 2 : 0,
+                                    ),
+                                  ],
+                                ),
+                                child: Icon(
+                                  _isInDeleteZone
+                                      ? Icons.delete_forever_rounded
+                                      : Icons.delete_outline_rounded,
+                                  color: Colors.white,
+                                  size: _isInDeleteZone ? 34 : 28,
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              left: (bubbleCenter.dx - 52.0)
+                                  .clamp(8.0, math.max(8.0, width - 112.0)),
+                              width: 104.0,
+                              top: labelTop,
+                              child: Center(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.56),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    _isInDeleteZone ? '松手删除' : '滑入删除',
+                                    style: TextStyle(
+                                      color: _isInDeleteZone
+                                          ? const Color(0xFFFFB4AB)
+                                          : Colors.white.withValues(alpha: 0.94),
+                                      fontSize: 12.5,
+                                      fontWeight: _isInDeleteZone
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
                 ),
               if (_isHoldSpeeding && _canLock)
                 Positioned(

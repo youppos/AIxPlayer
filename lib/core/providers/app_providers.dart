@@ -153,6 +153,10 @@ enum EdgeLongPressAction {
 
   /// Same as center long-press: open the playback options menu.
   menu,
+
+  /// Hold on edge and slide down to the bottom delete target to remove the
+  /// current video following the user's configured delete policy.
+  deleteSlide,
 }
 
 extension EdgeLongPressActionX on EdgeLongPressAction {
@@ -162,6 +166,7 @@ extension EdgeLongPressActionX on EdgeLongPressAction {
         EdgeLongPressAction.volume => '调节音量（0%~200%）',
         EdgeLongPressAction.brightness => '调节亮度（5%~100%）',
         EdgeLongPressAction.menu => '打开播放菜单',
+        EdgeLongPressAction.deleteSlide => '删除当前视频（下滑确认）',
       };
 
   String get shortLabel => switch (this) {
@@ -170,6 +175,7 @@ extension EdgeLongPressActionX on EdgeLongPressAction {
         EdgeLongPressAction.volume => '调节音量',
         EdgeLongPressAction.brightness => '调节亮度',
         EdgeLongPressAction.menu => '播放菜单',
+        EdgeLongPressAction.deleteSlide => '下滑删除',
       };
 
   String get description => switch (this) {
@@ -178,6 +184,7 @@ extension EdgeLongPressActionX on EdgeLongPressAction {
         EdgeLongPressAction.volume => '长按弹出竖向胶囊音量条（含 100% 刻度），上下滑调节',
         EdgeLongPressAction.brightness => '长按弹出竖向胶囊亮度条，上下滑实时调节屏幕亮度',
         EdgeLongPressAction.menu => '不区分边缘，统一打开播放选项菜单',
+        EdgeLongPressAction.deleteSlide => '长按在拇指旁浮现删除气泡，轻滑进入松手删除；滑开或原地松手取消',
       };
 }
 

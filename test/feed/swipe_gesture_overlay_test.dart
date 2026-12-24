@@ -261,4 +261,132 @@ void main() {
       expect(lockedSpeed, 2.0);
     },
   );
+
+  testWidgets(
+    'deleteSlide triggers onDeleteCurrentVideo only when released in bottom delete zone',
+    (WidgetTester tester) async {
+      var deleteCount = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 400,
+              height: 800,
+              child: SwipeGestureOverlay(
+                isPlaying: true,
+                currentPosition: const Duration(seconds: 10),
+                totalDuration: const Duration(seconds: 60),
+                leftEdgeAction: EdgeLongPressAction.deleteSlide,
+                onDeleteCurrentVideo: () => deleteCount++,
+                onTogglePlayPause: () {},
+                onDoubleTapFavorite: () {},
+                onSeek: (_) {},
+                child: const ColoredBox(color: Colors.black),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Release in place -> cancels without deleting.
+      final holdCancel = await tester.startGesture(const Offset(30, 350));
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      expect(find.byKey(const Key('hold_delete_zone')), findsOneWidget);
+      expect(find.text('滑入删除'), findsOneWidget);
+      await holdCancel.up();
+      await tester.pump();
+      expect(deleteCount, 0);
+      expect(find.byKey(const Key('hold_delete_zone')), findsNothing);
+
+      // Short natural slide inward & down into the floating bubble -> deletes.
+      final holdShortDelete = await tester.startGesture(const Offset(30, 350));
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      await holdShortDelete.moveTo(const Offset(86, 438));
+      await tester.pump();
+      expect(find.text('松手删除'), findsOneWidget);
+      await holdShortDelete.up();
+      await tester.pump();
+      expect(deleteCount, 1);
+      expect(find.byKey(const Key('hold_delete_zone')), findsNothing);
+
+      // Sliding all the way down still stays armed (slide-through compatibility).
+      final holdDelete = await tester.startGesture(const Offset(30, 350));
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      await holdDelete.moveTo(const Offset(30, 740));
+      await tester.pump();
+      expect(find.text('松手删除'), findsOneWidget);
+      await holdDelete.up();
+      await tester.pump();
+      expect(deleteCount, 2);
+      expect(find.byKey(const Key('hold_delete_zone')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'switching rightEdgeAction from volume to deleteSlide immediately triggers delete instead of volume',
+    (WidgetTester tester) async {
+      var deleteCount = 0;
+      double? lastVolume;
+      final actionNotifier = ValueNotifier<EdgeLongPressAction>(
+        EdgeLongPressAction.volume,
+      );
+      addTearDown(actionNotifier.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ValueListenableBuilder<EdgeLongPressAction>(
+              valueListenable: actionNotifier,
+              builder: (_, rightAction, _) => SizedBox(
+                width: 400,
+                height: 800,
+                child: SwipeGestureOverlay(
+                  isPlaying: true,
+                  currentPosition: const Duration(seconds: 10),
+                  totalDuration: const Duration(seconds: 60),
+                  leftEdgeAction: EdgeLongPressAction.variableSpeed,
+                  rightEdgeAction: rightAction,
+                  onVolumeChange: (v) => lastVolume = v,
+                  onBrightnessChange: (_) {},
+                  onLockSpeed: (_) {},
+                  onUnlockSpeed: () {},
+                  onDeleteCurrentVideo: () => deleteCount++,
+                  onTogglePlayPause: () {},
+                  onDoubleTapFavorite: () {},
+                  onSeek: (_) {},
+                  child: const ColoredBox(color: Colors.black),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Step 1: right edge is volume.
+      final volGesture = await tester.startGesture(const Offset(370, 350));
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      expect(find.byKey(const Key('edge_volume_bar')), findsOneWidget);
+      await volGesture.moveBy(const Offset(0, -40));
+      await tester.pump();
+      expect(lastVolume, isNotNull);
+      await volGesture.up();
+      await tester.pump(const Duration(seconds: 2));
+
+      // Step 2: switch right edge to deleteSlide.
+      actionNotifier.value = EdgeLongPressAction.deleteSlide;
+      await tester.pump();
+
+      final delGesture = await tester.startGesture(const Offset(370, 350));
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      expect(find.byKey(const Key('edge_volume_bar')), findsNothing);
+      expect(find.byKey(const Key('hold_delete_zone')), findsOneWidget);
+      await delGesture.moveTo(const Offset(314, 438));
+      await tester.pump();
+      expect(find.text('松手删除'), findsOneWidget);
+      await delGesture.up();
+      await tester.pump();
+      expect(deleteCount, 1);
+    },
+  );
 }
