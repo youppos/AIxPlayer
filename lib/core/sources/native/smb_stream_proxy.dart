@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:path/path.dart' as p;
 
 import '../../cache/network_cache_policy.dart';
@@ -36,6 +36,7 @@ class SmbStreamProxy {
 
   HttpServer? _server;
   String? _sessionToken;
+  Future<void>? _lifecycleLock;
   final StreamController<int> _speedController =
       StreamController<int>.broadcast();
   final DownloadSpeedTracker _speedTracker =
@@ -44,7 +45,15 @@ class SmbStreamProxy {
   int _activeStreams = 0;
 
   bool get isRunning => _server != null;
-  int? get port => _server?.port;
+  int? get port {
+    final server = _server;
+    if (server == null) return null;
+    try {
+      return server.port;
+    } catch (_) {
+      return null;
+    }
+  }
   String? get sessionToken => _sessionToken;
 
   /// Records [bytes] actually fetched from an upstream network socket
@@ -58,12 +67,118 @@ class SmbStreamProxy {
   /// Emits real-time upstream network transfer speed in bytes/sec while streaming.
   Stream<int> get speedBytesPerSecondStream => _speedController.stream;
 
+  Future<bool> _probePortAlive(int port) async {
+    Socket? socket;
+    try {
+      socket = await Socket.connect(
+        InternetAddress.loopbackIPv4,
+        port,
+        timeout: const Duration(milliseconds: 300),
+      );
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      try {
+        socket?.destroy();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _bindFreshServer() async {
+    final oldServer = _server;
+    _server = null;
+    if (oldServer != null) {
+      try {
+        await oldServer.close(force: true);
+      } catch (_) {}
+    }
+    _sessionToken ??= _generateToken();
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    _server = server;
+    server.listen(
+      _handleRequest,
+      onError: (Object error, StackTrace _) {
+        debugPrint('[SmbStreamProxy] server stream error: $error');
+        if (identical(_server, server)) {
+          _server = null;
+        }
+      },
+      onDone: () {
+        if (identical(_server, server)) {
+          _server = null;
+        }
+      },
+    );
+  }
+
   /// Starts the loopback HTTP server on an ephemeral port if not already running.
-  Future<void> start() async {
-    if (_server != null) return;
-    _sessionToken = _generateToken();
-    _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    _server!.listen(_handleRequest);
+  ///
+  /// When [verifyAlive] is `true` (defaults to `true` on iOS, where background
+  /// suspension can reclaim listening sockets without closing the Dart handle),
+  /// probes the bound loopback port and automatically rebinds if dead.
+  Future<void> start({bool? verifyAlive}) async {
+    while (_lifecycleLock != null) {
+      await _lifecycleLock;
+    }
+    final completer = Completer<void>();
+    _lifecycleLock = completer.future;
+    try {
+      final server = _server;
+      if (server != null) {
+        final shouldVerify = verifyAlive ?? Platform.isIOS;
+        final boundPort = port;
+        if (boundPort != null &&
+            (!shouldVerify || await _probePortAlive(boundPort))) {
+          return;
+        }
+        debugPrint(
+          '[SmbStreamProxy] loopback port $boundPort is dead (reclaimed by OS); rebinding...',
+        );
+      }
+      await _bindFreshServer();
+    } finally {
+      if (identical(_lifecycleLock, completer.future)) {
+        _lifecycleLock = null;
+      }
+      completer.complete();
+    }
+  }
+
+  /// Verifies that an already-started loopback server is still accepting
+  /// connections and rebinds it if the OS (e.g. iOS background suspension)
+  /// reclaimed the listening socket. No-op if the proxy was never started.
+  Future<void> ensureAlive() async {
+    if (_server == null) return;
+    await start(verifyAlive: true);
+  }
+
+  /// Forces the loopback server to close and rebind on a fresh port.
+  Future<void> restart() async {
+    while (_lifecycleLock != null) {
+      await _lifecycleLock;
+    }
+    final completer = Completer<void>();
+    _lifecycleLock = completer.future;
+    try {
+      await _bindFreshServer();
+    } finally {
+      if (identical(_lifecycleLock, completer.future)) {
+        _lifecycleLock = null;
+      }
+      completer.complete();
+    }
+  }
+
+  /// Test-only helper that closes the OS socket while keeping `_server`
+  /// non-null to simulate iOS background socket reclamation.
+  @visibleForTesting
+  Future<void> simulateOsSocketReclaimForTest() async {
+    final server = _server;
+    if (server != null) {
+      await server.close(force: true);
+      _server = server;
+    }
   }
 
   /// Stops the HTTP server cleanly.

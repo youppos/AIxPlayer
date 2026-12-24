@@ -113,6 +113,7 @@ class _AdaptiveShellState extends ConsumerState<_AdaptiveShell>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && !kIsWeb && mounted) {
+      unawaited(ref.read(mediaSourceRegistryProvider).ensureLoopbackProxyAlive());
       unawaited(_syncWatchedFoldersToNative());
       unawaited(
         ref.read(feedControllerProvider.notifier).syncLocalMediaIncremental(

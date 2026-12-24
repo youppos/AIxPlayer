@@ -1399,6 +1399,11 @@ class _StandaloneVideoPlayerPageState
                     if (handle == null) return;
                     unawaited(() async {
                       try {
+                        if (item.sourceType.isNetworkSource) {
+                          await ref
+                              .read(mediaSourceRegistryProvider)
+                              .ensureLoopbackProxyAlive();
+                        }
                         final resolved = await _resolvePlayableStream(item);
                         if (!mounted) return;
                         await handle.open(

@@ -22,6 +22,10 @@ class MediaSourceRegistry {
   /// Web preview does not use the SMB stream proxy.
   Stream<int> get streamSpeedBytesPerSecond => const Stream<int>.empty();
 
+  Future<void> ensureLoopbackProxyAlive() async {}
+
+  Future<void> restartLoopbackProxy() async {}
+
   Future<MediaSource> getOrCreate(SourceConfig config) async {
     return _instances.putIfAbsent(config.id, () {
       if (config.type == MediaSourceType.remoteFeed) {

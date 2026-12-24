@@ -49,6 +49,13 @@ class MediaSourceRegistry {
   /// Real-time SMB proxy transfer speed in bytes/sec.
   Stream<int> get streamSpeedBytesPerSecond => _proxy.speedBytesPerSecondStream;
 
+  /// Verifies the local loopback HTTP proxy is still accepting connections
+  /// (re-binding if iOS reclaimed the listening socket in background).
+  Future<void> ensureLoopbackProxyAlive() => _proxy.ensureAlive();
+
+  /// Forces the local loopback HTTP proxy to rebind on a fresh port.
+  Future<void> restartLoopbackProxy() => _proxy.restart();
+
   Future<MediaSource> getOrCreate(SourceConfig config) async {
     final existing = _instances[config.id];
     if (existing != null) return existing;

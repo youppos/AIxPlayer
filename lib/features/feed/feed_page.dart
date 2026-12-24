@@ -1441,6 +1441,11 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                     if (handle == null) return;
                     unawaited(() async {
                       try {
+                        if (item.sourceType.isNetworkSource) {
+                          await ref
+                              .read(mediaSourceRegistryProvider)
+                              .ensureLoopbackProxyAlive();
+                        }
                         final resolved = await _resolvePlayableStream(item);
                         if (!mounted) return;
                         await handle.open(
@@ -1880,6 +1885,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
         _sawPlaybackOnce = true;
         _userPaused = false;
         _playbackError = null;
+        _autoRetriedLoopbackError = false;
       }
       if (mounted) setState(() => _playing = playing);
       if (playing) {
