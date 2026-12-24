@@ -29,6 +29,7 @@ class AddSourceDialog extends StatefulWidget {
     this.initialConfig,
     this.defaultType = MediaSourceType.local,
     this.lockType = false,
+    this.hasSavedPassword = false,
     this.onTestSmbConnection,
     this.onListSmbShares,
     this.onTestNfsConnection,
@@ -39,6 +40,7 @@ class AddSourceDialog extends StatefulWidget {
   final SourceConfig? initialConfig;
   final MediaSourceType defaultType;
   final bool lockType;
+  final bool hasSavedPassword;
   final Future<String?> Function(SourceConfig config, String password)?
       onTestSmbConnection;
   final Future<List<String>> Function(SourceConfig config, String password)?
@@ -80,6 +82,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
     String? helperText,
     int? helperMaxLines,
     bool enabled = true,
+    FloatingLabelBehavior? floatingLabelBehavior,
   }) {
     return InputDecoration(
       labelText: labelText,
@@ -87,12 +90,27 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
       helperText: helperText,
       helperMaxLines: helperMaxLines,
       enabled: enabled,
+      floatingLabelBehavior: floatingLabelBehavior,
       isDense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       labelStyle: const TextStyle(fontSize: 13),
       hintStyle: const TextStyle(fontSize: 13),
       helperStyle: const TextStyle(fontSize: 11.5),
       border: const OutlineInputBorder(),
+    );
+  }
+
+  InputDecoration _passwordDecoration({required bool isSmb}) {
+    final showSavedMask = _isEditing && widget.hasSavedPassword;
+    return _fieldDecoration(
+      labelText: showSavedMask
+          ? '密码（已保存，留空保留）'
+          : (_isEditing
+              ? (isSmb ? '密码（留空保留原密码）' : '密码（留空保留）')
+              : '密码（可选）'),
+      hintText: showSavedMask ? '******' : null,
+      floatingLabelBehavior:
+          showSavedMask ? FloatingLabelBehavior.always : null,
     );
   }
 
@@ -790,9 +808,8 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                 TextField(
                   controller: _passCtrl,
                   obscureText: true,
-                  decoration: _fieldDecoration(
-                    labelText: _isEditing ? '密码（留空保留）' : '密码（可选）',
-                  ),
+                  obscuringCharacter: '*',
+                  decoration: _passwordDecoration(isSmb: false),
                 ),
                 const SizedBox(height: 12),
                 Container(
@@ -1125,9 +1142,8 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                 TextField(
                   controller: _passCtrl,
                   obscureText: true,
-                  decoration: _fieldDecoration(
-                    labelText: _isEditing ? '密码（留空保留原密码）' : '密码（可选）',
-                  ),
+                  obscuringCharacter: '*',
+                  decoration: _passwordDecoration(isSmb: true),
                 ),
                 const SizedBox(height: 12),
                 Row(

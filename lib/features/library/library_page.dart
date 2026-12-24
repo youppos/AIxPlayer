@@ -722,10 +722,18 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   }
 
   Future<void> _editSource(SourceConfig config) async {
+    final savedPassword = config.type == MediaSourceType.smb ||
+            config.type == MediaSourceType.webdav
+        ? await ref.read(credentialVaultProvider).readSourcePassword(config.id)
+        : null;
+    if (!mounted) return;
+    final hasSavedPassword =
+        savedPassword != null && savedPassword.isNotEmpty;
     final result = await showDialog<AddSourceResult>(
       context: context,
       builder: (_) => AddSourceDialog(
         initialConfig: config,
+        hasSavedPassword: hasSavedPassword,
         onTestSmbConnection: _testSmbConnection,
         onListSmbShares: _listSmbShares,
         onTestNfsConnection: _testNfsConnection,
