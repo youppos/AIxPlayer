@@ -29,6 +29,7 @@ import 'cache_tasks_page.dart';
 import 'tag_category_manager_page.dart';
 import 'widgets/add_source_dialog.dart';
 import 'widgets/cold_cleanup_sheet.dart';
+import 'widgets/file_size_filter_sheet.dart';
 import 'widgets/folder_browser_view.dart';
 import 'widgets/poster_placeholder_cover.dart';
 
@@ -62,6 +63,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   final Set<String> _selectedTags = {};
   final Set<String> _selectedCategoryIds = {};
   TagMatchMode _tagMatchMode = TagMatchMode.any;
+  FileSizeFilter _sizeFilter = FileSizeFilter.none;
+  List<int> _candidateSizesBeforeSizeFilter = const [];
   String _searchQuery = '';
   bool _loading = false;
   bool _selectionMode = false;
@@ -224,11 +227,20 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           .toList(growable: false);
     }
 
+    final candidateSizes =
+        items.map((e) => e.sizeBytes).toList(growable: false);
+    if (_sizeFilter.isActive) {
+      items = items
+          .where((e) => _sizeFilter.matches(e.sizeBytes))
+          .toList(growable: false);
+    }
+
     if (!mounted || generation != _loadGeneration) return;
     final visibleIds = items.map((e) => e.id).toSet();
     setState(() {
       _sources = scopedSources;
       _availableTags = availableTags;
+      _candidateSizesBeforeSizeFilter = candidateSizes;
       _items = items;
       _selectedItemIds.retainAll(visibleIds);
       _loading = false;
@@ -1733,6 +1745,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     if (_filter == _LibraryFilter.cached) {
       return '暂无已缓存的网络视频';
     }
+    if (_sizeFilter.isActive) {
+      return '没有匹配当前文件大小范围（${_sizeFilter.formatShortLabel()}）的视频';
+    }
     if (_selectedTags.isNotEmpty || _selectedCategoryIds.isNotEmpty) {
       return '没有匹配当前分类/标签筛选的视频';
     }
@@ -2344,14 +2359,73 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     );
   }
 
+  Widget _buildSizeFilterButton(
+    BuildContext context,
+    AppThemeTokens tokens,
+  ) {
+    final accent = Theme.of(context).colorScheme.primary;
+    final active = _sizeFilter.isActive;
+    return InkWell(
+      key: const Key('library_size_filter_button'),
+      borderRadius: BorderRadius.circular(14),
+      onTap: () async {
+        final next = await showFileSizeFilterSheet(
+          context: context,
+          initialFilter: _sizeFilter,
+          candidateSizes: _candidateSizesBeforeSizeFilter,
+        );
+        if (!mounted || next == null || next == _sizeFilter) return;
+        setState(() => _sizeFilter = next);
+        await _loadData();
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: 10,
+          vertical: 5,
+        ),
+        decoration: BoxDecoration(
+          color: active
+              ? accent.withValues(alpha: 0.18)
+              : tokens.secondaryFill.withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.sd_storage_outlined,
+              size: 14,
+              color: active ? accent : tokens.mutedText,
+            ),
+            const SizedBox(width: 3),
+            Text(
+              _sizeFilter.formatShortLabel(),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                color: active ? accent : tokens.mutedText,
+              ),
+            ),
+            Icon(
+              Icons.arrow_drop_down_rounded,
+              size: 16,
+              color: active ? accent : tokens.mutedText,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildSortRow(
     BuildContext context,
     AppLocalizations l10n,
     AppThemeTokens tokens, {
     bool showTagsButton = false,
   }) {
-    final hasAnyFilter =
-        _selectedTags.isNotEmpty || _selectedCategoryIds.isNotEmpty;
+    final hasAnyFilter = _selectedTags.isNotEmpty ||
+        _selectedCategoryIds.isNotEmpty ||
+        _sizeFilter.isActive;
 
     return SizedBox(
       key: const Key('library_tag_filter_row'),
@@ -2414,6 +2488,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 const SizedBox(width: 8),
                 _buildTagFilterRow(context, l10n, tokens),
               ],
+              const SizedBox(width: 8),
+              _buildSizeFilterButton(context, tokens),
               if (hasAnyFilter) ...[
                 const SizedBox(width: 8),
                 Tooltip(
@@ -2424,6 +2500,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       _selectedTags.clear();
                       _selectedCategoryIds.clear();
                       _tagMatchMode = TagMatchMode.any;
+                      _sizeFilter = FileSizeFilter.none;
                       _loadData();
                     },
                     child: Container(
