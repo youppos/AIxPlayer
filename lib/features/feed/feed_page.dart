@@ -27,6 +27,7 @@ import '../../core/ui/ios_download_destination_dialog.dart';
 import '../../core/ui/quick_snackbar.dart';
 import 'feed_controller.dart';
 import 'playback_view_tracker.dart';
+import 'widgets/buffering_logo_indicator.dart';
 import 'widgets/favorite_icon_widget.dart';
 import 'widgets/feed_source_picker_sheet.dart';
 import 'widgets/playback_options_sheet.dart';
@@ -1603,11 +1604,15 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
   Timer? _controlsHideTimer;
   Timer? _lockHintTimer;
   Timer? _stallHintTimer;
+  Timer? _topStallHintHideTimer;
   Timer? _resolutionTagTimer;
   bool _resolutionTagVisible = false;
   bool _resolutionTagArmed = true;
   int _bufferingStallCount = 0;
-  bool _stallHintShown = false;
+  int _stallHintCount = 0;
+  DateTime? _lastStallHintAt;
+  String? _topStallHintText;
+  bool _topStallHintVisible = false;
   bool _sawPlaybackOnce = false;
   bool _autoRetriedLoopbackError = false;
   String? _playbackError;
@@ -1661,6 +1666,14 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
         oldWidget.item.thumbnailPath != widget.item.thumbnailPath) {
       if (oldWidget.item.id != widget.item.id) {
         _userPaused = false;
+        _bufferingStallCount = 0;
+        _stallHintCount = 0;
+        _lastStallHintAt = null;
+        _sawPlaybackOnce = false;
+        _stallHintTimer?.cancel();
+        _topStallHintHideTimer?.cancel();
+        _topStallHintText = null;
+        _topStallHintVisible = false;
       }
       _resolveFallbackThumbnail();
     }
@@ -1675,6 +1688,8 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
       } else {
         _userPaused = false;
         _stallHintTimer?.cancel();
+        _topStallHintHideTimer?.cancel();
+        _topStallHintVisible = false;
         _hideResolutionTag();
       }
     }
@@ -1705,6 +1720,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
     _controlsHideTimer?.cancel();
     _lockHintTimer?.cancel();
     _stallHintTimer?.cancel();
+    _topStallHintHideTimer?.cancel();
     _resolutionTagTimer?.cancel();
     _detachHandleStreams();
     super.dispose();
@@ -1764,21 +1780,42 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
     widget.onToggleScreenLock();
   }
 
-  bool get _isNearPlaybackEnd {
+  static const int _maxStallHintsPerVideo = 3;
+  static const Duration _stallHintCooldown = Duration(seconds: 25);
+  static const Duration _stallHintDisplayDuration =
+      Duration(milliseconds: 3500);
+
+  bool get _isInFirstHalfOfPlayback {
     final totalMs = widget.item.durationMs > 0
         ? widget.item.durationMs
         : _duration.inMilliseconds;
-    if (totalMs <= 0) return false;
-    return _position.inMilliseconds >= (totalMs * 0.90).round();
+    if (totalMs <= 0) return true;
+    return _position.inMilliseconds < (totalMs * 0.50).round();
+  }
+
+  bool get _canShowStallHint {
+    if (!widget.isActive ||
+        widget.item.sourceType == MediaSourceType.local ||
+        _stallHintCount >= _maxStallHintsPerVideo ||
+        !_isInFirstHalfOfPlayback) {
+      return false;
+    }
+    final last = _lastStallHintAt;
+    if (last != null &&
+        DateTime.now().difference(last) < _stallHintCooldown) {
+      return false;
+    }
+    return true;
   }
 
   void _handleBufferingTelemetry(bool buffering) {
-    if (!widget.isActive ||
-        widget.item.sourceType == MediaSourceType.local ||
-        _stallHintShown) {
+    if (!_canShowStallHint) {
+      if (!buffering || !_isInFirstHalfOfPlayback) {
+        _stallHintTimer?.cancel();
+      }
       return;
     }
-    if (!buffering || _isNearPlaybackEnd) {
+    if (!buffering) {
       _stallHintTimer?.cancel();
       return;
     }
@@ -1791,15 +1828,17 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
     }
     _stallHintTimer?.cancel();
     _stallHintTimer = Timer(const Duration(seconds: 5), () {
-      if (mounted && _buffering && !_stallHintShown && !_isNearPlaybackEnd) {
+      if (mounted && _buffering && _canShowStallHint) {
         _showEstimatedSpeedHint();
       }
     });
   }
 
   void _showEstimatedSpeedHint() {
-    if (_stallHintShown || !mounted || _isNearPlaybackEnd) return;
-    _stallHintShown = true;
+    if (!mounted || !_canShowStallHint) return;
+    _stallHintCount++;
+    _bufferingStallCount = 0;
+    _lastStallHintAt = DateTime.now();
     _stallHintTimer?.cancel();
     final durationMs = widget.item.durationMs > 0
         ? widget.item.durationMs
@@ -1809,25 +1848,26 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
       durationMs,
     );
     final msg = recommended != null
-        ? '网络加载较慢，该片流畅播放预估需要 $recommended 网速，可长按手动缓存'
-        : '网络加载较慢，建议切换稳定网络或长按手动缓存';
-    showQuickFeedbackSnackBar(
-      ScaffoldMessenger.of(context),
-      message: msg,
-      duration: const Duration(seconds: 4),
-      maxLines: 2,
-      glassStyle: true,
-    );
+        ? '网络较慢 · 建议约 $recommended，可长按缓存'
+        : '网络较慢 · 建议切换稳定网络或长按缓存';
+    _topStallHintHideTimer?.cancel();
+    setState(() {
+      _topStallHintText = msg;
+      _topStallHintVisible = true;
+    });
+    _topStallHintHideTimer = Timer(_stallHintDisplayDuration, () {
+      if (!mounted) return;
+      setState(() => _topStallHintVisible = false);
+    });
   }
 
   static String? _estimateSmoothSpeedLabel(int sizeBytes, int durationMs) {
     if (sizeBytes <= 0 || durationMs <= 0) return null;
     final bytesPerSec = (sizeBytes / (durationMs / 1000.0)) * 1.3;
-    final mbps = (bytesPerSec * 8) / (1000 * 1000);
     if (bytesPerSec >= 1024 * 1024) {
-      return '${(bytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB/s（约 ${mbps.toStringAsFixed(1)} Mbps）';
+      return '${(bytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB/s';
     }
-    return '${(bytesPerSec / 1024).toStringAsFixed(0)} KB/s（约 ${mbps.toStringAsFixed(1)} Mbps）';
+    return '${(bytesPerSec / 1024).toStringAsFixed(0)} KB/s';
   }
 
   void _scheduleControlsAutoHide() {
@@ -1943,7 +1983,6 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
     _stallHintTimer?.cancel();
     _stallHintTimer = null;
     _bufferingStallCount = 0;
-    _stallHintShown = false;
     _sawPlaybackOnce = false;
     unawaited(_posSub?.cancel());
     unawaited(_durSub?.cancel());
@@ -2243,6 +2282,47 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                           offset: Offset(0, 1),
                         ),
                       ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (_topStallHintText != null &&
+            !widget.isAudioOnly &&
+            !widget.isClearScreen &&
+            !widget.isScreenLocked)
+          Positioned(
+            top: MediaQuery.paddingOf(context).top +
+                (widget.isLandscape ? 54 : (_resolutionTagVisible ? 78 : 52)),
+            left: 20,
+            right: 20,
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                opacity: _topStallHintVisible ? 1.0 : 0.0,
+                duration: const Duration(milliseconds: 240),
+                child: Center(
+                  child: Container(
+                    key: const Key('feed_top_stall_hint'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.58),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: Colors.white12, width: 0.8),
+                    ),
+                    child: Text(
+                      _topStallHintText!,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.90),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
                 ),
@@ -3066,67 +3146,14 @@ class _BufferingSpeedOverlay extends StatelessWidget {
   final int speedBytesPerSec;
   final bool isSmb;
 
-  String _formatSpeed(int bps) {
-    if (bps >= 1024 * 1024) {
-      return '${(bps / (1024 * 1024)).toStringAsFixed(1)} MB/s';
-    }
-    if (bps >= 1024) {
-      return '${(bps / 1024).toStringAsFixed(0)} KB/s';
-    }
-    return '$bps B/s';
-  }
-
   @override
   Widget build(BuildContext context) {
     return IgnorePointer(
       child: Center(
-        child: Container(
+        child: BufferingLogoIndicator(
           key: const Key('feed_buffering_hud'),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-          decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.68),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.white12, width: 0.8),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.2,
-                  color: Colors.white,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isSmb ? '正在缓冲 NAS 视频...' : '正在加载...',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  if (isSmb && speedBytesPerSec > 0) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      _formatSpeed(speedBytesPerSec),
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ],
-          ),
+          speedBytesPerSec: speedBytesPerSec,
+          showSpeed: isSmb,
         ),
       ),
     );
