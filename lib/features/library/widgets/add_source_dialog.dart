@@ -1117,6 +1117,19 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                   ],
                 ),
                 const SizedBox(height: 12),
+                TextField(
+                  controller: _userCtrl,
+                  decoration: _fieldDecoration(labelText: '用户名（匿名留空）'),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _passCtrl,
+                  obscureText: true,
+                  decoration: _fieldDecoration(
+                    labelText: _isEditing ? '密码（留空保留原密码）' : '密码（可选）',
+                  ),
+                ),
+                const SizedBox(height: 12),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1173,19 +1186,6 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                         ? '多共享模式下默认扫描各共享根目录'
                         : null,
                     enabled: _parsedShares.length <= 1,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _userCtrl,
-                  decoration: _fieldDecoration(labelText: '用户名（匿名留空）'),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _passCtrl,
-                  obscureText: true,
-                  decoration: _fieldDecoration(
-                    labelText: _isEditing ? '密码（留空保留原密码）' : '密码（可选）',
                   ),
                 ),
                 const SizedBox(height: 12),
