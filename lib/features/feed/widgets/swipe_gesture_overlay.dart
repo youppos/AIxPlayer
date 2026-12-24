@@ -45,6 +45,7 @@ class SwipeGestureOverlay extends StatefulWidget {
     this.onHoldSpeedActiveChanged,
     this.onMultiTouchChanged,
     this.showZoomResetButton = true,
+    this.showCenterPlayButton = true,
   });
 
   /// 5-tier speeds displayed on the vertical edge speed bar (top = fastest).
@@ -85,6 +86,7 @@ class SwipeGestureOverlay extends StatefulWidget {
   final ValueChanged<bool>? onHoldSpeedActiveChanged;
   final ValueChanged<bool>? onMultiTouchChanged;
   final bool showZoomResetButton;
+  final bool showCenterPlayButton;
 
   @override
   State<SwipeGestureOverlay> createState() => _SwipeGestureOverlayState();
@@ -1183,7 +1185,7 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
                     ),
                   ),
                 ),
-              if (!widget.isPlaying && !_isSeeking)
+              if (widget.showCenterPlayButton && !widget.isPlaying && !_isSeeking)
                 Center(
                   child: GestureDetector(
                     key: const Key('center_play_button'),

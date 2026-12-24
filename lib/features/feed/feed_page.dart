@@ -122,6 +122,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   double? _customBrightness;
   bool _clearScreenMode = false;
   bool _hasShownIntroThisSession = false;
+  bool _hasSwipedInFeed = false;
   bool _autoOverlayHidden = false;
   bool _isLandscape = false;
   bool _isScreenLocked = false;
@@ -843,6 +844,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   }
 
   Future<void> _onPageChanged(int index) async {
+    _hasSwipedInFeed = true;
     if (_autoOverlayHidden) {
       setState(() => _autoOverlayHidden = false);
     }
@@ -1352,6 +1354,10 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                   item: item,
                   handle: handle,
                   isActive: index == feedState.currentIndex,
+                  expectAutoPlay: _hasSwipedInFeed ||
+                      returnTab != null ||
+                      prefs.autoPlayOnEnterFeed ||
+                      index != feedState.currentIndex,
                   resolveCachedThumbnail:
                       ref.read(thumbnailServiceProvider).getCachedPath,
                   externalError: _playbackErrorItemId == item.id
@@ -1527,12 +1533,14 @@ class FeedItemSlide extends StatefulWidget {
     this.showZoomResetButton = true,
     this.isStandalone = false,
     this.isActive = true,
+    this.expectAutoPlay = false,
     this.resolveCachedThumbnail,
   });
 
   final MediaItem item;
   final VideoPlayerHandle? handle;
   final bool isActive;
+  final bool expectAutoPlay;
   final Future<String?> Function(String itemId)? resolveCachedThumbnail;
   final double playbackRate;
   final bool isSpeedLocked;
@@ -1579,6 +1587,7 @@ class FeedItemSlide extends StatefulWidget {
 
 class _FeedItemSlideState extends State<FeedItemSlide> {
   bool _playing = true;
+  bool _userPaused = false;
   bool _buffering = false;
   bool _controlsVisible = false;
   bool _lockHintVisible = false;
@@ -1642,6 +1651,9 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.item.id != widget.item.id ||
         oldWidget.item.thumbnailPath != widget.item.thumbnailPath) {
+      if (oldWidget.item.id != widget.item.id) {
+        _userPaused = false;
+      }
       _resolveFallbackThumbnail();
     }
     if (oldWidget.handle != widget.handle) {
@@ -1653,6 +1665,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
         _resolutionTagArmed = true;
         _maybeShowResolutionTag();
       } else {
+        _userPaused = false;
         _stallHintTimer?.cancel();
         _hideResolutionTag();
       }
@@ -1862,6 +1875,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
     _playSub = handle.playingStream.listen((playing) {
       if (playing) {
         _sawPlaybackOnce = true;
+        _userPaused = false;
         _playbackError = null;
       }
       if (mounted) setState(() => _playing = playing);
@@ -2009,6 +2023,11 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
           );
     final effectiveError = _playbackError ?? widget.externalError;
 
+    final showCenterPlayButton = widget.isActive &&
+        !_buffering &&
+        handle != null &&
+        (_userPaused || (!widget.expectAutoPlay && !_sawPlaybackOnce));
+
     final showLandscapeControls = !widget.isScreenLocked &&
         widget.isLandscape &&
         !widget.isClearScreen &&
@@ -2061,6 +2080,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
             },
             onMultiTouchChanged: widget.onMultiTouchChanged,
             showZoomResetButton: widget.showZoomResetButton,
+            showCenterPlayButton: showCenterPlayButton,
             onTogglePlayPause: () {
               if (widget.isClearScreen) {
                 widget.onExitClearScreen();
@@ -2070,20 +2090,31 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                 widget.onWakeAutoOverlay?.call();
                 if (handle != null && handle.isPlaying) {
                   unawaited(handle.pause());
-                  setState(() => _playing = false);
+                  setState(() {
+                    _playing = false;
+                    _userPaused = true;
+                  });
                 } else if (isPlaying) {
-                  setState(() => _playing = false);
+                  setState(() {
+                    _playing = false;
+                    _userPaused = true;
+                  });
                 }
                 return;
               }
+              final wasPlaying = handle?.isPlaying ?? isPlaying;
+              final nextPlaying = !wasPlaying;
               if (handle != null) {
-                if (handle.isPlaying) {
+                if (wasPlaying) {
                   unawaited(handle.pause());
                 } else {
                   unawaited(handle.play());
                 }
               }
-              setState(() => _playing = !isPlaying);
+              setState(() {
+                _playing = nextPlaying;
+                _userPaused = !nextPlaying;
+              });
               widget.onResetAutoClear?.call();
             },
             onDoubleTapFavorite: widget.onToggleFavorite,

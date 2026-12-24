@@ -745,4 +745,80 @@ void main() {
       expect(find.byKey(const Key('feed_screen_lock_button')), findsNothing);
     },
   );
+
+  testWidgets(
+    'FeedItemSlide hides center play button on preloaded inactive slide and during autoPlay transition',
+    (WidgetTester tester) async {
+      final handle = _RichFakePlayerHandle();
+      await handle.pause();
+      const item = MediaItem(
+        id: 'swipe_hide_play_1',
+        sourceId: 'local_1',
+        sourceType: MediaSourceType.local,
+        relativePath: 'demo/swipe_hide_play_1.mp4',
+        title: '切页防闪测试视频',
+        uri: '/storage/emulated/0/demo/swipe_hide_play_1.mp4',
+        sizeBytes: 12 * 1024 * 1024,
+        durationMs: 60000,
+      );
+
+      Widget buildSlide({required bool isActive, required bool expectAutoPlay}) {
+        return MaterialApp(
+          locale: const Locale('zh', 'CN'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: FeedItemSlide(
+              item: item,
+              handle: handle,
+              isActive: isActive,
+              expectAutoPlay: expectAutoPlay,
+              playbackRate: 1.0,
+              isAudioOnly: false,
+              isClearScreen: false,
+              isLandscape: false,
+              isScreenLocked: false,
+              gesturePreset: GesturePreset.classicSwipe,
+              videoFitMode: VideoFitMode.contain,
+              longPressSpeed: 2.0,
+              favoriteIconStyle: FavoriteIconStyle.heart,
+              streamSpeedBps: 0,
+              onToggleFavorite: () {},
+              onOpenLongPressMenu: () {},
+              onExitClearScreen: () {},
+              onExitAudioOnly: () {},
+              onToggleLandscape: () {},
+              onToggleScreenLock: () {},
+            ),
+          ),
+        );
+      }
+
+      // 1. Preloaded neighbor slide (isActive: false) never shows center play button.
+      await tester.pumpWidget(buildSlide(isActive: false, expectAutoPlay: false));
+      await tester.pump();
+      expect(find.byKey(const Key('center_play_button')), findsNothing);
+
+      // 2. Active slide awaiting async autoPlay start does not flash center play button.
+      await tester.pumpWidget(buildSlide(isActive: true, expectAutoPlay: true));
+      await tester.pump();
+      expect(find.byKey(const Key('center_play_button')), findsNothing);
+
+      // 3. Once playback starts and the user explicitly pauses, center play button shows.
+      await handle.play();
+      await tester.pump();
+      expect(find.byKey(const Key('center_play_button')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('swipe_gesture_detector')));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(handle.isPlaying, isFalse);
+      expect(find.byKey(const Key('center_play_button')), findsOneWidget);
+
+      // Tapping center play button resumes playback and hides it again.
+      await tester.tap(find.byKey(const Key('center_play_button')));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(handle.isPlaying, isTrue);
+      expect(find.byKey(const Key('center_play_button')), findsNothing);
+    },
+  );
 }
