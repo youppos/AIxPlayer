@@ -117,12 +117,10 @@ class MainActivity : FlutterFragmentActivity() {
                         }
                     }
                     "startOrUpdate" -> {
-                        val title = call.argument<String>("title") ?: "正在下载视频"
                         val progress = call.argument<Int>("progress") ?: -1
                         val activeCount = call.argument<Int>("activeCount") ?: 1
                         val intent = Intent(this, DownloadForegroundService::class.java).apply {
                             action = DownloadForegroundService.ACTION_START_OR_UPDATE
-                            putExtra(DownloadForegroundService.EXTRA_TITLE, title)
                             putExtra(DownloadForegroundService.EXTRA_PROGRESS, progress)
                             putExtra(DownloadForegroundService.EXTRA_ACTIVE_COUNT, activeCount)
                         }

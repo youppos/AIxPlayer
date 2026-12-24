@@ -86,7 +86,7 @@ class NetworkVideoCache {
         : -1;
     unawaited(
       DownloadForegroundBridge.startOrUpdate(
-        title: primary.title,
+        title: '',
         progressPercent: pct,
         activeCount: active.length,
       ),
