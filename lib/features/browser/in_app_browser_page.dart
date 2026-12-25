@@ -74,6 +74,8 @@ class _InAppBrowserPageState extends ConsumerState<InAppBrowserPage> {
   bool _adblockEnabled = true;
   bool _erudaEnabled = false;
   double _progress = 1.0;
+  String? _resolvedUserAgent;
+  bool _isPopupOpen = false;
 
   static const int _maxConsoleLogs = 100;
   static const String _jsErudaLoad = '''
@@ -110,6 +112,156 @@ try {
     _urlCtrl = TextEditingController();
     _homeSearchCtrl = TextEditingController();
     _loadPersistedBrowserData();
+    unawaited(_resolveUserAgent());
+  }
+
+  /// Strips the Android WebView `; wv` / `Version/x.y` markers while keeping
+  /// the device's real Chromium version so UA matches Client Hints.
+  static String? _sanitizeWebViewUserAgent(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final cleaned = trimmed
+        .replaceAll('; wv', '')
+        .replaceAll(RegExp(r'\s*Version/[\d.]+\s*'), ' ')
+        .replaceAll(RegExp(r'\s{2,}'), ' ')
+        .trim();
+    return cleaned.isEmpty ? null : cleaned;
+  }
+
+  Future<void> _resolveUserAgent() async {
+    if (kIsWeb) return;
+    try {
+      final rawUa = await InAppWebViewController.getDefaultUserAgent();
+      final sanitized = _sanitizeWebViewUserAgent(rawUa);
+      if (sanitized == null || !mounted) return;
+      _resolvedUserAgent = sanitized;
+      final ctrl = _webCtrl;
+      if (ctrl != null) {
+        await ctrl.setSettings(settings: _buildWebViewSettings());
+      }
+    } catch (_) {}
+  }
+
+  List<ContentBlocker> _buildContentBlockers() {
+    if (!_adblockEnabled) return const [];
+    return [
+      for (final host in AdblockFilter.defaultBlockedHosts)
+        ContentBlocker(
+          trigger: ContentBlockerTrigger(
+            urlFilter: AdblockFilter.buildUrlFilterRegex(host),
+          ),
+          action: ContentBlockerAction(
+            type: ContentBlockerActionType.BLOCK,
+          ),
+        ),
+    ];
+  }
+
+  InAppWebViewSettings _buildWebViewSettings() {
+    return InAppWebViewSettings(
+      useHybridComposition: true,
+      useShouldOverrideUrlLoading: true,
+      useOnLoadResource: true,
+      useOnDownloadStart: true,
+      javaScriptEnabled: true,
+      javaScriptCanOpenWindowsAutomatically: true,
+      supportMultipleWindows: true,
+      domStorageEnabled: true,
+      databaseEnabled: true,
+      thirdPartyCookiesEnabled: true,
+      mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
+      mediaPlaybackRequiresUserGesture: false,
+      allowsInlineMediaPlayback: true,
+      contentBlockers: _buildContentBlockers(),
+      userAgent: _resolvedUserAgent,
+    );
+  }
+
+  Future<NavigationActionPolicy> _handleShouldOverrideUrlLoading(
+    InAppWebViewController ctrl,
+    NavigationAction navAction,
+  ) async {
+    final uri = navAction.request.url;
+    if (uri == null) {
+      return NavigationActionPolicy.ALLOW;
+    }
+    final scheme = uri.scheme.toLowerCase();
+    if (const {
+      'http',
+      'https',
+      'about',
+      'data',
+      'blob',
+      'javascript',
+    }.contains(scheme)) {
+      return NavigationActionPolicy.ALLOW;
+    }
+
+    // Convert bilibili://video/<aid|bvid> deep links back to web URL.
+    if (scheme == 'bilibili' &&
+        uri.host == 'video' &&
+        uri.pathSegments.isNotEmpty) {
+      final vid = uri.pathSegments.first.trim();
+      if (vid.isNotEmpty) {
+        final webUrl = RegExp(r'^\d+$').hasMatch(vid)
+            ? 'https://m.bilibili.com/video/av$vid'
+            : 'https://m.bilibili.com/video/$vid';
+        await ctrl.loadUrl(
+          urlRequest: URLRequest(url: WebUri(webUrl)),
+        );
+      }
+    } else if (scheme == 'intent') {
+      final raw = uri.toString();
+      final match = RegExp(
+        r'S\.browser_fallback_url=([^;]+)',
+      ).firstMatch(raw);
+      if (match != null) {
+        final fallback = Uri.decodeComponent(match.group(1)!);
+        if (fallback.startsWith('http://') ||
+            fallback.startsWith('https://')) {
+          await ctrl.loadUrl(
+            urlRequest: URLRequest(url: WebUri(fallback)),
+          );
+        }
+      }
+    }
+    // Block unknown app-scheme hijacking so WebView never hits ERR_UNKNOWN_URL_SCHEME.
+    return NavigationActionPolicy.CANCEL;
+  }
+
+  Future<bool> _handleCreateWindow(
+    InAppWebViewController ctrl,
+    CreateWindowAction createWindowAction,
+  ) async {
+    if (!mounted) return false;
+    final requestUrl = createWindowAction.request.url;
+    // Allow sites (including OAuth flows like Google Sign-In) to open a
+    // linked popup WebView so window.opener/postMessage and cookies work.
+    if (_isPopupOpen) {
+      if (requestUrl != null) {
+        final scheme = requestUrl.scheme.toLowerCase();
+        if (scheme == 'http' || scheme == 'https') {
+          await ctrl.loadUrl(urlRequest: createWindowAction.request);
+        }
+      }
+      return false;
+    }
+    _isPopupOpen = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogCtx) => _BrowserPopupDialog(
+          windowId: createWindowAction.windowId,
+          initialUrl: requestUrl,
+          initialSettings: _buildWebViewSettings(),
+          onShouldOverrideUrlLoading: _handleShouldOverrideUrlLoading,
+        ),
+      );
+    } finally {
+      _isPopupOpen = false;
+    }
+    return true;
   }
 
   @override
@@ -1650,36 +1802,7 @@ try {
                             initialUrlRequest: URLRequest(
                               url: WebUri(_currentUrl),
                             ),
-                            initialSettings: InAppWebViewSettings(
-                              useHybridComposition: true,
-                              useShouldOverrideUrlLoading: true,
-                              useOnLoadResource: true,
-                              useOnDownloadStart: true,
-                              javaScriptEnabled: true,
-                              domStorageEnabled: true,
-                              databaseEnabled: true,
-                              thirdPartyCookiesEnabled: true,
-                              mixedContentMode:
-                                  MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
-                              mediaPlaybackRequiresUserGesture: false,
-                              allowsInlineMediaPlayback: true,
-                              contentBlockers: _adblockEnabled
-                                  ? [
-                                      for (final host
-                                          in AdblockFilter.defaultBlockedHosts)
-                                        ContentBlocker(
-                                          trigger: ContentBlockerTrigger(
-                                            urlFilter: '.*$host.*',
-                                          ),
-                                          action: ContentBlockerAction(
-                                            type: ContentBlockerActionType.BLOCK,
-                                          ),
-                                        ),
-                                    ]
-                                  : const [],
-                              userAgent:
-                                  'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36',
-                            ),
+                            initialSettings: _buildWebViewSettings(),
                             onWebViewCreated: (ctrl) {
                               _webCtrl = ctrl;
                               ctrl.addJavaScriptHandler(
@@ -1699,56 +1822,9 @@ try {
                                 },
                               );
                             },
-                            shouldOverrideUrlLoading: (ctrl, navAction) async {
-                              final uri = navAction.request.url;
-                              if (uri == null) {
-                                return NavigationActionPolicy.ALLOW;
-                              }
-                              final scheme = uri.scheme.toLowerCase();
-                              if (const {
-                                'http',
-                                'https',
-                                'about',
-                                'data',
-                                'blob',
-                                'javascript',
-                              }.contains(scheme)) {
-                                return NavigationActionPolicy.ALLOW;
-                              }
-
-                              // Convert bilibili://video/<aid|bvid> deep links back to web URL.
-                              if (scheme == 'bilibili' &&
-                                  uri.host == 'video' &&
-                                  uri.pathSegments.isNotEmpty) {
-                                final vid = uri.pathSegments.first.trim();
-                                if (vid.isNotEmpty) {
-                                  final webUrl = RegExp(r'^\d+$').hasMatch(vid)
-                                      ? 'https://m.bilibili.com/video/av$vid'
-                                      : 'https://m.bilibili.com/video/$vid';
-                                  await ctrl.loadUrl(
-                                    urlRequest: URLRequest(url: WebUri(webUrl)),
-                                  );
-                                }
-                              } else if (scheme == 'intent') {
-                                final raw = uri.toString();
-                                final match = RegExp(
-                                  r'S\.browser_fallback_url=([^;]+)',
-                                ).firstMatch(raw);
-                                if (match != null) {
-                                  final fallback =
-                                      Uri.decodeComponent(match.group(1)!);
-                                  if (fallback.startsWith('http://') ||
-                                      fallback.startsWith('https://')) {
-                                    await ctrl.loadUrl(
-                                      urlRequest:
-                                          URLRequest(url: WebUri(fallback)),
-                                    );
-                                  }
-                                }
-                              }
-                              // Block unknown app-scheme hijacking so WebView never hits ERR_UNKNOWN_URL_SCHEME.
-                              return NavigationActionPolicy.CANCEL;
-                            },
+                            shouldOverrideUrlLoading:
+                                _handleShouldOverrideUrlLoading,
+                            onCreateWindow: _handleCreateWindow,
                             onEnterFullscreen: (ctrl) {
                               unawaited(_enterBrowserFullscreen(ctrl));
                             },
@@ -1805,6 +1881,9 @@ try {
                             },
                             onReceivedError: (_, request, error) {
                               if (request.isForMainFrame ?? true) {
+                                debugPrint(
+                                  '[Browser] Main-frame error url=${request.url} type=${error.type} desc=${error.description}',
+                                );
                                 if (!mounted) return;
                                 setState(() {
                                   _loadError =
@@ -2939,6 +3018,147 @@ class _BrowserMenuTile extends StatelessWidget {
             style: TextStyle(fontSize: 12, color: fgColor),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _BrowserPopupDialog extends StatefulWidget {
+  const _BrowserPopupDialog({
+    required this.windowId,
+    required this.initialSettings,
+    required this.onShouldOverrideUrlLoading,
+    this.initialUrl,
+  });
+
+  final int windowId;
+  final WebUri? initialUrl;
+  final InAppWebViewSettings initialSettings;
+  final Future<NavigationActionPolicy> Function(
+    InAppWebViewController ctrl,
+    NavigationAction navAction,
+  ) onShouldOverrideUrlLoading;
+
+  @override
+  State<_BrowserPopupDialog> createState() => _BrowserPopupDialogState();
+}
+
+class _BrowserPopupDialogState extends State<_BrowserPopupDialog> {
+  String _title = '打开窗口';
+  double _progress = 0.0;
+  String? _error;
+  InAppWebViewController? _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final host = widget.initialUrl?.host;
+    if (host != null && host.isNotEmpty) {
+      _title = host;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Dialog.fullscreen(
+      child: Scaffold(
+        appBar: AppBar(
+          toolbarHeight: 48,
+          leading: IconButton(
+            tooltip: '关闭窗口',
+            icon: const Icon(Icons.close_rounded),
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
+          title: Text(
+            _title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 15),
+          ),
+          bottom: _progress < 1.0
+              ? PreferredSize(
+                  preferredSize: const Size.fromHeight(2),
+                  child: LinearProgressIndicator(value: _progress, minHeight: 2),
+                )
+              : null,
+        ),
+        body: Stack(
+          children: [
+            InAppWebView(
+              windowId: widget.windowId,
+              initialSettings: widget.initialSettings,
+              onWebViewCreated: (ctrl) => _ctrl = ctrl,
+              shouldOverrideUrlLoading: widget.onShouldOverrideUrlLoading,
+              onTitleChanged: (_, title) {
+                if (title != null && title.trim().isNotEmpty && mounted) {
+                  setState(() => _title = title.trim());
+                }
+              },
+              onLoadStart: (_, url) {
+                if (!mounted) return;
+                setState(() {
+                  _error = null;
+                  if (url != null && url.host.isNotEmpty) {
+                    _title = url.host;
+                  }
+                });
+              },
+              onProgressChanged: (_, p) {
+                if (mounted) setState(() => _progress = p / 100.0);
+              },
+              onReceivedError: (_, request, error) {
+                if (request.isForMainFrame ?? true) {
+                  debugPrint(
+                    '[BrowserPopup] Main-frame error url=${request.url} type=${error.type} desc=${error.description}',
+                  );
+                  if (!mounted) return;
+                  setState(() {
+                    _error = '页面加载失败：${error.description} (${error.type})';
+                  });
+                }
+              },
+              onCloseWindow: (_) {
+                if (mounted) Navigator.of(context).pop();
+              },
+            ),
+            if (_error != null)
+              ColoredBox(
+                color: colorScheme.surface,
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.wifi_off_rounded, size: 40),
+                        const SizedBox(height: 12),
+                        Text(_error!, textAlign: TextAlign.center),
+                        const SizedBox(height: 16),
+                        Wrap(
+                          spacing: 12,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: () {
+                                setState(() => _error = null);
+                                _ctrl?.reload();
+                              },
+                              icon: const Icon(Icons.refresh_rounded),
+                              label: const Text('重试'),
+                            ),
+                            OutlinedButton(
+                              onPressed: () => Navigator.of(context).pop(),
+                              child: const Text('关闭'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
