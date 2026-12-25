@@ -18,7 +18,8 @@ enum FeedPlaybackMode {
   listLoop('列表循环'),
   singleLoop('单片循环'),
   shuffleNoRepeat('无重复随机'),
-  smartRecommend('智能推荐');
+  smartRecommend('智能推荐'),
+  unwatchedRecommend('未看推荐');
 
   const FeedPlaybackMode(this.label);
   final String label;
@@ -448,7 +449,8 @@ class FeedController extends Notifier<FeedState> {
       isLoading: false,
       aiRecommendReasons: _reasonsFromCache(_aiCache),
     );
-    if (state.playbackMode == FeedPlaybackMode.smartRecommend) {
+    if (state.playbackMode == FeedPlaybackMode.smartRecommend ||
+        state.playbackMode == FeedPlaybackMode.unwatchedRecommend) {
       unawaited(refreshAiRecommendations(force: false));
     }
   }
@@ -504,7 +506,8 @@ class FeedController extends Notifier<FeedState> {
       currentIndex: ordered.isEmpty ? 0 : nextIndex,
       queueRevision: state.queueRevision + 1,
     );
-    if (mode == FeedPlaybackMode.smartRecommend) {
+    if (mode == FeedPlaybackMode.smartRecommend ||
+        mode == FeedPlaybackMode.unwatchedRecommend) {
       unawaited(refreshAiRecommendations(force: false));
     }
   }
@@ -523,11 +526,13 @@ class FeedController extends Notifier<FeedState> {
     if (cache == null) return 0;
     _aiCache = cache;
     final reasons = _reasonsFromCache(cache);
-    if (state.playbackMode == FeedPlaybackMode.smartRecommend && force) {
+    if ((state.playbackMode == FeedPlaybackMode.smartRecommend ||
+            state.playbackMode == FeedPlaybackMode.unwatchedRecommend) &&
+        force) {
       final current = state.currentItem;
       final ordered = _applyOrder(
         _rawItems,
-        FeedPlaybackMode.smartRecommend,
+        state.playbackMode,
         keepFirstId: current?.id,
       );
       final nextIndex = current == null
@@ -753,6 +758,19 @@ class FeedController extends Notifier<FeedState> {
       case FeedPlaybackMode.smartRecommend:
         final sorted = HybridRecommendService.sortRecommended(
           copy,
+          aiCache: _aiCache,
+          rng: _rng,
+        );
+        copy
+          ..clear()
+          ..addAll(sorted);
+        break;
+      case FeedPlaybackMode.unwatchedRecommend:
+        final unwatched =
+            copy.where((e) => e.playCount == 0).toList(growable: false);
+        final pool = unwatched.isNotEmpty ? unwatched : copy;
+        final sorted = HybridRecommendService.sortRecommended(
+          pool,
           aiCache: _aiCache,
           rng: _rng,
         );

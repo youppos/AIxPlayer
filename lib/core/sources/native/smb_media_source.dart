@@ -731,7 +731,13 @@ class SmbMediaSource
 
   /// Opens a [RandomAccessByteSource] for [SmbStreamProxy] to serve HTTP Range
   /// requests directly from the SMB share.
-  Future<RandomAccessByteSource?> openByteSource(String relativeOrFullPath) async {
+  ///
+  /// When [useCache] is `false` (e.g. network speed tests), reads bypass and do
+  /// not populate the in-memory block cache.
+  Future<RandomAccessByteSource?> openByteSource(
+    String relativeOrFullPath, {
+    bool useCache = true,
+  }) async {
     return _withReconnectRetry((conn) async {
       final smbPath = relativeOrFullPath.startsWith('/')
           ? relativeOrFullPath
@@ -747,7 +753,7 @@ class SmbMediaSource
         getSocketPool: (desired) => _ensureReadSocketPool(conn, desired),
         file: smbFile,
         contentType: SmbStreamProxy.mimeTypeForPath(smbFile.name),
-        blockCache: _blockCache,
+        blockCache: useCache ? _blockCache : null,
         onNetworkBytes: onNetworkBytes,
         onConnectionError: (failedConn, error) {
           if (!_isStaleSessionError(error)) return;
@@ -904,7 +910,7 @@ class _SmbRandomAccessByteSource implements RandomAccessByteSource {
   final SmbConnect primaryConn;
   final Future<List<SmbConnect>> Function(int desiredTotal) getSocketPool;
   final SmbFile file;
-  final _SmbBlockCache blockCache;
+  final _SmbBlockCache? blockCache;
   final void Function(int bytes)? onNetworkBytes;
   final void Function(SmbConnect conn, Object error)? onConnectionError;
 
@@ -941,7 +947,7 @@ class _SmbRandomAccessByteSource implements RandomAccessByteSource {
     // HTTP Range seeks within the same 512 KB region).
     while (yieldOffset < end) {
       final blockStart = (yieldOffset ~/ blockSize) * blockSize;
-      final cached = blockCache.get(file.path, blockStart);
+      final cached = blockCache?.get(file.path, blockStart);
       if (cached == null) break;
       final inBlock = yieldOffset - blockStart;
       if (inBlock >= cached.length) break;
@@ -1044,7 +1050,7 @@ class _SmbRandomAccessByteSource implements RandomAccessByteSource {
       final firstBlock =
           await readBlockOnHandle(firstHandle, firstBlockStart, firstBlockLen);
       if (firstBlock.isEmpty) return;
-      blockCache.put(file.path, firstBlockStart, firstBlock);
+      blockCache?.put(file.path, firstBlockStart, firstBlock);
       final firstInBlock = yieldOffset - firstBlockStart;
       if (firstInBlock < firstBlock.length) {
         final take = min(end - yieldOffset, firstBlock.length - firstInBlock);
@@ -1059,7 +1065,7 @@ class _SmbRandomAccessByteSource implements RandomAccessByteSource {
       // Drain any subsequent blocks already present in cache.
       while (yieldOffset < end) {
         final bStart = (yieldOffset ~/ blockSize) * blockSize;
-        final cached = blockCache.get(file.path, bStart);
+        final cached = blockCache?.get(file.path, bStart);
         if (cached == null) break;
         final inBlock = yieldOffset - bStart;
         if (inBlock >= cached.length) break;
@@ -1116,7 +1122,7 @@ class _SmbRandomAccessByteSource implements RandomAccessByteSource {
             nextBlockStart < windowLimit) {
           final bStart = nextBlockStart;
           nextBlockStart += blockSize;
-          final cached = blockCache.get(file.path, bStart);
+          final cached = blockCache?.get(file.path, bStart);
           if (cached != null) {
             readyBlocks[bStart] = cached;
             continue;
@@ -1130,7 +1136,7 @@ class _SmbRandomAccessByteSource implements RandomAccessByteSource {
             try {
               final data = await readBlockOnHandle(slot, bStart, bLen);
               if (data.isNotEmpty) {
-                blockCache.put(file.path, bStart, data);
+                blockCache?.put(file.path, bStart, data);
               }
               readyBlocks[bStart] = data;
             } catch (e) {

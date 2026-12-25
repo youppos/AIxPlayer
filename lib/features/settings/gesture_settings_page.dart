@@ -37,6 +37,66 @@ class GestureSettingsPage extends ConsumerWidget {
             onSelect: notifier.setLandscapeGesturePreset,
           ),
           const SizedBox(height: 20),
+          _SectionLabel(
+            label: '垂直滑动调节（左 1/4 · 右 1/4）',
+            color: tokens.mutedText,
+          ),
+          Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: tokens.hairlineSeparator, width: 0.7),
+            ),
+            child: Material(
+              color: tokens.cardBackground,
+              borderRadius: BorderRadius.circular(14),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  SwitchListTile(
+                    key: const Key('gesture_left_swipe_brightness_switch'),
+                    dense: true,
+                    title: const Text(
+                      '左边垂直滑动调节亮度',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    subtitle: Text(
+                      '屏幕左侧 1/4 上下滑调节亮度（5%~100%）',
+                      style: TextStyle(fontSize: 12, color: tokens.mutedText),
+                    ),
+                    value: prefs.leftVerticalSwipeBrightness,
+                    onChanged: notifier.setLeftVerticalSwipeBrightness,
+                  ),
+                  Divider(
+                    height: 1,
+                    indent: 14,
+                    endIndent: 14,
+                    color: tokens.hairlineSeparator,
+                  ),
+                  SwitchListTile(
+                    key: const Key('gesture_right_swipe_volume_switch'),
+                    dense: true,
+                    title: const Text(
+                      '右边垂直滑动调节音量',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    subtitle: Text(
+                      '屏幕右侧 1/4 上下滑调节音量（0%~200%）',
+                      style: TextStyle(fontSize: 12, color: tokens.mutedText),
+                    ),
+                    value: prefs.rightVerticalSwipeVolume,
+                    onChanged: notifier.setRightVerticalSwipeVolume,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
           _SectionLabel(label: '竖屏长按侧边功能（经典模式）', color: tokens.mutedText),
           Container(
             decoration: BoxDecoration(
@@ -114,36 +174,6 @@ class GestureSettingsPage extends ConsumerWidget {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        _QuickComboChip(
-                          label: '左音量 · 右亮度',
-                          selected: prefs.leftEdgeLongPressAction ==
-                                  EdgeLongPressAction.volume &&
-                              prefs.rightEdgeLongPressAction ==
-                                  EdgeLongPressAction.brightness,
-                          onTap: () {
-                            notifier.setLeftEdgeLongPressAction(
-                              EdgeLongPressAction.volume,
-                            );
-                            notifier.setRightEdgeLongPressAction(
-                              EdgeLongPressAction.brightness,
-                            );
-                          },
-                        ),
-                        _QuickComboChip(
-                          label: '左亮度 · 右音量',
-                          selected: prefs.leftEdgeLongPressAction ==
-                                  EdgeLongPressAction.brightness &&
-                              prefs.rightEdgeLongPressAction ==
-                                  EdgeLongPressAction.volume,
-                          onTap: () {
-                            notifier.setLeftEdgeLongPressAction(
-                              EdgeLongPressAction.brightness,
-                            );
-                            notifier.setRightEdgeLongPressAction(
-                              EdgeLongPressAction.volume,
-                            );
-                          },
-                        ),
                         _QuickComboChip(
                           label: '两侧多档倍速',
                           selected: prefs.leftEdgeLongPressAction ==

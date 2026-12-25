@@ -54,6 +54,15 @@ enum PortraitAutoClearDelay {
   never,
 }
 
+/// How the hidden bottom navigation bar on the Feed tab can be revealed.
+enum FeedBottomBarWakeMode {
+  /// Only pressing the system Back button reveals the bottom bar.
+  backOnly,
+
+  /// Tapping to pause/wake controls (or pressing Back) reveals the bottom bar.
+  tapOrBack,
+}
+
 extension PortraitAutoClearDelayX on PortraitAutoClearDelay {
   Duration? get duration => switch (this) {
         PortraitAutoClearDelay.sec1 => const Duration(seconds: 1),
@@ -145,12 +154,6 @@ enum EdgeLongPressAction {
   /// Fixed 2x temporary boost with slide-down lock target (classic Douyin style).
   fixed2xLock,
 
-  /// Vertical capsule slider controlling software volume (`0% ~ 200%`).
-  volume,
-
-  /// Vertical capsule slider controlling screen brightness (`5% ~ 100%`).
-  brightness,
-
   /// Same as center long-press: open the playback options menu.
   menu,
 
@@ -163,8 +166,6 @@ extension EdgeLongPressActionX on EdgeLongPressAction {
   String get label => switch (this) {
         EdgeLongPressAction.variableSpeed => '多档倍速条',
         EdgeLongPressAction.fixed2xLock => '固定 2 倍速（下滑锁定）',
-        EdgeLongPressAction.volume => '调节音量（0%~200%）',
-        EdgeLongPressAction.brightness => '调节亮度（5%~100%）',
         EdgeLongPressAction.menu => '打开播放菜单',
         EdgeLongPressAction.deleteSlide => '删除当前视频（下滑确认）',
       };
@@ -172,8 +173,6 @@ extension EdgeLongPressActionX on EdgeLongPressAction {
   String get shortLabel => switch (this) {
         EdgeLongPressAction.variableSpeed => '多档倍速条',
         EdgeLongPressAction.fixed2xLock => '固定 2 倍速',
-        EdgeLongPressAction.volume => '调节音量',
-        EdgeLongPressAction.brightness => '调节亮度',
         EdgeLongPressAction.menu => '播放菜单',
         EdgeLongPressAction.deleteSlide => '下滑删除',
       };
@@ -181,8 +180,6 @@ extension EdgeLongPressActionX on EdgeLongPressAction {
   String get description => switch (this) {
         EdgeLongPressAction.variableSpeed => '长按弹出 5 档竖向倍速条，上下滑选档，松手即生效',
         EdgeLongPressAction.fixed2xLock => '长按临时 2x，滑到底部小锁松手锁定；原地松手恢复原速',
-        EdgeLongPressAction.volume => '长按弹出竖向胶囊音量条（含 100% 刻度），上下滑调节',
-        EdgeLongPressAction.brightness => '长按弹出竖向胶囊亮度条，上下滑实时调节屏幕亮度',
         EdgeLongPressAction.menu => '不区分边缘，统一打开播放选项菜单',
         EdgeLongPressAction.deleteSlide => '长按在拇指旁浮现删除气泡，轻滑进入松手删除；滑开或原地松手取消',
       };
@@ -609,6 +606,8 @@ class AppPreferences {
     this.portraitGesturePreset = GesturePreset.classicSwipe,
     this.landscapeGesturePreset = GesturePreset.douyinSelected,
     this.portraitAutoClearDelay = PortraitAutoClearDelay.sec3,
+    this.autoHideFeedBottomBar = false,
+    this.feedBottomBarWakeMode = FeedBottomBarWakeMode.backOnly,
     this.portraitAutoClearSeconds,
     this.autoResumeEnabled = true,
     this.autoResumeShowToast = true,
@@ -619,6 +618,8 @@ class AppPreferences {
     this.edgeSpeedBarStyle = EdgeSpeedBarStyle.capsule,
     this.leftEdgeLongPressAction = EdgeLongPressAction.variableSpeed,
     this.rightEdgeLongPressAction = EdgeLongPressAction.variableSpeed,
+    this.leftVerticalSwipeBrightness = false,
+    this.rightVerticalSwipeVolume = false,
     this.portraitVideoFit = VideoFitMode.contain,
     this.landscapeVideoFit = VideoFitMode.contain,
     this.networkCacheStrategy = NetworkCacheStrategy.deepWatch,
@@ -671,6 +672,8 @@ class AppPreferences {
   final GesturePreset portraitGesturePreset;
   final GesturePreset landscapeGesturePreset;
   final PortraitAutoClearDelay portraitAutoClearDelay;
+  final bool autoHideFeedBottomBar;
+  final FeedBottomBarWakeMode feedBottomBarWakeMode;
 
   /// Optional custom portrait auto-clear delay in seconds.
   /// When non-null, overrides [portraitAutoClearDelay]: `<= 0` means never hide.
@@ -708,6 +711,8 @@ class AppPreferences {
   final EdgeSpeedBarStyle edgeSpeedBarStyle;
   final EdgeLongPressAction leftEdgeLongPressAction;
   final EdgeLongPressAction rightEdgeLongPressAction;
+  final bool leftVerticalSwipeBrightness;
+  final bool rightVerticalSwipeVolume;
   final VideoFitMode portraitVideoFit;
   final VideoFitMode landscapeVideoFit;
   final NetworkCacheStrategy networkCacheStrategy;
@@ -798,6 +803,8 @@ class AppPreferences {
     GesturePreset? portraitGesturePreset,
     GesturePreset? landscapeGesturePreset,
     PortraitAutoClearDelay? portraitAutoClearDelay,
+    bool? autoHideFeedBottomBar,
+    FeedBottomBarWakeMode? feedBottomBarWakeMode,
     int? portraitAutoClearSeconds,
     bool clearPortraitAutoClearSeconds = false,
     bool? autoResumeEnabled,
@@ -809,6 +816,8 @@ class AppPreferences {
     EdgeSpeedBarStyle? edgeSpeedBarStyle,
     EdgeLongPressAction? leftEdgeLongPressAction,
     EdgeLongPressAction? rightEdgeLongPressAction,
+    bool? leftVerticalSwipeBrightness,
+    bool? rightVerticalSwipeVolume,
     VideoFitMode? portraitVideoFit,
     VideoFitMode? landscapeVideoFit,
     NetworkCacheStrategy? networkCacheStrategy,
@@ -861,6 +870,10 @@ class AppPreferences {
           landscapeGesturePreset ?? this.landscapeGesturePreset,
       portraitAutoClearDelay:
           portraitAutoClearDelay ?? this.portraitAutoClearDelay,
+      autoHideFeedBottomBar:
+          autoHideFeedBottomBar ?? this.autoHideFeedBottomBar,
+      feedBottomBarWakeMode:
+          feedBottomBarWakeMode ?? this.feedBottomBarWakeMode,
       portraitAutoClearSeconds: clearPortraitAutoClearSeconds
           ? null
           : (portraitAutoClearSeconds ?? this.portraitAutoClearSeconds),
@@ -877,6 +890,10 @@ class AppPreferences {
           leftEdgeLongPressAction ?? this.leftEdgeLongPressAction,
       rightEdgeLongPressAction:
           rightEdgeLongPressAction ?? this.rightEdgeLongPressAction,
+      leftVerticalSwipeBrightness:
+          leftVerticalSwipeBrightness ?? this.leftVerticalSwipeBrightness,
+      rightVerticalSwipeVolume:
+          rightVerticalSwipeVolume ?? this.rightVerticalSwipeVolume,
       portraitVideoFit: portraitVideoFit ?? this.portraitVideoFit,
       landscapeVideoFit: landscapeVideoFit ?? this.landscapeVideoFit,
       networkCacheStrategy:
@@ -950,6 +967,10 @@ Future<AppPreferences> loadPersistedAppPreferences(
     final savedLandscapeGesture = await vault.readAppPref('landscape_gesture');
     final savedAutoClearDelay =
         await vault.readAppPref('portrait_auto_clear_delay');
+    final savedAutoHideFeedBottomBar =
+        await vault.readAppPref('auto_hide_feed_bottom_bar');
+    final savedFeedBottomBarWakeMode =
+        await vault.readAppPref('feed_bottom_bar_wake_mode');
     final savedAutoClearSeconds =
         await vault.readAppPref('portrait_auto_clear_seconds');
     final savedAutoResumeEnabled =
@@ -967,6 +988,10 @@ Future<AppPreferences> loadPersistedAppPreferences(
         await vault.readAppPref('edge_speed_bar_style');
     final savedLeftEdgeAction =
         await vault.readAppPref('left_edge_long_press_action');
+    final savedLeftSwipeBrightness =
+        await vault.readAppPref('left_vertical_swipe_brightness');
+    final savedRightSwipeVolume =
+        await vault.readAppPref('right_vertical_swipe_volume');
     final savedRightEdgeAction =
         await vault.readAppPref('right_edge_long_press_action');
     final savedPortraitFit = await vault.readAppPref('portrait_video_fit');
@@ -1114,6 +1139,13 @@ Future<AppPreferences> loadPersistedAppPreferences(
               .where((d) => d.name == savedAutoClearDelay)
               .firstOrNull ??
           prefs.portraitAutoClearDelay,
+      autoHideFeedBottomBar: savedAutoHideFeedBottomBar != null
+          ? savedAutoHideFeedBottomBar == 'true'
+          : prefs.autoHideFeedBottomBar,
+      feedBottomBarWakeMode: FeedBottomBarWakeMode.values
+              .where((m) => m.name == savedFeedBottomBarWakeMode)
+              .firstOrNull ??
+          prefs.feedBottomBarWakeMode,
       portraitAutoClearSeconds: savedAutoClearSeconds != null
           ? int.tryParse(savedAutoClearSeconds)?.clamp(0, 600)
           : prefs.portraitAutoClearSeconds,
@@ -1150,6 +1182,12 @@ Future<AppPreferences> loadPersistedAppPreferences(
               .where((e) => e.name == savedRightEdgeAction)
               .firstOrNull ??
           prefs.rightEdgeLongPressAction,
+      leftVerticalSwipeBrightness: savedLeftSwipeBrightness != null
+          ? savedLeftSwipeBrightness == 'true'
+          : prefs.leftVerticalSwipeBrightness,
+      rightVerticalSwipeVolume: savedRightSwipeVolume != null
+          ? savedRightSwipeVolume == 'true'
+          : prefs.rightVerticalSwipeVolume,
       portraitVideoFit: parseFit(savedPortraitFit) ?? prefs.portraitVideoFit,
       landscapeVideoFit:
           parseFit(savedLandscapeFit) ?? prefs.landscapeVideoFit,
@@ -1342,6 +1380,18 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
     unawaited(_savePref('portrait_auto_clear_seconds', ''));
   }
 
+  void setAutoHideFeedBottomBar(bool enabled) {
+    state = state.copyWith(autoHideFeedBottomBar: enabled);
+    unawaited(
+      _savePref('auto_hide_feed_bottom_bar', enabled ? 'true' : 'false'),
+    );
+  }
+
+  void setFeedBottomBarWakeMode(FeedBottomBarWakeMode mode) {
+    state = state.copyWith(feedBottomBarWakeMode: mode);
+    unawaited(_savePref('feed_bottom_bar_wake_mode', mode.name));
+  }
+
   void setPortraitAutoClearSeconds(int seconds) {
     final clamped = seconds.clamp(0, 600);
     final legacy = switch (clamped) {
@@ -1404,6 +1454,20 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
   void setRightEdgeLongPressAction(EdgeLongPressAction action) {
     state = state.copyWith(rightEdgeLongPressAction: action);
     unawaited(_savePref('right_edge_long_press_action', action.name));
+  }
+
+  void setLeftVerticalSwipeBrightness(bool enabled) {
+    state = state.copyWith(leftVerticalSwipeBrightness: enabled);
+    unawaited(
+      _savePref('left_vertical_swipe_brightness', enabled ? 'true' : 'false'),
+    );
+  }
+
+  void setRightVerticalSwipeVolume(bool enabled) {
+    state = state.copyWith(rightVerticalSwipeVolume: enabled);
+    unawaited(
+      _savePref('right_vertical_swipe_volume', enabled ? 'true' : 'false'),
+    );
   }
 
   void setPortraitVideoFit(VideoFitMode mode) {

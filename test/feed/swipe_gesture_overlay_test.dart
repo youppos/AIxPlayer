@@ -171,8 +171,8 @@ void main() {
                 isPlaying: true,
                 currentPosition: const Duration(seconds: 10),
                 totalDuration: const Duration(seconds: 60),
-                leftEdgeAction: EdgeLongPressAction.volume,
-                rightEdgeAction: EdgeLongPressAction.brightness,
+                enableLeftSwipeBrightness: true,
+                enableRightSwipeVolume: true,
                 currentVolume: 100.0,
                 currentBrightness: 0.5,
                 onVolumeChange: (v) => lastVolume = v,
@@ -187,25 +187,27 @@ void main() {
         ),
       );
 
-      // Left edge long-press + drag up adjusts volume.
+      // Left 1/4 vertical drag down adjusts brightness.
       final leftGesture = await tester.startGesture(const Offset(30, 400));
-      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
-      expect(find.byKey(const Key('edge_volume_bar')), findsOneWidget);
-      await leftGesture.moveBy(const Offset(0, -55));
+      await leftGesture.moveBy(const Offset(0, 30));
       await tester.pump();
-      expect(lastVolume, isNotNull);
-      expect(lastVolume!, greaterThan(100.0));
+      await leftGesture.moveBy(const Offset(0, 60));
+      await tester.pump();
+      expect(find.byKey(const Key('edge_brightness_bar')), findsOneWidget);
+      expect(lastBrightness, isNotNull);
+      expect(lastBrightness!, lessThan(0.5));
       await leftGesture.up();
       await tester.pump(const Duration(seconds: 2));
 
-      // Right edge long-press + drag down adjusts brightness.
+      // Right 1/4 vertical drag up adjusts volume.
       final rightGesture = await tester.startGesture(const Offset(370, 400));
-      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
-      expect(find.byKey(const Key('edge_brightness_bar')), findsOneWidget);
-      await rightGesture.moveBy(const Offset(0, 60));
+      await rightGesture.moveBy(const Offset(0, -30));
       await tester.pump();
-      expect(lastBrightness, isNotNull);
-      expect(lastBrightness!, lessThan(0.5));
+      await rightGesture.moveBy(const Offset(0, -55));
+      await tester.pump();
+      expect(find.byKey(const Key('edge_volume_bar')), findsOneWidget);
+      expect(lastVolume, isNotNull);
+      expect(lastVolume!, greaterThan(100.0));
       await rightGesture.up();
       await tester.pump(const Duration(seconds: 2));
     },
@@ -324,12 +326,12 @@ void main() {
   );
 
   testWidgets(
-    'switching rightEdgeAction from volume to deleteSlide immediately triggers delete instead of volume',
+    'switching rightEdgeAction from variableSpeed to deleteSlide immediately triggers delete',
     (WidgetTester tester) async {
       var deleteCount = 0;
-      double? lastVolume;
+      double? heldSpeed;
       final actionNotifier = ValueNotifier<EdgeLongPressAction>(
-        EdgeLongPressAction.volume,
+        EdgeLongPressAction.variableSpeed,
       );
       addTearDown(actionNotifier.dispose);
 
@@ -347,8 +349,7 @@ void main() {
                   totalDuration: const Duration(seconds: 60),
                   leftEdgeAction: EdgeLongPressAction.variableSpeed,
                   rightEdgeAction: rightAction,
-                  onVolumeChange: (v) => lastVolume = v,
-                  onBrightnessChange: (_) {},
+                  onHoldSpeedChange: (s) => heldSpeed = s,
                   onLockSpeed: (_) {},
                   onUnlockSpeed: () {},
                   onDeleteCurrentVideo: () => deleteCount++,
@@ -363,14 +364,11 @@ void main() {
         ),
       );
 
-      // Step 1: right edge is volume.
-      final volGesture = await tester.startGesture(const Offset(370, 350));
+      // Step 1: right edge is variableSpeed.
+      final speedGesture = await tester.startGesture(const Offset(370, 350));
       await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
-      expect(find.byKey(const Key('edge_volume_bar')), findsOneWidget);
-      await volGesture.moveBy(const Offset(0, -40));
-      await tester.pump();
-      expect(lastVolume, isNotNull);
-      await volGesture.up();
+      expect(heldSpeed, isNotNull);
+      await speedGesture.up();
       await tester.pump(const Duration(seconds: 2));
 
       // Step 2: switch right edge to deleteSlide.
@@ -379,7 +377,6 @@ void main() {
 
       final delGesture = await tester.startGesture(const Offset(370, 350));
       await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
-      expect(find.byKey(const Key('edge_volume_bar')), findsNothing);
       expect(find.byKey(const Key('hold_delete_zone')), findsOneWidget);
       await delGesture.moveTo(const Offset(314, 438));
       await tester.pump();

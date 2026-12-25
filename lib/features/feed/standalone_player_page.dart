@@ -1308,8 +1308,26 @@ class _StandaloneVideoPlayerPageState
           _setClearScreen(false);
         }
       },
-      child: Scaffold(
-        backgroundColor: Colors.black,
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: (!_isLandscape && !_clearScreenMode)
+            ? (Theme.of(context).brightness == Brightness.light
+                ? const SystemUiOverlayStyle(
+                    statusBarColor: Colors.transparent,
+                    statusBarIconBrightness: Brightness.dark,
+                    statusBarBrightness: Brightness.light,
+                  )
+                : const SystemUiOverlayStyle(
+                    statusBarColor: Colors.transparent,
+                    statusBarIconBrightness: Brightness.light,
+                    statusBarBrightness: Brightness.dark,
+                  ))
+            : const SystemUiOverlayStyle(
+                statusBarColor: Colors.transparent,
+                statusBarIconBrightness: Brightness.light,
+                statusBarBrightness: Brightness.dark,
+              ),
+        child: Scaffold(
+          backgroundColor: Colors.black,
         body: Stack(
           children: [
             PageView.builder(
@@ -1348,6 +1366,8 @@ class _StandaloneVideoPlayerPageState
                   speedBarStyle: prefs.edgeSpeedBarStyle,
                   leftEdgeAction: prefs.leftEdgeLongPressAction,
                   rightEdgeAction: prefs.rightEdgeLongPressAction,
+                  enableLeftSwipeBrightness: prefs.leftVerticalSwipeBrightness,
+                  enableRightSwipeVolume: prefs.rightVerticalSwipeVolume,
                   currentVolume: _volume,
                   currentBrightness: _customBrightness ?? 0.5,
                   onVolumeChange: (v) {
@@ -1419,6 +1439,21 @@ class _StandaloneVideoPlayerPageState
                 );
               },
             ),
+            if (!_isLandscape &&
+                !_clearScreenMode &&
+                MediaQuery.paddingOf(context).top > 0)
+              Positioned(
+                key: const Key('standalone_status_bar_backdrop'),
+                top: 0,
+                left: 0,
+                right: 0,
+                height: MediaQuery.paddingOf(context).top,
+                child: ColoredBox(
+                  color: Theme.of(context).brightness == Brightness.light
+                      ? Colors.white
+                      : Colors.black,
+                ),
+              ),
             if (!_clearScreenMode &&
                 !_autoOverlayHidden &&
                 !_isScreenLocked &&
@@ -1564,6 +1599,7 @@ class _StandaloneVideoPlayerPageState
                 ),
               ),
           ],
+        ),
         ),
       ),
     );

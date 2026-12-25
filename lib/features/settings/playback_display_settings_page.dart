@@ -148,6 +148,66 @@ class _PlaybackDisplaySettingsPageState
                     onChanged: _applyClearSeconds,
                   ),
                 ),
+              Divider(height: 1, indent: 16, color: tokens.hairlineSeparator),
+              SwitchListTile(
+                key: const Key('playback_auto_hide_bottom_bar_switch'),
+                title: const Text(
+                  '刷片时隐藏底部导航栏',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                ),
+                subtitle: Text(
+                  '进入刷片页即隐藏底部 4 个 Tab，切视频不闪动',
+                  style: TextStyle(fontSize: 12, color: tokens.mutedText),
+                ),
+                value: prefs.autoHideFeedBottomBar,
+                onChanged: notifier.setAutoHideFeedBottomBar,
+              ),
+              if (prefs.autoHideFeedBottomBar)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '底栏唤起方式',
+                        style: TextStyle(fontSize: 12.5, color: tokens.mutedText),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          ChoiceChip(
+                            key: const Key('bottom_bar_wake_back_only'),
+                            label: const Text('仅返回键唤起'),
+                            selected: prefs.feedBottomBarWakeMode ==
+                                FeedBottomBarWakeMode.backOnly,
+                            onSelected: (_) => notifier.setFeedBottomBarWakeMode(
+                              FeedBottomBarWakeMode.backOnly,
+                            ),
+                          ),
+                          ChoiceChip(
+                            key: const Key('bottom_bar_wake_tap_or_back'),
+                            label: const Text('轻点屏幕 / 返回键'),
+                            selected: prefs.feedBottomBarWakeMode ==
+                                FeedBottomBarWakeMode.tapOrBack,
+                            onSelected: (_) => notifier.setFeedBottomBarWakeMode(
+                              FeedBottomBarWakeMode.tapOrBack,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        prefs.feedBottomBarWakeMode ==
+                                FeedBottomBarWakeMode.backOnly
+                            ? '轻点暂停/播放不弹出底栏，仅按返回键时显示底部 4 个 Tab。'
+                            : '轻点暂停/唤出控件或按返回键时显示底部 4 个 Tab。',
+                        style: TextStyle(fontSize: 12, color: tokens.mutedText),
+                      ),
+                    ],
+                  ),
+                ),
             ],
           ),
           const SizedBox(height: 22),

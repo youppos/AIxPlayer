@@ -320,7 +320,8 @@ class MediaSourceRegistry {
           config.type == MediaSourceType.nfs) {
         final source = await getOrCreate(config);
         final byteSource = switch (source) {
-          SmbMediaSource s => await s.openByteSource(sampleItem.relativePath),
+          SmbMediaSource s =>
+            await s.openByteSource(sampleItem.relativePath, useCache: false),
           NfsMediaSource n => await n.openByteSource(sampleItem.relativePath),
           _ => null,
         };
@@ -377,8 +378,9 @@ class MediaSourceRegistry {
     }
     dlSw.stop();
     final elapsedMs = dlSw.elapsedMilliseconds;
-    final throughputMBps = (sampledBytes > 0 && elapsedMs > 0)
-        ? (sampledBytes / (1024 * 1024)) / (elapsedMs / 1000.0)
+    final elapsedUs = dlSw.elapsedMicroseconds;
+    final throughputMBps = (sampledBytes > 0 && elapsedUs > 0)
+        ? (sampledBytes / (1024 * 1024)) / (elapsedUs / 1000000.0)
         : null;
     return NetworkSpeedTestResult(
       latencyMs: latencyMs,

@@ -1,30 +1,63 @@
 ---
 name: aix-release
 description: >-
-  Publish a new Android release for the AIxPlayer (aix_player) project: run local
-  verification, bump version, commit and push to remote main, tag vX.Y.Z to trigger
-  GitHub Actions Android APK build, monitor CI every 5 minutes (fixing and retrying
-  on failure), and update the GitHub Release notes while preserving APK info and
-  SHA-256. Use when the user asks to push AIxPlayer, build/release an Android
-  version, publish a tag, or attach release notes.
+  Publish a new release for the AIxPlayer (aix_player) project across platforms
+  (e.g. `/aix-release ios`, `/aix-release android`, `/aix-release macos`,
+  `/aix-release windows`) using the unified tag format `<os>-v-<YYMMDD>-<N>`
+  (such as `ios-v-261225-1`). Runs local verification, commits/pushes as
+  `youppos`, creates & pushes the platform tag, triggers/monitors the matching
+  GitHub Actions workflow every 5 minutes, and writes Chinese GitHub Release
+  notes.
 ---
 
-# AIxPlayer 安卓发版与发布说明流程
+# AIxPlayer 多平台发版与发布说明流程
 
-本技能规范 **AIxPlayer**（`dev.aixplayer.app`，仓库 `https://github.com/youppos/AIxPlayer.git`）从本地校验、提交推送、触发云端 Android Release 编译到写入中文发布说明的完整闭环。
+本技能规范 **AIxPlayer**（`dev.aixplayer.app`，仓库 `https://github.com/youppos/AIxPlayer.git`）从本地校验、提交推送、打规范化平台标签、触发云端编译到写入中文发布说明的完整闭环。
 
-## 0. 红线约束（必须遵守）
+## 0. 平台路由与标签命名规范（必读）
+
+### 0.1 触发参数路由
+根据 `/aix-release` 后紧跟的平台参数选择对应发布流程：
+- `/aix-release ios` → **iOS 发布**（标签前缀 `ios-`，工作流 `build-ios.yml`，未签名 IPA）
+- `/aix-release android`（或未指定平台）→ **Android 发布**（标签前缀 `android-`，工作流 `build-apk.yml`，arm64-v8a APK）
+- `/aix-release <other>`（如 `macos` / `windows` / `linux`）→ **对应平台发布**（标签前缀 `<other>-`，按相同规则打标并发布 Release；若有对应 CI 工作流则一并触发）
+
+### 0.2 统一标签格式
+所有新发布一律采用：
+
+```text
+<系统>-v-<YYMMDD>-<当日递增数字>
+```
+
+- 示例：`ios-v-261225-1`、`android-v-261225-1`、`macos-v-261225-1`、`windows-v-261225-1`
+- 日期取本地当前日期 `YYMMDD`（如 2026-12-25 → `261225`）。
+- 递增数字从 `1` 开始；创建标签前先查询远端当天同平台已有标签并取最大值 `+ 1`：
+  ```powershell
+  $prefix = "<os>-v-$(Get-Date -Format 'yyMMdd')-"
+  $existing = git ls-remote --tags origin "refs/tags/${prefix}*" |
+    ForEach-Object { ($_ -split "refs/tags/")[1] } |
+    Where-Object { $_ -and $_ -notmatch '\^\{\}$' }
+  $next = 1
+  if ($existing) {
+    $max = ($existing | ForEach-Object { [int]($_ -replace [regex]::Escape($prefix), '') } | Measure-Object -Maximum).Maximum
+    $next = $max + 1
+  }
+  $tag = "$prefix$next"
+  Write-Output "Next tag: $tag"
+  ```
+
+## 1. 红线约束（必须遵守）
 
 - **Shell 语法**：Windows PowerShell 5.1 下严禁使用 `&&` / `||`，改用 `;` 并检查 `$LASTEXITCODE`。
 - **隔离编译环境**：执行 `dart` / `flutter` / `adb` 前先加载 `. .\scripts\android_env.ps1`。
-- **严禁**修改全局 Git 配置（`git config --global`）。
+- **Git 提交身份**：本仓库始终使用本地身份 `user.name = youppos` 与 `user.email = 47168589+youppos@users.noreply.github.com`；提交前确认 `git config --local user.name` / `user.email` 正确（缺失时仅用 `git config --local` 补齐，**严禁**修改 `git config --global`）。
 - **严禁**使用 `git add -A` / `git add .`，务必显式列出待提交文件；严禁提交：
   - 自动生成文件：`macos/Flutter/GeneratedPluginRegistrant.swift`、`windows/flutter/*`
   - 私有/发码/签名文件：`.keys/`、`.env.local`、`android/key.properties`、`*.jks`、`*.keystore`、`tool/generate_license_interactive.ps1`
 - **发布说明红线**：不写价格、不写作者邮箱；如需联系方式只保留官方 QQ 群 `1080525648`。
 - **异常停机条件**（停下向用户汇报，不要强推或擅自绕过）：
   - `git push` 被拒绝（non-fast-forward / 远端有新提交）
-  - 远端已存在 `vX.Y.Z` tag 且指向其他提交
+  - 远端已存在目标 tag 且指向其他提交
   - CI 失败原因属于签名 / GitHub Secrets / workflow 基础设施问题
   - 同一 CI 报错修复 3 次仍失败
 
@@ -94,23 +127,35 @@ git log -n 3 --oneline
 
 ---
 
-## 5. 推送远端并打 `vX.Y.Z` Tag 触发编译
+## 5. 推送远端并打 `<os>-v-<YYMMDD>-<N>` Tag 触发编译
 
-推送前先确认远端不存在同名 tag：
+推送前先按第 0.2 节计算出当日递增标签 `$tag`（如 `ios-v-261225-1` 或 `android-v-261225-1`），并确认远端不存在同名 tag：
 
 ```powershell
-$remoteTag = git ls-remote --tags origin refs/tags/vX.Y.Z
+$remoteTag = git ls-remote --tags origin "refs/tags/$tag"
 if ($remoteTag) { Write-Output "REMOTE_TAG_EXISTS:$remoteTag"; exit 2 }
 git push origin main
-if ($LASTEXITCODE -eq 0) { git tag vX.Y.Z; git push origin vX.Y.Z }
-if ($LASTEXITCODE -eq 0) {
-  Start-Sleep -Seconds 3
-  gh run list --workflow build-apk.yml --limit 3 --json databaseId,headBranch,status,conclusion,createdAt,url
-}
+if ($LASTEXITCODE -eq 0) { git tag $tag; git push origin $tag }
 ```
 
-`.github/workflows/build-apk.yml` 会监听 `v*` 标签推送，依次执行：
-`flutter pub get` → AGP 9 插件 ProGuard 兼容修补 → `build_runner` → `flutter analyze` → `flutter test --no-pub --concurrency=1` → `flutter build apk --release --split-per-abi --no-pub` → 发布 `AIxPlayer-vX.Y.Z-arm64-v8a.apk` 到 GitHub Releases。
+按平台参数触发对应工作流：
+- **iOS（`/aix-release ios`）**：
+  ```powershell
+  gh workflow run build-ios.yml --ref main
+  Start-Sleep -Seconds 3
+  gh run list --workflow build-ios.yml --limit 3 --json databaseId,headBranch,status,conclusion,createdAt,url
+  ```
+  - 产物为 `aix-player-ios-unsigned-ipa`（未签名 `.ipa` + `.sha256`）。
+  - 编译成功后可下载到 `build/ios-ipa`，校验 SHA-256，并用 `gh release create $tag ... --latest=false`（或 `gh release upload`）挂载说明与产物。
+- **Android（`/aix-release android`）**：
+  - 若 `.github/workflows/build-apk.yml` 当前仅自动监听 `v*` 标签，需显式通过 `workflow_dispatch` 触发或同步更新 workflow 触发规则：
+    ```powershell
+    gh workflow run build-apk.yml --ref main
+    Start-Sleep -Seconds 3
+    gh run list --workflow build-apk.yml --limit 3 --json databaseId,headBranch,status,conclusion,createdAt,url
+    ```
+  - 依次执行 `flutter pub get` → AGP 9 插件 ProGuard 兼容修补 → `build_runner` → `flutter analyze` → `flutter test --no-pub --concurrency=1` → `flutter build apk --release --split-per-abi --no-pub`。
+- **其他平台（`/aix-release <os>`）**：推送 `<os>-v-<YYMMDD>-<N>` tag 后创建对应 GitHub Release，如有匹配 CI 工作流则一并触发。
 
 ---
 
@@ -118,13 +163,13 @@ if ($LASTEXITCODE -eq 0) {
 
 若用户要求等待/监控编译结果，使用 `schedule` 工具设置非 daemon 定时任务：
 
-- `CronExpression`: `"*/5 * * * *"`
-- `Prompt`: `检查 AIxPlayer vX.Y.Z GitHub Actions 编译：gh run list --workflow build-apk.yml --limit 3；失败则用 gh run view <id> --log-failed 定位修复并重推 tag；成功则写入 Release 功能说明并取消本定时任务。`
+- `DurationSeconds`: `300`（单次 5 分钟，完成后未结束则续设）或 `CronExpression`: `"*/5 * * * *"`
+- `Prompt`: `检查 AIxPlayer <tag> GitHub Actions 编译：gh run list --workflow <build-ios.yml|build-apk.yml> --limit 3；失败则用 gh run view <id> --log-failed 定位修复并重跑；成功则下载产物（如需要）、写入 Release 功能说明并取消本定时任务。`
 
 每次触发执行：
 
 ```powershell
-gh run list --workflow build-apk.yml --limit 3 --json databaseId,headBranch,status,conclusion,createdAt,url
+gh run list --workflow <build-ios.yml|build-apk.yml> --limit 3 --json databaseId,headBranch,status,conclusion,createdAt,url
 ```
 
 - **`queued` / `in_progress`**：继续等待下一轮检查。
@@ -133,35 +178,35 @@ gh run list --workflow build-apk.yml --limit 3 --json databaseId,headBranch,stat
   2. 仅针对报错本身在本地修复，不要做无关重构。
   3. 重新通过步骤 2 的本地验证。
   4. 提交 `fix(ci): <原因与修复>` 并 `git push origin main`。
-  5. 若已有失败遗留的 Release/草稿，先删除 Release（**不要**加 `--cleanup-tag`）：
-     `gh release delete vX.Y.Z --yes`
-  6. 移动标签重触发编译：
-     `git tag -f vX.Y.Z; git push -f origin vX.Y.Z`
+  5. 重新触发对应 workflow（若使用 tag 触发，先 `gh release delete $tag --yes` 再 `git tag -f $tag; git push -f origin $tag`）。
 - **`success`**：立即进入步骤 7，并使用 `manage_task`（`list` → `kill`）取消定时任务。
 
 ---
 
-## 7. 更新 GitHub Release 发布说明（CI 成功后执行）
+## 7. 创建/更新 GitHub Release 发布说明（CI 成功后执行）
 
-> **注意**：`build-apk.yml` 仅在构建成功后创建 Release；若 Release 已存在，工作流会用内置模板覆盖说明。因此**必须在 CI 最终 `success` 之后**再写入功能说明。
+> **注意**：若目标工作流会自动创建/覆盖 Release，**必须在 CI 最终 `success` 之后**再写入中文功能说明；若为手动触发的 `build-ios.yml` 等不会自动建 Release 的工作流，则使用 `gh release create $tag` 创建（建议非主平台使用 `--latest=false` 以免覆盖最新稳定版标记）。
 
-1. 读取 CI 自动生成的原始说明（**必须完整保留** APK 文件名、SHA-256 与 `Full Changelog`）：
+1. 若 Release 已存在，先读取原始说明（**必须完整保留**产物文件名、SHA-256 与 `Full Changelog`）：
    ```powershell
-   gh release view vX.Y.Z --json url -q .url
-   gh release view vX.Y.Z --json body -q .body
+   gh release view $tag --json url -q .url
+   gh release view $tag --json body -q .body
    ```
-2. 将中文功能说明 + 原始说明全文写入临时文件（例如会话 scratch 目录下的 `release_notes_vX.Y.Z.md`，UTF-8 编码）：
+2. 将中文功能说明 + 产物信息/SHA-256 写入临时文件（例如会话 scratch 目录下的 `release_notes_$tag.md`，UTF-8 编码）：
    ```markdown
    ### ✨ 新功能与优化
    - **<功能标题>**：<简洁说明用户可感知的变化与入口路径>
    - **<修复/优化标题>**：<简洁说明修复或性能提升>
 
-   <原样粘贴 CI 生成的 ## AIxPlayer vX.Y.Z / 安装包下载 / SHA-256 / Full Changelog 全文>
+   <产物文件名 / SHA-256 / Full Changelog>
    ```
-3. 应用并校验更新结果：
+3. 创建或更新并校验结果：
    ```powershell
-   gh release edit vX.Y.Z --notes-file <path_to_release_notes.md>
-   if ($LASTEXITCODE -eq 0) { gh release view vX.Y.Z }
+   # 已存在 Release：
+   gh release edit $tag --notes-file <path_to_release_notes.md>
+   # 新建 Release（例如 iOS）：
+   # gh release create $tag --title "AIxPlayer $tag" --notes-file <path_to_release_notes.md> --latest=false
+   if ($LASTEXITCODE -eq 0) { gh release view $tag }
    ```
 
 ---
@@ -169,9 +214,8 @@ gh run list --workflow build-apk.yml --limit 3 --json databaseId,headBranch,stat
 ## 8. 最终汇报清单
 
 向用户简洁汇报：
-- 本次功能提交与发版提交的 commit hash
-- Tag `vX.Y.Z`
+- 平台与本次标签 `<os>-v-<YYMMDD>-<N>`（以及功能/发版提交 hash，确认为 `youppos` 提交）
 - 本地验证结果（`dart analyze` 与 `flutter test` 通过数）
 - GitHub Actions 运行链接与结论（以及期间做过的修复，如有）
-- GitHub Release 链接（确认已包含新功能说明、APK 与 SHA-256）
+- GitHub Release 链接（确认已包含新功能说明、产物与 SHA-256）
 - 定时巡检任务已取消（如开启过）

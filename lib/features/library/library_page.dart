@@ -35,7 +35,7 @@ import 'widgets/poster_placeholder_cover.dart';
 
 enum LibraryScope { local, network }
 
-enum _LibraryFilter { all, favorites, cached, disliked, trashed }
+enum _LibraryFilter { all, unwatched, favorites, cached, disliked, trashed }
 
 /// Responsive waterfall & folder-hierarchy media library with a compact
 /// collapsible header, lazy hardware/keyframe thumbnails, multi-tag & disliked
@@ -199,7 +199,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       favoritesOnly: _filter == _LibraryFilter.favorites,
       trashedOnly: _filter == _LibraryFilter.trashed,
       dislikedOnly: _filter == _LibraryFilter.disliked,
-      excludeDisliked: _filter == _LibraryFilter.all,
+      excludeDisliked:
+          _filter == _LibraryFilter.all || _filter == _LibraryFilter.unwatched,
       filterTags: effectiveFilterTags,
       tagMatchMode: effectiveMatchMode,
       searchQuery: _searchQuery,
@@ -211,6 +212,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       items = items
           .where((e) => e.sourceType.isNetworkSource)
           .toList(growable: false);
+    }
+
+    if (_filter == _LibraryFilter.unwatched) {
+      items = items.where((e) => e.playCount == 0).toList(growable: false);
     }
 
     if (widget.scope == LibraryScope.network &&
@@ -1747,6 +1752,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     if (_filter == _LibraryFilter.trashed) {
       return _iosLocal ? '待清理箱为空' : '待清理箱（.swipe_trash）为空';
     }
+    if (_filter == _LibraryFilter.unwatched) {
+      return '暂无未看过的视频';
+    }
     if (_filter == _LibraryFilter.disliked) {
       return '暂无「不感兴趣」的视频';
     }
@@ -3144,6 +3152,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                         selected: _filter == _LibraryFilter.all,
                                         onTap: () {
                                           _filter = _LibraryFilter.all;
+                                          _loadData();
+                                        },
+                                      ),
+                                      const SizedBox(width: 6),
+                                      _FilterPill(
+                                        label: '未看过',
+                                        selected:
+                                            _filter == _LibraryFilter.unwatched,
+                                        onTap: () {
+                                          _filter = _LibraryFilter.unwatched;
                                           _loadData();
                                         },
                                       ),

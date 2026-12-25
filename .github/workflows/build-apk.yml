@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v*'
+      - 'android-v-*'
   workflow_dispatch:
 
 permissions:
@@ -97,7 +98,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release on version tag
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/android-v-')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

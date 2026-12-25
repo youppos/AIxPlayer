@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -124,7 +125,9 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   bool _clearScreenMode = false;
   bool _hasShownIntroThisSession = false;
   bool _hasSwipedInFeed = false;
+  bool _forceAutoPlayNextSync = false;
   bool _autoOverlayHidden = false;
+  bool _feedBottomBarRevealed = false;
   bool _isLandscape = false;
   bool _isScreenLocked = false;
   bool _isMultiTouchZooming = false;
@@ -159,7 +162,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      ref.read(immersiveFeedProvider.notifier).setImmersive(false);
+      _syncImmersiveProvider();
       ref.read(activePauseHookProvider.notifier).register(_pool.pauseActive);
       final state = ref.read(feedControllerProvider);
       if (state.items.isEmpty) {
@@ -257,9 +260,29 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   }
 
   void _syncImmersiveProvider() {
-    ref
-        .read(immersiveFeedProvider.notifier)
-        .setImmersive(_clearScreenMode || _isLandscape || _isHoldSpeeding);
+    if (!mounted) return;
+    final autoHideBottomBar =
+        ref.read(appPreferencesProvider).autoHideFeedBottomBar;
+    final target = _clearScreenMode ||
+        _isLandscape ||
+        _isHoldSpeeding ||
+        (autoHideBottomBar && !_feedBottomBarRevealed);
+    if (ref.read(immersiveFeedProvider) == target) return;
+    if (WidgetsBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.read(immersiveFeedProvider.notifier).setImmersive(target);
+      });
+    } else {
+      ref.read(immersiveFeedProvider.notifier).setImmersive(target);
+    }
+  }
+
+  void _setFeedBottomBarRevealed(bool revealed) {
+    if (_feedBottomBarRevealed == revealed) return;
+    setState(() => _feedBottomBarRevealed = revealed);
+    _syncImmersiveProvider();
   }
 
   void _cancelAutoClearTimer() {
@@ -292,6 +315,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       final activeHandle = _pool.handleAt(current.currentIndex);
       if (activeHandle?.isPlaying == true) {
         setState(() => _autoOverlayHidden = true);
+        _syncImmersiveProvider();
       }
     });
   }
@@ -299,6 +323,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   void _wakeAutoOverlay() {
     if (_autoOverlayHidden) {
       setState(() => _autoOverlayHidden = false);
+      _syncImmersiveProvider();
     }
     _scheduleAutoClearTimer();
   }
@@ -565,9 +590,14 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     _lastPlaylistSignature = sig;
     final isFeedTab = ref.read(navigationTabProvider) == 0;
     final hasReturnTab = ref.read(feedReturnTabProvider) != null;
+    final forceContinue = _forceAutoPlayNextSync;
+    _forceAutoPlayNextSync = false;
     final shouldAutoPlay =
         isFeedTab &&
-        (hasReturnTab || ref.read(appPreferencesProvider).autoPlayOnEnterFeed);
+        (forceContinue ||
+            _hasSwipedInFeed ||
+            hasReturnTab ||
+            ref.read(appPreferencesProvider).autoPlayOnEnterFeed);
     unawaited(
       _pool
           .setPlaylist(
@@ -704,6 +734,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       _autoResumeCheckedForItem = false;
       _wasPlayingForAutoClear = false;
       _autoOverlayHidden = false;
+      _syncImmersiveProvider();
       _cancelAutoClearTimer();
     }
 
@@ -848,6 +879,9 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     _hasSwipedInFeed = true;
     if (_autoOverlayHidden) {
       setState(() => _autoOverlayHidden = false);
+    }
+    if (_feedBottomBarRevealed) {
+      _setFeedBottomBarRevealed(false);
     }
     final feedNotifier = ref.read(feedControllerProvider.notifier);
     feedNotifier.setCurrentIndex(index);
@@ -1152,6 +1186,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                 ? await probeLocalFileExists(item.uri)
                 : null;
             if (exists == false) {
+              _forceAutoPlayNextSync = prefs.autoPlayNext;
               await feed.deleteItemRecords([item.id]);
               ref.read(localLibraryRevisionProvider.notifier).bump();
               _showFeedback('文件已不存在，已清理残留记录：${item.title}');
@@ -1161,6 +1196,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
             return;
           }
         }
+        _forceAutoPlayNextSync = prefs.autoPlayNext;
         await feed.deleteItemRecords([item.id]);
         ref.read(localLibraryRevisionProvider.notifier).bump();
         _showFeedback('已彻底删除：${item.title}');
@@ -1189,6 +1225,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       isTrashed: true,
       trashedUri: trashedUri,
     );
+    _forceAutoPlayNextSync = prefs.autoPlayNext;
     feed.onItemTrashed(item);
 
     _showFeedback(
@@ -1230,6 +1267,8 @@ class _FeedPageState extends ConsumerState<FeedPage> {
         unawaited(_pool.pauseActive());
         _networkVideoCache.pauseAutoCacheTasks();
       } else if (prev != 0 && next == 0) {
+        _feedBottomBarRevealed = false;
+        _syncImmersiveProvider();
         final hasReturnTab = ref.read(feedReturnTabProvider) != null;
         if (hasReturnTab ||
             ref.read(appPreferencesProvider).autoPlayOnEnterFeed) {
@@ -1313,10 +1352,14 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     final isFeedTabActive = ref.watch(navigationTabProvider) == 0;
     final returnTab = ref.watch(feedReturnTabProvider);
 
+    final hideBottomBarNow =
+        prefs.autoHideFeedBottomBar && !_feedBottomBarRevealed;
+
     return PopScope(
       canPop: !isFeedTabActive ||
           (!_isLandscape &&
               !_clearScreenMode &&
+              !hideBottomBarNow &&
               !_isScreenLocked &&
               returnTab == null),
       onPopInvokedWithResult: isFeedTabActive
@@ -1329,13 +1372,34 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                 _setLandscape(false);
               } else if (_clearScreenMode) {
                 _setClearScreen(false);
+              } else if (hideBottomBarNow) {
+                _setFeedBottomBarRevealed(true);
               } else if (returnTab != null) {
                 ref.read(navigationTabProvider.notifier).returnFromFeed();
               }
             }
           : null,
-      child: Scaffold(
-        backgroundColor: Colors.black,
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: (!isFeedTabActive ||
+                (!_isLandscape && !_clearScreenMode && !_isHoldSpeeding))
+            ? (Theme.of(context).brightness == Brightness.light
+                ? const SystemUiOverlayStyle(
+                    statusBarColor: Colors.transparent,
+                    statusBarIconBrightness: Brightness.dark,
+                    statusBarBrightness: Brightness.light,
+                  )
+                : const SystemUiOverlayStyle(
+                    statusBarColor: Colors.transparent,
+                    statusBarIconBrightness: Brightness.light,
+                    statusBarBrightness: Brightness.dark,
+                  ))
+            : const SystemUiOverlayStyle(
+                statusBarColor: Colors.transparent,
+                statusBarIconBrightness: Brightness.light,
+                statusBarBrightness: Brightness.dark,
+              ),
+        child: Scaffold(
+          backgroundColor: Colors.black,
         body: Stack(
           children: [
             PageView.builder(
@@ -1371,12 +1435,15 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                   isAutoOverlayHidden: _autoOverlayHidden,
                   isLandscape: _isLandscape,
                   isScreenLocked: _isScreenLocked,
+                  isBottomBarHidden: hideBottomBarNow,
                   gesturePreset: gesturePreset,
                   videoFitMode: videoFitMode,
                   longPressSpeed: prefs.longPressSpeed,
                   speedBarStyle: prefs.edgeSpeedBarStyle,
                   leftEdgeAction: prefs.leftEdgeLongPressAction,
                   rightEdgeAction: prefs.rightEdgeLongPressAction,
+                  enableLeftSwipeBrightness: prefs.leftVerticalSwipeBrightness,
+                  enableRightSwipeVolume: prefs.rightVerticalSwipeVolume,
                   currentVolume: _volume,
                   currentBrightness: _customBrightness ?? 0.5,
                   onVolumeChange: (v) {
@@ -1438,6 +1505,13 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                       setState(() => _isScreenLocked = !_isScreenLocked),
                   onWakeAutoOverlay: _wakeAutoOverlay,
                   onResetAutoClear: _scheduleAutoClearTimer,
+                  onBottomBarRevealChanged: (revealed) {
+                    if (ref.read(appPreferencesProvider).feedBottomBarWakeMode ==
+                        FeedBottomBarWakeMode.backOnly) {
+                      return;
+                    }
+                    _setFeedBottomBarRevealed(revealed);
+                  },
                   onRetry: () {
                     if (handle == null) return;
                     unawaited(() async {
@@ -1462,6 +1536,22 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                 );
               },
             ),
+            if (!_isLandscape &&
+                !_clearScreenMode &&
+                !_isHoldSpeeding &&
+                MediaQuery.paddingOf(context).top > 0)
+              Positioned(
+                key: const Key('feed_status_bar_backdrop'),
+                top: 0,
+                left: 0,
+                right: 0,
+                height: MediaQuery.paddingOf(context).top,
+                child: ColoredBox(
+                  color: Theme.of(context).brightness == Brightness.light
+                      ? Colors.white
+                      : Colors.black,
+                ),
+              ),
             if (_resumeTipText != null)
               Positioned(
                 right: 14,
@@ -1491,6 +1581,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
               ),
           ],
         ),
+        ),
       ),
     );
   }
@@ -1514,6 +1605,8 @@ class FeedItemSlide extends StatefulWidget {
     this.speedBarStyle = EdgeSpeedBarStyle.tiered,
     this.leftEdgeAction = EdgeLongPressAction.variableSpeed,
     this.rightEdgeAction = EdgeLongPressAction.variableSpeed,
+    this.enableLeftSwipeBrightness = false,
+    this.enableRightSwipeVolume = false,
     this.currentVolume = 100.0,
     this.currentBrightness = 0.5,
     this.onVolumeChange,
@@ -1535,11 +1628,13 @@ class FeedItemSlide extends StatefulWidget {
     this.aiRecommendReason,
     this.onWakeAutoOverlay,
     this.onResetAutoClear,
+    this.onBottomBarRevealChanged,
     this.onRetry,
     this.externalError,
     this.showResolutionBadge = false,
     this.showZoomResetButton = true,
     this.isStandalone = false,
+    this.isBottomBarHidden = false,
     this.isActive = true,
     this.expectAutoPlay = false,
     this.resolveCachedThumbnail,
@@ -1563,6 +1658,8 @@ class FeedItemSlide extends StatefulWidget {
   final EdgeSpeedBarStyle speedBarStyle;
   final EdgeLongPressAction leftEdgeAction;
   final EdgeLongPressAction rightEdgeAction;
+  final bool enableLeftSwipeBrightness;
+  final bool enableRightSwipeVolume;
   final double currentVolume;
   final double currentBrightness;
   final ValueChanged<double>? onVolumeChange;
@@ -1584,11 +1681,13 @@ class FeedItemSlide extends StatefulWidget {
   final VoidCallback onToggleScreenLock;
   final VoidCallback? onWakeAutoOverlay;
   final VoidCallback? onResetAutoClear;
+  final ValueChanged<bool>? onBottomBarRevealChanged;
   final VoidCallback? onRetry;
   final String? externalError;
   final bool showResolutionBadge;
   final bool showZoomResetButton;
   final bool isStandalone;
+  final bool isBottomBarHidden;
 
   @override
   State<FeedItemSlide> createState() => _FeedItemSlideState();
@@ -1875,6 +1974,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
     _controlsHideTimer = Timer(const Duration(seconds: 4), () {
       if (mounted && _controlsVisible) {
         setState(() => _controlsVisible = false);
+        widget.onBottomBarRevealChanged?.call(false);
       }
     });
   }
@@ -1882,6 +1982,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
   void _toggleControlsVisibility() {
     final next = !_controlsVisible;
     setState(() => _controlsVisible = next);
+    widget.onBottomBarRevealChanged?.call(next);
     if (next) {
       _scheduleControlsAutoHide();
     } else {
@@ -2106,6 +2207,8 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
             speedBarStyle: widget.speedBarStyle,
             leftEdgeAction: widget.leftEdgeAction,
             rightEdgeAction: widget.rightEdgeAction,
+            enableLeftSwipeBrightness: widget.enableLeftSwipeBrightness,
+            enableRightSwipeVolume: widget.enableRightSwipeVolume,
             currentVolume: widget.currentVolume,
             currentBrightness: widget.currentBrightness,
             onVolumeChange: widget.onVolumeChange,
@@ -2137,6 +2240,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
               }
               if (widget.isAutoOverlayHidden) {
                 widget.onWakeAutoOverlay?.call();
+                widget.onBottomBarRevealChanged?.call(true);
                 if (handle != null && handle.isPlaying) {
                   unawaited(handle.pause());
                   setState(() {
@@ -2164,6 +2268,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                 _playing = nextPlaying;
                 _userPaused = !nextPlaying;
               });
+              widget.onBottomBarRevealChanged?.call(!nextPlaying);
               widget.onResetAutoClear?.call();
             },
             onDoubleTapFavorite: widget.onToggleFavorite,
@@ -2543,7 +2648,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
           Positioned(
             left: 16,
             right: 16,
-            bottom: widget.isStandalone
+            bottom: (widget.isStandalone || widget.isBottomBarHidden)
                 ? MediaQuery.paddingOf(context).bottom + 62
                 : 34,
             child: Row(
@@ -2683,9 +2788,10 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                         ? viewportW / videoAspect
                         : viewportH;
                     final videoBottomY = (viewportH + renderedH) / 2;
-                    final bottomSafe = widget.isStandalone
-                        ? MediaQuery.paddingOf(context).bottom + 10.0
-                        : 0.0;
+                    final bottomSafe =
+                        (widget.isStandalone || widget.isBottomBarHidden)
+                            ? MediaQuery.paddingOf(context).bottom + 10.0
+                            : 0.0;
                     final maxTop = (viewportH - (148.0 + bottomSafe))
                         .clamp(64.0, viewportH);
                     buttonTop = (videoBottomY + 14.0).clamp(64.0, maxTop);
@@ -2748,7 +2854,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
             Positioned(
               left: 14,
               right: 14,
-              bottom: widget.isStandalone
+              bottom: (widget.isStandalone || widget.isBottomBarHidden)
                   ? MediaQuery.paddingOf(context).bottom + 14
                   : 0,
               child: _FeedProgressScrubber(
@@ -2756,7 +2862,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                 position: currentPos,
                 duration: totalDur,
                 bufferedPosition: currentBuf,
-                alignBottom: !widget.isStandalone,
+                alignBottom: !(widget.isStandalone || widget.isBottomBarHidden),
                 formatClock: _formatClock,
                 onSeek: (target) {
                   unawaited(handle?.seek(target));

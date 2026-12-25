@@ -30,6 +30,8 @@ class SwipeGestureOverlay extends StatefulWidget {
     this.speedBarStyle = EdgeSpeedBarStyle.capsule,
     this.leftEdgeAction = EdgeLongPressAction.variableSpeed,
     this.rightEdgeAction = EdgeLongPressAction.variableSpeed,
+    this.enableLeftSwipeBrightness = false,
+    this.enableRightSwipeVolume = false,
     this.currentVolume = 100.0,
     this.currentBrightness = 0.5,
     this.onVolumeChange,
@@ -72,6 +74,8 @@ class SwipeGestureOverlay extends StatefulWidget {
   final EdgeSpeedBarStyle speedBarStyle;
   final EdgeLongPressAction leftEdgeAction;
   final EdgeLongPressAction rightEdgeAction;
+  final bool enableLeftSwipeBrightness;
+  final bool enableRightSwipeVolume;
   final double currentVolume;
   final double currentBrightness;
   final ValueChanged<double>? onVolumeChange;
@@ -114,6 +118,7 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
   Offset _deletePointerPos = Offset.zero;
   bool _isAdjustingEdgeValue = false;
   bool _showValueBarAfterRelease = false;
+  bool _activeVerticalValueIsVolume = false;
   double _activeEdgeValue = 100.0;
   double _edgeStartValue = 100.0;
   double _edgeDragStartY = 0.0;
@@ -449,27 +454,6 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
       widget.onHoldSpeedActiveChanged?.call(true);
       return;
     }
-    if (action == EdgeLongPressAction.volume ||
-        action == EdgeLongPressAction.brightness) {
-      HapticFeedback.mediumImpact();
-      _speedBarHideTimer?.cancel();
-      final isVolume = action == EdgeLongPressAction.volume;
-      final startVal = isVolume
-          ? widget.currentVolume.clamp(0.0, 200.0)
-          : widget.currentBrightness.clamp(0.05, 1.0);
-      setState(() {
-        _activeEdgeAction = action;
-        _holdOnLeftSide = onLeftSide;
-        _isAdjustingEdgeValue = true;
-        _showValueBarAfterRelease = false;
-        _showSpeedBarAfterRelease = false;
-        _edgeDragStartY = startPos.dy;
-        _edgeStartValue = startVal;
-        _activeEdgeValue = startVal;
-      });
-      widget.onHoldSpeedActiveChanged?.call(true);
-      return;
-    }
     _activeEdgeAction = action;
     _isInFixed2xLockZone = false;
     _isAdjustingEdgeValue = false;
@@ -546,25 +530,6 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
         _deletePointerPos = pos;
         _isInDeleteZone = inDeleteZone;
       });
-      return;
-    }
-    if (_isAdjustingEdgeValue) {
-      final isVolume = _activeEdgeAction == EdgeLongPressAction.volume;
-      const dragSpan = 220.0;
-      final deltaFrac = (_edgeDragStartY - localY) / dragSpan;
-      if (isVolume) {
-        final next = (_edgeStartValue + deltaFrac * 200.0).clamp(0.0, 200.0);
-        if ((next - _activeEdgeValue).abs() >= 1.0 || next == 0.0 || next == 200.0) {
-          setState(() => _activeEdgeValue = next);
-          widget.onVolumeChange?.call(next);
-        }
-      } else {
-        final next = (_edgeStartValue + deltaFrac * 0.95).clamp(0.05, 1.0);
-        if ((next - _activeEdgeValue).abs() >= 0.01 || next == 0.05 || next == 1.0) {
-          setState(() => _activeEdgeValue = next);
-          widget.onBrightnessChange?.call(next);
-        }
-      }
       return;
     }
     if (!_isHoldSpeeding) return;
@@ -811,7 +776,7 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
   }
 
   Widget _buildEdgeValueCapsuleBar() {
-    final isVolume = _activeEdgeAction == EdgeLongPressAction.volume;
+    final isVolume = _activeVerticalValueIsVolume;
     final fillFraction = isVolume
         ? (_activeEdgeValue / 200.0).clamp(0.0, 1.0)
         : ((_activeEdgeValue - 0.05) / 0.95).clamp(0.0, 1.0);
@@ -855,7 +820,7 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
   }
 
   Widget _buildEdgeValueBubble() {
-    final isVolume = _activeEdgeAction == EdgeLongPressAction.volume;
+    final isVolume = _activeVerticalValueIsVolume;
     final pct = isVolume
         ? _activeEdgeValue.round()
         : (_activeEdgeValue * 100).round();
@@ -890,6 +855,60 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
         ],
       ),
     );
+  }
+
+  void _handleZoneVerticalDragStart(
+    DragStartDetails details, {
+    required bool isVolume,
+  }) {
+    if (_isMultiTouch || _isZoomed) return;
+    _speedBarHideTimer?.cancel();
+    final startValue = isVolume
+        ? widget.currentVolume.clamp(0.0, 200.0)
+        : widget.currentBrightness.clamp(0.05, 1.0);
+    setState(() {
+      _activeVerticalValueIsVolume = isVolume;
+      _holdOnLeftSide = !isVolume;
+      _isAdjustingEdgeValue = true;
+      _showValueBarAfterRelease = false;
+      _activeEdgeValue = startValue;
+      _edgeStartValue = startValue;
+      _edgeDragStartY = details.localPosition.dy;
+    });
+    widget.onHoldSpeedActiveChanged?.call(true);
+  }
+
+  void _handleZoneVerticalDragUpdate(DragUpdateDetails details) {
+    if (!_isAdjustingEdgeValue) return;
+    final localY = details.localPosition.dy;
+    final isVolume = _activeVerticalValueIsVolume;
+    const dragSpan = 220.0;
+    final deltaFrac = (_edgeDragStartY - localY) / dragSpan;
+    if (isVolume) {
+      final next = (_edgeStartValue + deltaFrac * 200.0).clamp(0.0, 200.0);
+      if ((next - _activeEdgeValue).abs() >= 1.0 || next == 0.0 || next == 200.0) {
+        setState(() => _activeEdgeValue = next);
+        widget.onVolumeChange?.call(next);
+      }
+    } else {
+      final next = (_edgeStartValue + deltaFrac * 0.95).clamp(0.05, 1.0);
+      if ((next - _activeEdgeValue).abs() >= 0.01 || next == 0.05 || next == 1.0) {
+        setState(() => _activeEdgeValue = next);
+        widget.onBrightnessChange?.call(next);
+      }
+    }
+  }
+
+  void _handleZoneVerticalDragEnd({required bool cancelled}) {
+    if (!_isAdjustingEdgeValue) return;
+    setState(() {
+      _isAdjustingEdgeValue = false;
+      _showValueBarAfterRelease = !cancelled;
+    });
+    widget.onHoldSpeedActiveChanged?.call(false);
+    if (!cancelled) {
+      _scheduleSpeedBarHide();
+    }
   }
 
   @override
@@ -972,6 +991,48 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
                   onInteractionEnd: _handleZoomInteractionEnd,
                   child: widget.child,
                 ),
+                if (widget.enableLeftSwipeBrightness &&
+                    widget.onBrightnessChange != null &&
+                    !_isMultiTouch &&
+                    !_isZoomed)
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: width * 0.25,
+                    child: GestureDetector(
+                      key: const Key('left_vertical_brightness_zone'),
+                      behavior: HitTestBehavior.translucent,
+                      onVerticalDragStart: (d) =>
+                          _handleZoneVerticalDragStart(d, isVolume: false),
+                      onVerticalDragUpdate: _handleZoneVerticalDragUpdate,
+                      onVerticalDragEnd: (_) =>
+                          _handleZoneVerticalDragEnd(cancelled: false),
+                      onVerticalDragCancel: () =>
+                          _handleZoneVerticalDragEnd(cancelled: true),
+                    ),
+                  ),
+                if (widget.enableRightSwipeVolume &&
+                    widget.onVolumeChange != null &&
+                    !_isMultiTouch &&
+                    !_isZoomed)
+                  Positioned(
+                    right: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: width * 0.25,
+                    child: GestureDetector(
+                      key: const Key('right_vertical_volume_zone'),
+                      behavior: HitTestBehavior.translucent,
+                      onVerticalDragStart: (d) =>
+                          _handleZoneVerticalDragStart(d, isVolume: true),
+                      onVerticalDragUpdate: _handleZoneVerticalDragUpdate,
+                      onVerticalDragEnd: (_) =>
+                          _handleZoneVerticalDragEnd(cancelled: false),
+                      onVerticalDragCancel: () =>
+                          _handleZoneVerticalDragEnd(cancelled: true),
+                    ),
+                  ),
                 if (_zoomToastText != null)
                   Positioned(
                     top: height * 0.15,
