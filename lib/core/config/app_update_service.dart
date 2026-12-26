@@ -16,6 +16,9 @@ const String kGithubReleasesApiUrl =
 const String kGithubReleasesPageUrl =
     'https://github.com/youppos/AIxPlayer/releases';
 
+/// Fixed domestic download page hosted on PGYER (synced automatically by CI).
+const String kPgyerDownloadPageUrl = 'https://www.pgyer.com/aixplayer';
+
 /// Release tag baked into CI builds via `--dart-define=RELEASE_TAG=<tag>`.
 /// Empty for local builds or legacy releases built before tag embedding.
 const String kBuiltReleaseTag = String.fromEnvironment('RELEASE_TAG');

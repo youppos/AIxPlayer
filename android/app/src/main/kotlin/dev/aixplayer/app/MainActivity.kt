@@ -236,6 +236,10 @@ class MainActivity : FlutterFragmentActivity() {
                         val url = call.argument<String>("url")?.trim().orEmpty()
                         result.success(openExternalUrl(url))
                     }
+                    "installApk" -> {
+                        val path = call.argument<String>("path")?.trim().orEmpty()
+                        result.success(installApkFile(path))
+                    }
                     "hasAllFilesAccess" -> {
                         result.success(hasAllFilesAccessPermission())
                     }
@@ -709,6 +713,46 @@ class MainActivity : FlutterFragmentActivity() {
             true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    private fun installApkFile(path: String): String {
+        if (path.isEmpty()) return "missing_file"
+        val file = File(path)
+        if (!file.exists() || file.length() <= 0L) return "missing_file"
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !packageManager.canRequestPackageInstalls()
+        ) {
+            return try {
+                val settingsIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName"),
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(settingsIntent)
+                "permission_required"
+            } catch (_: Exception) {
+                "failed"
+            }
+        }
+
+        return try {
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                this,
+                "$packageName.update_file_provider",
+                file,
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            "launched"
+        } catch (_: Exception) {
+            "failed"
         }
     }
 
