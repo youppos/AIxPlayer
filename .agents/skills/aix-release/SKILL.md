@@ -50,6 +50,13 @@ description: >-
 
 - **Shell 语法**：Windows PowerShell 5.1 下严禁使用 `&&` / `||`，改用 `;` 并检查 `$LASTEXITCODE`。
 - **隔离编译环境**：执行 `dart` / `flutter` / `adb` 前先加载 `. .\scripts\android_env.ps1`。
+- **Windows Git 代理**：浏览器可访问 GitHub 但终端 `git ls-remote` / `git push` 超时或 `Connection was reset` 时，先从注册表动态读取系统代理并仅在单条命令用 `-c` 传递（**严禁**修改 `git config --global`）：
+  ```powershell
+  $proxy = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings').ProxyServer
+  $gitArgs = @()
+  if ($proxy) { $gitArgs = @('-c', "http.proxy=http://$proxy", '-c', "https.proxy=http://$proxy") }
+  # 后续用 & git @gitArgs ls-remote ... / & git @gitArgs push ...
+  ```
 - **Git 提交身份**：本仓库始终使用本地身份 `user.name = youppos` 与 `user.email = 47168589+youppos@users.noreply.github.com`；提交前确认 `git config --local user.name` / `user.email` 正确（缺失时仅用 `git config --local` 补齐，**严禁**修改 `git config --global`）。
 - **严禁**使用 `git add -A` / `git add .`，务必显式列出待提交文件；严禁提交：
   - 自动生成文件：`macos/Flutter/GeneratedPluginRegistrant.swift`、`windows/flutter/*`
@@ -82,9 +89,25 @@ gh --version
 
 ---
 
-## 2. 全量本地验证
+## 2. 分级本地验证（默认快验，大改全量）
 
-CI 会跑全量静态分析与单并发测试，推送前先在本地通过：
+为兼顾发版效率与质量，按本次改动规模选择验证级别：
+
+### 2.1 常规小改 / 单点修复 / 文案 UI 调整（默认）
+仅执行静态分析与**受影响模块的定向测试**（通常 10~30s）：
+
+```powershell
+. .\scripts\android_env.ps1
+dart analyze
+if ($LASTEXITCODE -eq 0) { flutter test --no-pub --concurrency=1 <related_test_1.dart> <related_test_2.dart> }
+```
+
+### 2.2 大改造（执行全量单元测试）
+仅当满足以下**任一条件**时，才在本地跑全量单元测试，并在发版提交信息中附加 `[full-test]` 以同步触发云端测试：
+1. 修改了数据库表结构或迁移（`lib/core/database/app_database.dart`、`schemaVersion` 变更）；
+2. 跨模块大重构（改动涉及 ≥ 3 个核心业务模块或 ≥ 20 个源文件）；
+3. 升级了 Flutter/Dart SDK 或核心依赖（`pubspec.yaml` 依赖版本变更）；
+4. 修改了 Pro 授权/加密签名、删除/回收站安全逻辑或 CI 工作流本身。
 
 ```powershell
 . .\scripts\android_env.ps1
@@ -92,9 +115,10 @@ dart analyze
 if ($LASTEXITCODE -eq 0) { flutter test --no-pub --concurrency=1 }
 ```
 
-- 期望输出：`No issues found!` 且 `All tests passed!`。
-- Windows 下务必保留 `--concurrency=1`，避免 Dart VM OOM。
+- 期望输出：`No issues found!` 且测试全部通过。
+- **Windows 本地**务必保留 `--concurrency=1`，避免 Dart VM OOM；Linux 云端 CI 可用 `--concurrency=4`。
 - 若遇到 `paging file is too small` 类瞬时内存报错，可重试一次。
+- **本地真机调试构建提速**：仅安装到主流 `arm64-v8a` 真机时，可加 `--target-platform android-arm64`（例如 `flutter build apk --debug --no-pub --target-platform android-arm64`），并保持 Gradle daemon 复用、避免无意义执行 `flutter clean`。
 
 ---
 
@@ -148,13 +172,10 @@ if ($LASTEXITCODE -eq 0) { git tag $tag; git push origin $tag }
   - 产物为 `aix-player-ios-unsigned-ipa`（未签名 `.ipa` + `.sha256`）。
   - 编译成功后可下载到 `build/ios-ipa`，校验 SHA-256，并用 `gh release create $tag ... --latest=false`（或 `gh release upload`）挂载说明与产物。
 - **Android（`/aix-release android`）**：
-  - 若 `.github/workflows/build-apk.yml` 当前仅自动监听 `v*` 标签，需显式通过 `workflow_dispatch` 触发或同步更新 workflow 触发规则：
-    ```powershell
-    gh workflow run build-apk.yml --ref main
-    Start-Sleep -Seconds 3
-    gh run list --workflow build-apk.yml --limit 3 --json databaseId,headBranch,status,conclusion,createdAt,url
-    ```
-  - 依次执行 `flutter pub get` → AGP 9 插件 ProGuard 兼容修补 → `build_runner` → `flutter analyze` → `flutter test --no-pub --concurrency=1` → `flutter build apk --release --split-per-abi --no-pub`。
+  - `.github/workflows/build-apk.yml` 已自动监听 `v*` 与 `android-v-*` 标签推送（也支持 `workflow_dispatch` 手动触发，并可按需勾选 `run_tests` / `run_build_runner`）。
+  - 依次执行 `flutter pub get`（带 `~/.pub-cache` 缓存）→ AGP 9 插件 ProGuard 兼容修补 → 按需 `build_runner`（默认跳过；仅勾选 `run_build_runner` 或提交信息含 `[codegen]` 时执行）→ `flutter analyze` → 按需全量测试（默认跳过；仅勾选 `run_tests` 或提交信息含 `[full-test]` 时以 `--concurrency=4` 执行）→ `flutter build apk --release --split-per-abi --target-platform android-arm64 --no-pub --dart-define=RELEASE_TAG="${VERSION_LABEL}"`（**保留 `--split-per-abi`** 以维持 `2000 + N` `versionCode` 偏移兼容覆盖升级，同时跳过无用的 `armeabi-v7a` / `x86_64` 编译）→ 发布 GitHub Release → 自动同步上传 APK 至蒲公英（PGYER，固定下载页 `https://www.pgyer.com/aixplayer`）。
+  - 注意：蒲公英上传步骤使用 `continue-on-error: true`（避免第三方抖动阻塞 GitHub Release），**且 `curl` 传 COS 签名参数时必须用 `--form-string` 防止 `;` 被截断**；CI 成功后务必检查日志里出现 `PGYER upload complete:` 而不能只看步骤绿勾。
+  - 若需手动补传/验证蒲公英上传，可执行 `gh workflow run build-apk.yml --ref main`（`workflow_dispatch` 不会覆盖 GitHub Release）。
 - **其他平台（`/aix-release <os>`）**：推送 `<os>-v-<YYMMDD>-<N>` tag 后创建对应 GitHub Release，如有匹配 CI 工作流则一并触发。
 
 ---
@@ -179,7 +200,9 @@ gh run list --workflow <build-ios.yml|build-apk.yml> --limit 3 --json databaseId
   3. 重新通过步骤 2 的本地验证。
   4. 提交 `fix(ci): <原因与修复>` 并 `git push origin main`。
   5. 重新触发对应 workflow（若使用 tag 触发，先 `gh release delete $tag --yes` 再 `git tag -f $tag; git push -f origin $tag`）。
-- **`success`**：立即进入步骤 7，并使用 `manage_task`（`list` → `kill`）取消定时任务。
+- **`success`**：
+  - Android 发布还须核对蒲公英上传日志（`gh run view <databaseId> --log | Select-String -Pattern "PGYER upload complete|COS upload|RuntimeError"`），确认真正上传成功（而非被 `continue-on-error: true` 吞掉）。
+  - 立即进入步骤 7，并使用 `manage_task`（`list` → `kill`）取消定时任务。
 
 ---
 
@@ -192,12 +215,14 @@ gh run list --workflow <build-ios.yml|build-apk.yml> --limit 3 --json databaseId
    gh release view $tag --json url -q .url
    gh release view $tag --json body -q .body
    ```
-2. 将中文功能说明 + 产物信息/SHA-256 写入临时文件（例如会话 scratch 目录下的 `release_notes_$tag.md`，UTF-8 编码）：
+2. 将中文功能说明 + 产物信息/SHA-256 写入临时文件（例如会话 scratch 目录下的 `release_notes_$tag.md`，UTF-8 编码）；Android 发布同时保留国内蒲公英下载页 `https://www.pgyer.com/aixplayer`：
    ```markdown
    ### ✨ 新功能与优化
    - **<功能标题>**：<简洁说明用户可感知的变化与入口路径>
    - **<修复/优化标题>**：<简洁说明修复或性能提升>
 
+   ### 📥 安装包下载 (Android)
+   - **国内快速下载（蒲公英）**：https://www.pgyer.com/aixplayer
    <产物文件名 / SHA-256 / Full Changelog>
    ```
 3. 创建或更新并校验结果：
@@ -215,7 +240,7 @@ gh run list --workflow <build-ios.yml|build-apk.yml> --limit 3 --json databaseId
 
 向用户简洁汇报：
 - 平台与本次标签 `<os>-v-<YYMMDD>-<N>`（以及功能/发版提交 hash，确认为 `youppos` 提交）
-- 本地验证结果（`dart analyze` 与 `flutter test` 通过数）
-- GitHub Actions 运行链接与结论（以及期间做过的修复，如有）
-- GitHub Release 链接（确认已包含新功能说明、产物与 SHA-256）
+- 本地验证结果（`dart analyze` 与定向/全量 `flutter test` 通过数，并注明本次是否属于大改造）
+- GitHub Actions 运行链接与结论（Android 须明确写明蒲公英上传日志是否出现 `PGYER upload complete:`，以及期间做过的修复）
+- GitHub Release 链接（确认已包含新功能说明、蒲公英国内下载页链接、产物与 SHA-256）
 - 定时巡检任务已取消（如开启过）

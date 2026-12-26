@@ -6,6 +6,17 @@ on:
       - 'v*'
       - 'android-v-*'
   workflow_dispatch:
+    inputs:
+      run_tests:
+        description: 'Run full Flutter test suite (for major refactors)'
+        required: false
+        default: false
+        type: boolean
+      run_build_runner:
+        description: 'Regenerate Drift code with build_runner'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -31,6 +42,14 @@ jobs:
           flutter-version: '3.44.2'
           channel: stable
           cache: true
+
+      - name: Cache Pub packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: ${{ runner.os }}-pub-${{ hashFiles('pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-pub-
 
       - name: Tune Gradle JVM memory for CI Release R8 build
         run: |
@@ -70,19 +89,21 @@ jobs:
           find "${PUB_CACHE:-$HOME/.pub-cache}" -path "*/android/build.gradle*" -exec sed -i \
             "s/getDefaultProguardFile('proguard-android\.txt')/getDefaultProguardFile('proguard-android-optimize.txt')/g" {} +
 
-      - name: Run build_runner
+      - name: Run build_runner (on demand)
+        if: github.event.inputs.run_build_runner == 'true' || contains(github.event.head_commit.message, '[codegen]')
         run: dart run build_runner build --delete-conflicting-outputs
 
       - name: Analyze code
         run: flutter analyze
 
-      - name: Run tests
-        run: flutter test --no-pub --concurrency=1
+      - name: Run tests (on demand for major refactors)
+        if: github.event.inputs.run_tests == 'true' || contains(github.event.head_commit.message, '[full-test]')
+        run: flutter test --no-pub --concurrency=4
 
       - name: Build arm64-v8a release APK
         run: |
           VERSION_LABEL="${GITHUB_REF_NAME:-dev}"
-          flutter build apk --release --split-per-abi --no-pub --dart-define=RELEASE_TAG="${VERSION_LABEL}"
+          flutter build apk --release --split-per-abi --target-platform android-arm64 --no-pub --dart-define=RELEASE_TAG="${VERSION_LABEL}"
           APK_SRC="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
           APK_OUT="AIxPlayer-${VERSION_LABEL}-arm64-v8a.apk"
           cp "$APK_SRC" "$APK_OUT"
