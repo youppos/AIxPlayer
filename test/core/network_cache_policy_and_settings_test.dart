@@ -555,6 +555,20 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(find.text('沉浸式全屏观看'), findsOneWidget);
+      expect(
+        container.read(appPreferencesProvider).immersivePlaybackHideStatusBar,
+        isFalse,
+      );
+      await tester.tap(
+        find.byKey(const Key('playback_immersive_hide_status_bar_switch')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        container.read(appPreferencesProvider).immersivePlaybackHideStatusBar,
+        isTrue,
+      );
+
       expect(find.text('竖屏自动清屏（经典刷片模式）'), findsOneWidget);
       expect(find.text('开启自动续播'), findsOneWidget);
 
@@ -685,10 +699,15 @@ void main() {
   });
 
   testWidgets(
-    'FavoriteIconSettingsPage lets user switch built-in soft icon styles',
+    'FavoriteIconSettingsPage defaults to heart and supports hidden mode',
     (WidgetTester tester) async {
       final container = ProviderContainer();
       addTearDown(container.dispose);
+
+      expect(
+        container.read(appPreferencesProvider).favoriteIconStyle,
+        FavoriteIconStyle.heart,
+      );
 
       await tester.pumpWidget(
         UncontrolledProviderScope(
@@ -703,6 +722,7 @@ void main() {
       expect(find.text('圆润星标'), findsOneWidget);
       expect(find.text('柔和爱心'), findsOneWidget);
       expect(find.text('从相册导入图标（PNG / JPG）'), findsOneWidget);
+      expect(find.text('隐藏图标'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('favorite_icon_style_diamond')));
       await tester.pumpAndSettle();
@@ -711,6 +731,64 @@ void main() {
         container.read(appPreferencesProvider).favoriteIconStyle,
         FavoriteIconStyle.diamond,
       );
+
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('favorite_icon_style_hidden')),
+        200,
+      );
+      await tester.tap(find.byKey(const Key('favorite_icon_style_hidden')));
+      await tester.pumpAndSettle();
+
+      expect(
+        container.read(appPreferencesProvider).favoriteIconStyle,
+        FavoriteIconStyle.hidden,
+      );
+    },
+  );
+
+  testWidgets(
+    'PlaybackOptionsSheet shows favorite toggle row when passed in hidden mode',
+    (WidgetTester tester) async {
+      var toggled = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => showPlaybackOptionsSheet(
+                  context: context,
+                  currentRate: 1.0,
+                  onSelectRate: (_) {},
+                  currentMode: FeedPlaybackMode.sequential,
+                  onSelectMode: (_) {},
+                  isAudioOnly: false,
+                  onToggleAudioOnly: (_) {},
+                  isClearScreen: false,
+                  onToggleClearScreen: (_) {},
+                  isAutoPlayNext: false,
+                  onToggleAutoPlayNext: (_) {},
+                  onCastTap: () {},
+                  onDeleteTap: () {},
+                  isDisliked: false,
+                  onToggleDislikeTap: () {},
+                  isFavorite: true,
+                  onToggleFavoriteTap: () => toggled = true,
+                  currentTags: const [],
+                  onEditTagsTap: () {},
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('已收藏'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('playback_options_favorite_toggle')));
+      await tester.pumpAndSettle();
+      expect(toggled, isTrue);
     },
   );
 

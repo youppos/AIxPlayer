@@ -104,22 +104,24 @@ bool shouldAutoResumePlayback({
 
 /// Built-in & custom favorite button icon styles in the feed player.
 enum FavoriteIconStyle {
-  star,
   heart,
+  star,
   bookmark,
   diamond,
   sparkle,
   custom,
+  hidden,
 }
 
 extension FavoriteIconStyleX on FavoriteIconStyle {
   String get label => switch (this) {
-        FavoriteIconStyle.star => '圆润星标',
         FavoriteIconStyle.heart => '柔和爱心',
+        FavoriteIconStyle.star => '圆润星标',
         FavoriteIconStyle.bookmark => '书签丝带',
         FavoriteIconStyle.diamond => '璀璨菱钻',
         FavoriteIconStyle.sparkle => '星芒闪烁',
         FavoriteIconStyle.custom => '自定义图标',
+        FavoriteIconStyle.hidden => '隐藏图标',
       };
 }
 
@@ -607,6 +609,7 @@ class AppPreferences {
     this.landscapeGesturePreset = GesturePreset.douyinSelected,
     this.portraitAutoClearDelay = PortraitAutoClearDelay.sec3,
     this.autoHideFeedBottomBar = false,
+    this.immersivePlaybackHideStatusBar = false,
     this.feedBottomBarWakeMode = FeedBottomBarWakeMode.backOnly,
     this.portraitAutoClearSeconds,
     this.autoResumeEnabled = true,
@@ -629,7 +632,7 @@ class AppPreferences {
     this.preferRemoteSidecarThumbnails = true,
     this.remoteThumbnailFolderNames = kDefaultRemoteThumbnailFolders,
     this.thumbnailCacheMaxSize = ThumbnailCacheMaxSize.gb1,
-    this.favoriteIconStyle = FavoriteIconStyle.star,
+    this.favoriteIconStyle = FavoriteIconStyle.heart,
     this.customFavoriteIconPath,
     this.tmdbApiKey = '',
     this.llmConfig = const LocalLlmConfig(),
@@ -673,6 +676,9 @@ class AppPreferences {
   final GesturePreset landscapeGesturePreset;
   final PortraitAutoClearDelay portraitAutoClearDelay;
   final bool autoHideFeedBottomBar;
+  /// When `true`, hides the top system status bar across Feed, standalone
+  /// player (Library/Downloads/Stats), and browser video fullscreen.
+  final bool immersivePlaybackHideStatusBar;
   final FeedBottomBarWakeMode feedBottomBarWakeMode;
 
   /// Optional custom portrait auto-clear delay in seconds.
@@ -804,6 +810,7 @@ class AppPreferences {
     GesturePreset? landscapeGesturePreset,
     PortraitAutoClearDelay? portraitAutoClearDelay,
     bool? autoHideFeedBottomBar,
+    bool? immersivePlaybackHideStatusBar,
     FeedBottomBarWakeMode? feedBottomBarWakeMode,
     int? portraitAutoClearSeconds,
     bool clearPortraitAutoClearSeconds = false,
@@ -872,6 +879,8 @@ class AppPreferences {
           portraitAutoClearDelay ?? this.portraitAutoClearDelay,
       autoHideFeedBottomBar:
           autoHideFeedBottomBar ?? this.autoHideFeedBottomBar,
+      immersivePlaybackHideStatusBar:
+          immersivePlaybackHideStatusBar ?? this.immersivePlaybackHideStatusBar,
       feedBottomBarWakeMode:
           feedBottomBarWakeMode ?? this.feedBottomBarWakeMode,
       portraitAutoClearSeconds: clearPortraitAutoClearSeconds
@@ -969,6 +978,8 @@ Future<AppPreferences> loadPersistedAppPreferences(
         await vault.readAppPref('portrait_auto_clear_delay');
     final savedAutoHideFeedBottomBar =
         await vault.readAppPref('auto_hide_feed_bottom_bar');
+    final savedImmersiveHideStatusBar =
+        await vault.readAppPref('immersive_playback_hide_status_bar');
     final savedFeedBottomBarWakeMode =
         await vault.readAppPref('feed_bottom_bar_wake_mode');
     final savedAutoClearSeconds =
@@ -1142,6 +1153,9 @@ Future<AppPreferences> loadPersistedAppPreferences(
       autoHideFeedBottomBar: savedAutoHideFeedBottomBar != null
           ? savedAutoHideFeedBottomBar == 'true'
           : prefs.autoHideFeedBottomBar,
+      immersivePlaybackHideStatusBar: savedImmersiveHideStatusBar != null
+          ? savedImmersiveHideStatusBar == 'true'
+          : prefs.immersivePlaybackHideStatusBar,
       feedBottomBarWakeMode: FeedBottomBarWakeMode.values
               .where((m) => m.name == savedFeedBottomBarWakeMode)
               .firstOrNull ??
@@ -1384,6 +1398,16 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
     state = state.copyWith(autoHideFeedBottomBar: enabled);
     unawaited(
       _savePref('auto_hide_feed_bottom_bar', enabled ? 'true' : 'false'),
+    );
+  }
+
+  void setImmersivePlaybackHideStatusBar(bool enabled) {
+    state = state.copyWith(immersivePlaybackHideStatusBar: enabled);
+    unawaited(
+      _savePref(
+        'immersive_playback_hide_status_bar',
+        enabled ? 'true' : 'false',
+      ),
     );
   }
 

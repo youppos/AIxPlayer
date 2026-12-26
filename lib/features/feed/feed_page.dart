@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -26,6 +27,7 @@ import '../../core/storage/media_stats_repository.dart';
 import '../../core/thumbnails/local_thumbnail_image.dart';
 import '../../core/ui/ios_download_destination_dialog.dart';
 import '../../core/ui/quick_snackbar.dart';
+import '../../core/ui/system_ui_helper.dart';
 import 'feed_controller.dart';
 import 'playback_view_tracker.dart';
 import 'widgets/buffering_logo_indicator.dart';
@@ -163,6 +165,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _syncImmersiveProvider();
+      _syncSystemUiMode();
       ref.read(activePauseHookProvider.notifier).register(_pool.pauseActive);
       final state = ref.read(feedControllerProvider);
       if (state.items.isEmpty) {
@@ -251,12 +254,27 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     unawaited(_trackingBufferingSub?.cancel());
     unawaited(_speedSub?.cancel());
     if (_isLandscape || _clearScreenMode) {
-      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+      unawaited(applyPlaybackSystemUiMode(immersive: false));
       unawaited(SystemChrome.setPreferredOrientations(const []));
     }
     _pageController.dispose();
     unawaited(_pool.dispose());
     super.dispose();
+  }
+
+  void _syncSystemUiMode() {
+    if (_disposing || !mounted) return;
+    if (ref.read(navigationTabProvider) != 0) return;
+    final hideStatusBar =
+        ref.read(appPreferencesProvider).immersivePlaybackHideStatusBar;
+    unawaited(
+      applyPlaybackSystemUiMode(
+        immersive: _isLandscape ||
+            _clearScreenMode ||
+            _isHoldSpeeding ||
+            hideStatusBar,
+      ),
+    );
   }
 
   void _syncImmersiveProvider() {
@@ -334,6 +352,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       if (enabled) _autoOverlayHidden = false;
     });
     _syncImmersiveProvider();
+    _syncSystemUiMode();
     if (enabled) {
       _cancelAutoClearTimer();
     } else {
@@ -347,10 +366,8 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       if (!landscape) _isScreenLocked = false;
     });
     _syncImmersiveProvider();
+    _syncSystemUiMode();
     if (landscape) {
-      unawaited(
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
-      );
       unawaited(
         SystemChrome.setPreferredOrientations(const [
           DeviceOrientation.landscapeLeft,
@@ -358,7 +375,6 @@ class _FeedPageState extends ConsumerState<FeedPage> {
         ]),
       );
     } else {
-      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
       unawaited(
         SystemChrome.setPreferredOrientations(const [
           DeviceOrientation.portraitUp,
@@ -1008,6 +1024,14 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       onDeleteTap: () => _handleDeleteItem(item),
       isDisliked: item.isDisliked,
       onToggleDislikeTap: () => _handleToggleDisliked(item),
+      isFavorite: ref.read(appPreferencesProvider).favoriteIconStyle ==
+              FavoriteIconStyle.hidden
+          ? item.isFavorite
+          : null,
+      onToggleFavoriteTap: ref.read(appPreferencesProvider).favoriteIconStyle ==
+              FavoriteIconStyle.hidden
+          ? () => ref.read(feedControllerProvider.notifier).toggleFavorite(item)
+          : null,
       currentTags: item.tags,
       currentFeedSourceLabel:
           formatFeedSourceSummary(ref.read(appPreferencesProvider)),
@@ -1380,24 +1404,15 @@ class _FeedPageState extends ConsumerState<FeedPage> {
             }
           : null,
       child: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: (!isFeedTabActive ||
-                (!_isLandscape && !_clearScreenMode && !_isHoldSpeeding))
-            ? (Theme.of(context).brightness == Brightness.light
+        value: isFeedTabActive
+            ? kDarkPlayerOverlayStyle
+            : (Theme.of(context).brightness == Brightness.light
                 ? const SystemUiOverlayStyle(
                     statusBarColor: Colors.transparent,
                     statusBarIconBrightness: Brightness.dark,
                     statusBarBrightness: Brightness.light,
                   )
-                : const SystemUiOverlayStyle(
-                    statusBarColor: Colors.transparent,
-                    statusBarIconBrightness: Brightness.light,
-                    statusBarBrightness: Brightness.dark,
-                  ))
-            : const SystemUiOverlayStyle(
-                statusBarColor: Colors.transparent,
-                statusBarIconBrightness: Brightness.light,
-                statusBarBrightness: Brightness.dark,
-              ),
+                : kDarkPlayerOverlayStyle),
         child: Scaffold(
           backgroundColor: Colors.black,
         body: Stack(
@@ -1495,6 +1510,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                     if (_isHoldSpeeding == active) return;
                     setState(() => _isHoldSpeeding = active);
                     _syncImmersiveProvider();
+                    _syncSystemUiMode();
                   },
                   onExitClearScreen: () => _setClearScreen(false),
                   onExitAudioOnly: () => ref
@@ -1536,22 +1552,6 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                 );
               },
             ),
-            if (!_isLandscape &&
-                !_clearScreenMode &&
-                !_isHoldSpeeding &&
-                MediaQuery.paddingOf(context).top > 0)
-              Positioned(
-                key: const Key('feed_status_bar_backdrop'),
-                top: 0,
-                left: 0,
-                right: 0,
-                height: MediaQuery.paddingOf(context).top,
-                child: ColoredBox(
-                  color: Theme.of(context).brightness == Brightness.light
-                      ? Colors.white
-                      : Colors.black,
-                ),
-              ),
             if (_resumeTipText != null)
               Positioned(
                 right: 14,
@@ -1712,6 +1712,10 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
   DateTime? _lastStallHintAt;
   String? _topStallHintText;
   bool _topStallHintVisible = false;
+  String? _favoriteFeedbackText;
+  bool _favoriteFeedbackIsFav = false;
+  bool _favoriteFeedbackVisible = false;
+  Timer? _favoriteFeedbackTimer;
   bool _sawPlaybackOnce = false;
   bool _autoRetriedLoopbackError = false;
   String? _playbackError;
@@ -1821,8 +1825,29 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
     _stallHintTimer?.cancel();
     _topStallHintHideTimer?.cancel();
     _resolutionTagTimer?.cancel();
+    _favoriteFeedbackTimer?.cancel();
     _detachHandleStreams();
     super.dispose();
+  }
+
+  void _handleDoubleTapFavorite() {
+    final willFavorite = !widget.item.isFavorite;
+    widget.onToggleFavorite();
+    if (!willFavorite && !widget.isLandscape) {
+      _favoriteFeedbackTimer?.cancel();
+      setState(() {
+        _favoriteFeedbackText = '已取消收藏';
+        _favoriteFeedbackIsFav = false;
+        _favoriteFeedbackVisible = true;
+      });
+      _favoriteFeedbackTimer = Timer(const Duration(milliseconds: 1200), () {
+        if (!mounted) return;
+        setState(() => _favoriteFeedbackVisible = false);
+      });
+    } else if (_favoriteFeedbackVisible) {
+      _favoriteFeedbackTimer?.cancel();
+      setState(() => _favoriteFeedbackVisible = false);
+    }
   }
 
   void _hideResolutionTag() {
@@ -2271,7 +2296,8 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
               widget.onBottomBarRevealChanged?.call(!nextPlaying);
               widget.onResetAutoClear?.call();
             },
-            onDoubleTapFavorite: widget.onToggleFavorite,
+            onDoubleTapFavorite: _handleDoubleTapFavorite,
+            shouldShowHeartBurst: () => !widget.item.isFavorite,
             onSeek: (target) {
               unawaited(handle?.seek(target));
               setState(() => _position = target);
@@ -2363,7 +2389,10 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
             _videoWidth > 0 &&
             _videoHeight > 0)
           Positioned(
-            top: MediaQuery.paddingOf(context).top +
+            top: math.max(
+                  MediaQuery.paddingOf(context).top,
+                  MediaQuery.viewPaddingOf(context).top,
+                ) +
                 (widget.isLandscape ? 14 : 46),
             left: 24,
             right: 24,
@@ -2398,7 +2427,10 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
             !widget.isClearScreen &&
             !widget.isScreenLocked)
           Positioned(
-            top: MediaQuery.paddingOf(context).top +
+            top: math.max(
+                  MediaQuery.paddingOf(context).top,
+                  MediaQuery.viewPaddingOf(context).top,
+                ) +
                 (widget.isLandscape ? 54 : (_resolutionTagVisible ? 78 : 52)),
             left: 20,
             right: 20,
@@ -2428,6 +2460,60 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
                       ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (_favoriteFeedbackText != null && !widget.isLandscape)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                opacity: _favoriteFeedbackVisible ? 1.0 : 0.0,
+                duration: const Duration(milliseconds: 220),
+                child: Center(
+                  child: Container(
+                    key: const Key('feed_favorite_toast'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.78),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: Colors.white24, width: 0.9),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x55000000),
+                          blurRadius: 12,
+                          offset: Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _favoriteFeedbackIsFav
+                              ? Icons.favorite_rounded
+                              : Icons.favorite_outline_rounded,
+                          size: 18,
+                          color: _favoriteFeedbackIsFav
+                              ? const Color(0xFFFF6B95)
+                              : Colors.white70,
+                        ),
+                        const SizedBox(width: 7),
+                        Text(
+                          _favoriteFeedbackText!,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.2,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -2554,25 +2640,27 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                       data: const IconThemeData(color: Colors.white, size: 22),
                       child: Row(
                         children: [
-                          IconButton(
-                            key: const Key('feed_favorite_button'),
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.all(6),
-                            constraints: const BoxConstraints(
-                              minWidth: 36,
-                              minHeight: 36,
+                          if (widget.favoriteIconStyle !=
+                              FavoriteIconStyle.hidden)
+                            IconButton(
+                              key: const Key('feed_favorite_button'),
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.all(6),
+                              constraints: const BoxConstraints(
+                                minWidth: 36,
+                                minHeight: 36,
+                              ),
+                              onPressed: () {
+                                _scheduleControlsAutoHide();
+                                widget.onToggleFavorite();
+                              },
+                              icon: FavoriteIconWidget(
+                                style: widget.favoriteIconStyle,
+                                customPath: widget.customFavoriteIconPath,
+                                isFavorite: widget.item.isFavorite,
+                                size: 22,
+                              ),
                             ),
-                            onPressed: () {
-                              _scheduleControlsAutoHide();
-                              widget.onToggleFavorite();
-                            },
-                            icon: FavoriteIconWidget(
-                              style: widget.favoriteIconStyle,
-                              customPath: widget.customFavoriteIconPath,
-                              isFavorite: widget.item.isFavorite,
-                              size: 22,
-                            ),
-                          ),
                           const Spacer(),
                           TextButton(
                             key: const Key('feed_landscape_speed_button'),
@@ -2730,43 +2818,45 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                     ],
                   ),
                 ),
-                const SizedBox(width: 12),
-                GestureDetector(
-                  key: const Key('feed_favorite_button'),
-                  onTap: widget.onToggleFavorite,
-                  behavior: HitTestBehavior.opaque,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 2,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        FavoriteIconWidget(
-                          style: widget.favoriteIconStyle,
-                          customPath: widget.customFavoriteIconPath,
-                          isFavorite: widget.item.isFavorite,
-                          size: 30,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          widget.item.isFavorite
-                              ? AppLocalizations.of(context).favorited
-                              : AppLocalizations.of(context).favorite,
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.86),
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w500,
-                            shadows: const [
-                              Shadow(blurRadius: 6, color: Colors.black),
-                            ],
+                if (widget.favoriteIconStyle != FavoriteIconStyle.hidden) ...[
+                  const SizedBox(width: 12),
+                  GestureDetector(
+                    key: const Key('feed_favorite_button'),
+                    onTap: widget.onToggleFavorite,
+                    behavior: HitTestBehavior.opaque,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 2,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          FavoriteIconWidget(
+                            style: widget.favoriteIconStyle,
+                            customPath: widget.customFavoriteIconPath,
+                            isFavorite: widget.item.isFavorite,
+                            size: 30,
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 2),
+                          Text(
+                            widget.item.isFavorite
+                                ? AppLocalizations.of(context).favorited
+                                : AppLocalizations.of(context).favorite,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.86),
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w500,
+                              shadows: const [
+                                Shadow(blurRadius: 6, color: Colors.black),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
+                ],
               ],
             ),
           ),

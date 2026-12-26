@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_themes.dart';
+import 'favorite_icon_settings_page.dart';
+import 'video_fit_settings_page.dart';
 
 /// Sub-page under Settings -> 高级功能 -> 播放与显示设置.
 ///
@@ -82,6 +84,29 @@ class _PlaybackDisplaySettingsPageState
           36 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [
+          _SectionLabel(
+            label: '沉浸式全屏观看',
+            color: tokens.mutedText,
+          ),
+          _SettingsCard(
+            tokens: tokens,
+            children: [
+              SwitchListTile(
+                key: const Key('playback_immersive_hide_status_bar_switch'),
+                title: const Text(
+                  '沉浸式全屏观看（隐藏状态栏）',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                ),
+                subtitle: Text(
+                  '刷片、资源库与浏览器播放视频时自动隐藏顶部状态栏（时间、电量等），从顶部边缘下滑可临时查看',
+                  style: TextStyle(fontSize: 12, color: tokens.mutedText),
+                ),
+                value: prefs.immersivePlaybackHideStatusBar,
+                onChanged: notifier.setImmersivePlaybackHideStatusBar,
+              ),
+            ],
+          ),
+          const SizedBox(height: 22),
           _SectionLabel(
             label: '竖屏自动清屏（经典刷片模式）',
             color: tokens.mutedText,
@@ -312,6 +337,125 @@ class _PlaybackDisplaySettingsPageState
                 ),
                 value: prefs.showZoomResetButton,
                 onChanged: notifier.setShowZoomResetButton,
+              ),
+            ],
+          ),
+          const SizedBox(height: 22),
+          _SectionLabel(
+            label: '画面与图标',
+            color: tokens.mutedText,
+          ),
+          _SettingsCard(
+            tokens: tokens,
+            children: [
+              InkWell(
+                key: const Key('settings_video_fit_entry'),
+                borderRadius: BorderRadius.circular(14),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const VideoFitSettingsPage(),
+                    ),
+                  );
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.aspect_ratio_rounded,
+                        size: 20,
+                        color: tokens.mutedText,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              '画面比例与铺满',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '竖屏 ${prefs.portraitVideoFit.label} · 全屏 ${prefs.landscapeVideoFit.label}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: tokens.mutedText,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: tokens.mutedText,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Divider(height: 1, indent: 48, color: tokens.hairlineSeparator),
+              InkWell(
+                key: const Key('settings_favorite_icon_entry'),
+                borderRadius: BorderRadius.circular(14),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const FavoriteIconSettingsPage(),
+                    ),
+                  );
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        prefs.favoriteIconStyle == FavoriteIconStyle.hidden
+                            ? Icons.visibility_off_outlined
+                            : Icons.favorite_outline_rounded,
+                        size: 20,
+                        color: tokens.mutedText,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              '收藏图标样式',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              prefs.favoriteIconStyle.label,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: tokens.mutedText,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: tokens.mutedText,
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),

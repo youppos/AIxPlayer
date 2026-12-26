@@ -31,6 +31,8 @@ Future<void> showPlaybackOptionsSheet({
   required VoidCallback onDeleteTap,
   required bool isDisliked,
   required VoidCallback onToggleDislikeTap,
+  bool? isFavorite,
+  VoidCallback? onToggleFavoriteTap,
   required List<String> currentTags,
   required VoidCallback onEditTagsTap,
   VideoFitMode? currentFit,
@@ -67,6 +69,8 @@ Future<void> showPlaybackOptionsSheet({
       onDeleteTap: onDeleteTap,
       isDisliked: isDisliked,
       onToggleDislikeTap: onToggleDislikeTap,
+      isFavorite: isFavorite,
+      onToggleFavoriteTap: onToggleFavoriteTap,
       currentTags: currentTags,
       onEditTagsTap: onEditTagsTap,
       currentFit: currentFit,
@@ -293,6 +297,8 @@ class _PlaybackOptionsSheet extends StatefulWidget {
     required this.onDeleteTap,
     required this.isDisliked,
     required this.onToggleDislikeTap,
+    this.isFavorite,
+    this.onToggleFavoriteTap,
     required this.currentTags,
     required this.onEditTagsTap,
     this.currentFit,
@@ -328,6 +334,8 @@ class _PlaybackOptionsSheet extends StatefulWidget {
   final VoidCallback onDeleteTap;
   final bool isDisliked;
   final VoidCallback onToggleDislikeTap;
+  final bool? isFavorite;
+  final VoidCallback? onToggleFavoriteTap;
   final List<String> currentTags;
   final VoidCallback onEditTagsTap;
   final VideoFitMode? currentFit;
@@ -460,6 +468,26 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (widget.isFavorite != null &&
+                      widget.onToggleFavoriteTap != null) ...[
+                    _SheetActionRow(
+                      key: const Key('playback_options_favorite_toggle'),
+                      icon: widget.isFavorite!
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_outline_rounded,
+                      iconColor: widget.isFavorite!
+                          ? const Color(0xFFFF6B95)
+                          : null,
+                      title: widget.isFavorite! ? '已收藏' : '收藏',
+                      trailingText: widget.isFavorite! ? '点击取消' : '未收藏',
+                      highlighted: widget.isFavorite!,
+                      onTap: () {
+                        Navigator.of(widget.sheetContext).pop();
+                        widget.onToggleFavoriteTap!();
+                      },
+                    ),
+                    Divider(height: 1, color: palette.dividerColor),
+                  ],
                   _SheetActionRow(
                     icon: Icons.heart_broken_outlined,
                     title: widget.isDisliked

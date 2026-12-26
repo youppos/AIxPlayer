@@ -12,6 +12,7 @@ import 'core/providers/app_providers.dart';
 import 'core/sources/local_media_watcher.dart';
 import 'core/sources/media_source.dart';
 import 'core/theme/app_themes.dart';
+import 'core/ui/system_ui_helper.dart';
 import 'features/browser/in_app_browser_page.dart';
 import 'features/feed/feed_controller.dart';
 import 'features/feed/feed_page.dart';
@@ -110,11 +111,24 @@ class _AdaptiveShellState extends ConsumerState<_AdaptiveShell>
     super.dispose();
   }
 
+  void _syncShellSystemUiMode({int? tabIndex}) {
+    final selected = tabIndex ?? ref.read(navigationTabProvider);
+    final hideStatusBar =
+        ref.read(appPreferencesProvider).immersivePlaybackHideStatusBar;
+    final browserFullscreen = ref.read(immersiveBrowserProvider);
+    if (selected == 1 || selected == 3 || (selected == 2 && !browserFullscreen)) {
+      unawaited(applyPlaybackSystemUiMode(immersive: false));
+    } else if (selected == 0 && hideStatusBar) {
+      unawaited(applyPlaybackSystemUiMode(immersive: true));
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && !kIsWeb && mounted) {
       unawaited(ref.read(mediaSourceRegistryProvider).ensureLoopbackProxyAlive());
       unawaited(_syncWatchedFoldersToNative());
+      _syncShellSystemUiMode();
       unawaited(
         ref.read(feedControllerProvider.notifier).syncLocalMediaIncremental(
               minInterval: const Duration(seconds: 3),
@@ -151,6 +165,14 @@ class _AdaptiveShellState extends ConsumerState<_AdaptiveShell>
           unawaited(_syncWatchedFoldersToNative());
         }
       },
+    );
+    ref.listen<int>(
+      navigationTabProvider,
+      (_, next) => _syncShellSystemUiMode(tabIndex: next),
+    );
+    ref.listen<bool>(
+      immersiveBrowserProvider,
+      (_, _) => _syncShellSystemUiMode(),
     );
     final selectedIndex = ref.watch(navigationTabProvider);
     _visitedTabs.add(selectedIndex);

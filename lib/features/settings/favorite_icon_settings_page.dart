@@ -61,7 +61,10 @@ class FavoriteIconSettingsPage extends ConsumerWidget {
     final accent = Theme.of(context).colorScheme.primary;
 
     final builtInStyles = FavoriteIconStyle.values
-        .where((s) => s != FavoriteIconStyle.custom)
+        .where(
+          (s) =>
+              s != FavoriteIconStyle.custom && s != FavoriteIconStyle.hidden,
+        )
         .toList(growable: false);
 
     return Scaffold(
@@ -200,11 +203,50 @@ class FavoriteIconSettingsPage extends ConsumerWidget {
                     ),
                     onTap: () {
                       notifier.setCustomFavoriteIconPath(null);
-                      notifier.setFavoriteIconStyle(FavoriteIconStyle.star);
+                      notifier.setFavoriteIconStyle(FavoriteIconStyle.heart);
                     },
                   ),
                 ],
               ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+            child: Text(
+              '显示模式',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: tokens.mutedText,
+              ),
+            ),
+          ),
+          Material(
+            color: tokens.cardBackground,
+            borderRadius: BorderRadius.circular(14),
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              key: const Key('favorite_icon_style_hidden'),
+              leading: Icon(
+                Icons.visibility_off_outlined,
+                color: prefs.favoriteIconStyle == FavoriteIconStyle.hidden
+                    ? accent
+                    : tokens.mutedText,
+              ),
+              title: const Text(
+                '隐藏图标',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+              ),
+              subtitle: Text(
+                '不在播放界面显示收藏图标，长按菜单显示收藏状态，竖屏双击切换并弹出文字提示',
+                style: TextStyle(fontSize: 12, color: tokens.mutedText),
+              ),
+              trailing: prefs.favoriteIconStyle == FavoriteIconStyle.hidden
+                  ? Icon(Icons.check_circle_rounded, color: accent)
+                  : null,
+              onTap: () =>
+                  notifier.setFavoriteIconStyle(FavoriteIconStyle.hidden),
             ),
           ),
         ],

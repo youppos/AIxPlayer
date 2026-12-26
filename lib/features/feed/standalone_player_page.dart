@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -24,6 +25,7 @@ import '../../core/sources/system_cast_bridge.dart';
 import '../../core/storage/media_stats_repository.dart';
 import '../../core/ui/ios_download_destination_dialog.dart';
 import '../../core/ui/quick_snackbar.dart';
+import '../../core/ui/system_ui_helper.dart';
 import 'feed_controller.dart';
 import 'feed_page.dart';
 import 'playback_view_tracker.dart';
@@ -69,7 +71,8 @@ class StandaloneVideoPlayerPage extends ConsumerStatefulWidget {
 }
 
 class _StandaloneVideoPlayerPageState
-    extends ConsumerState<StandaloneVideoPlayerPage> {
+    extends ConsumerState<StandaloneVideoPlayerPage>
+    with WidgetsBindingObserver {
   late List<MediaItem> _items;
   late int _currentIndex;
   late final PageController _pageController;
@@ -123,6 +126,7 @@ class _StandaloneVideoPlayerPageState
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _statsRepo = ref.read(mediaStatsRepositoryProvider);
     _networkVideoCache = ref.read(networkVideoCacheProvider);
     _items = List<MediaItem>.of(widget.items);
@@ -152,6 +156,7 @@ class _StandaloneVideoPlayerPageState
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      _syncSystemUiMode();
       // Ensure any active background feed player stops before standalone playback.
       ref.read(activePauseHookProvider)?.call();
       if (_items.isEmpty) return;
@@ -186,8 +191,38 @@ class _StandaloneVideoPlayerPageState
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !_disposing && mounted) {
+      _syncSystemUiMode();
+    }
+  }
+
+  void _syncSystemUiMode() {
+    if (_disposing || !mounted) return;
+    final tab = ref.read(navigationTabProvider);
+    final hideStatusBar =
+        ref.read(appPreferencesProvider).immersivePlaybackHideStatusBar;
+    _keepImmersiveOnExit = tab == 0 && hideStatusBar;
+    unawaited(
+      applyPlaybackSystemUiMode(
+        immersive: _isLandscape || _clearScreenMode || hideStatusBar,
+      ),
+    );
+  }
+
+  bool _keepImmersiveOnExit = false;
+
+  void _restoreSystemUiOnExit() {
+    unawaited(applyPlaybackSystemUiMode(immersive: _keepImmersiveOnExit));
+    if (_isLandscape || _clearScreenMode) {
+      unawaited(SystemChrome.setPreferredOrientations(const []));
+    }
+  }
+
+  @override
   void dispose() {
     _disposing = true;
+    WidgetsBinding.instance.removeObserver(this);
     try {
       _persistCurrentPositionNow();
     } catch (_) {}
@@ -199,10 +234,7 @@ class _StandaloneVideoPlayerPageState
     unawaited(_completedSub?.cancel());
     unawaited(_trackingBufferingSub?.cancel());
     unawaited(_speedSub?.cancel());
-    if (_isLandscape || _clearScreenMode) {
-      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
-      unawaited(SystemChrome.setPreferredOrientations(const []));
-    }
+    _restoreSystemUiOnExit();
     _pageController.dispose();
     unawaited(_pool.dispose());
     super.dispose();
@@ -253,6 +285,7 @@ class _StandaloneVideoPlayerPageState
       _clearScreenMode = enabled;
       if (enabled) _autoOverlayHidden = false;
     });
+    _syncSystemUiMode();
     if (enabled) {
       _cancelAutoClearTimer();
     } else {
@@ -265,10 +298,8 @@ class _StandaloneVideoPlayerPageState
       _isLandscape = landscape;
       if (!landscape) _isScreenLocked = false;
     });
+    _syncSystemUiMode();
     if (landscape) {
-      unawaited(
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
-      );
       unawaited(
         SystemChrome.setPreferredOrientations(const [
           DeviceOrientation.landscapeLeft,
@@ -276,7 +307,6 @@ class _StandaloneVideoPlayerPageState
         ]),
       );
     } else {
-      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
       unawaited(
         SystemChrome.setPreferredOrientations(const [
           DeviceOrientation.portraitUp,
@@ -1208,6 +1238,14 @@ class _StandaloneVideoPlayerPageState
       onDeleteTap: () => _handleDeleteItem(item),
       isDisliked: item.isDisliked,
       onToggleDislikeTap: () => _handleToggleDisliked(item),
+      isFavorite: ref.read(appPreferencesProvider).favoriteIconStyle ==
+              FavoriteIconStyle.hidden
+          ? item.isFavorite
+          : null,
+      onToggleFavoriteTap: ref.read(appPreferencesProvider).favoriteIconStyle ==
+              FavoriteIconStyle.hidden
+          ? () => _handleToggleFavorite(item)
+          : null,
       currentTags: item.tags,
       onEditTagsTap: () => _handleEditTags(item),
       isNetworkCached: isNetworkCached,
@@ -1298,6 +1336,7 @@ class _StandaloneVideoPlayerPageState
           } catch (_) {}
           _networkStallCheckTimer?.cancel();
           _networkVideoCache.pauseAutoCacheTasks();
+          _restoreSystemUiOnExit();
           unawaited(_pool.dispose());
           return;
         }
@@ -1309,23 +1348,7 @@ class _StandaloneVideoPlayerPageState
         }
       },
       child: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: (!_isLandscape && !_clearScreenMode)
-            ? (Theme.of(context).brightness == Brightness.light
-                ? const SystemUiOverlayStyle(
-                    statusBarColor: Colors.transparent,
-                    statusBarIconBrightness: Brightness.dark,
-                    statusBarBrightness: Brightness.light,
-                  )
-                : const SystemUiOverlayStyle(
-                    statusBarColor: Colors.transparent,
-                    statusBarIconBrightness: Brightness.light,
-                    statusBarBrightness: Brightness.dark,
-                  ))
-            : const SystemUiOverlayStyle(
-                statusBarColor: Colors.transparent,
-                statusBarIconBrightness: Brightness.light,
-                statusBarBrightness: Brightness.dark,
-              ),
+        value: kDarkPlayerOverlayStyle,
         child: Scaffold(
           backgroundColor: Colors.black,
         body: Stack(
@@ -1439,27 +1462,16 @@ class _StandaloneVideoPlayerPageState
                 );
               },
             ),
-            if (!_isLandscape &&
-                !_clearScreenMode &&
-                MediaQuery.paddingOf(context).top > 0)
-              Positioned(
-                key: const Key('standalone_status_bar_backdrop'),
-                top: 0,
-                left: 0,
-                right: 0,
-                height: MediaQuery.paddingOf(context).top,
-                child: ColoredBox(
-                  color: Theme.of(context).brightness == Brightness.light
-                      ? Colors.white
-                      : Colors.black,
-                ),
-              ),
             if (!_clearScreenMode &&
                 !_autoOverlayHidden &&
                 !_isScreenLocked &&
                 !_isLandscape)
               Positioned(
-                top: MediaQuery.paddingOf(context).top + 8,
+                top: math.max(
+                      MediaQuery.paddingOf(context).top,
+                      MediaQuery.viewPaddingOf(context).top,
+                    ) +
+                    8,
                 left: 12,
                 right: 12,
                 child: Row(

@@ -17,12 +17,10 @@ import '../../core/theme/app_themes.dart';
 import '../../core/ui/quick_snackbar.dart';
 import '../feed/widgets/feed_source_picker_sheet.dart';
 import '../library/tag_category_manager_page.dart';
-import 'favorite_icon_settings_page.dart';
 import 'gesture_settings_page.dart';
 import 'network_cache_settings_page.dart';
 import 'network_feed_settings_page.dart';
 import 'playback_display_settings_page.dart';
-import 'video_fit_settings_page.dart';
 import 'viewing_stats_page.dart';
 
 /// Playback preferences, Apple-inspired themes, 100-language picker,
@@ -897,65 +895,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '清屏 ${prefs.portraitAutoClearLabel} · ${prefs.autoResumeEnabled ? (prefs.autoResumeMinDurationMinutes > 0 ? '续播 ≥${prefs.autoResumeMinDurationMinutes} 分钟' : '续播 不限时长') : '已关闭续播'}',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: tokens.mutedText,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        color: tokens.mutedText,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              Divider(
-                height: 1,
-                indent: 48,
-                color: tokens.hairlineSeparator,
-              ),
-              InkWell(
-                key: const Key('settings_video_fit_entry'),
-                borderRadius: BorderRadius.circular(14),
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const VideoFitSettingsPage(),
-                    ),
-                  );
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 14,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.aspect_ratio_rounded,
-                        size: 20,
-                        color: tokens.mutedText,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              '画面比例与铺满',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '竖屏 ${prefs.portraitVideoFit.label} · 全屏 ${prefs.landscapeVideoFit.label}',
+                              '${prefs.immersivePlaybackHideStatusBar ? '沉浸全屏 · ' : ''}清屏 ${prefs.portraitAutoClearLabel} · ${prefs.autoResumeEnabled ? (prefs.autoResumeMinDurationMinutes > 0 ? '续播 ≥${prefs.autoResumeMinDurationMinutes} 分钟' : '续播 不限时长') : '已关闭续播'}',
                               style: TextStyle(
                                 fontSize: 12,
                                 color: tokens.mutedText,
@@ -1015,64 +955,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             const SizedBox(height: 2),
                             Text(
                               '已占用 ${_formatCacheSize(_networkCacheBytes)} · ${prefs.networkCacheStrategy.title} · ${prefs.networkCacheRetention.label}',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: tokens.mutedText,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        color: tokens.mutedText,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              Divider(
-                height: 1,
-                indent: 48,
-                color: tokens.hairlineSeparator,
-              ),
-              InkWell(
-                key: const Key('settings_favorite_icon_entry'),
-                borderRadius: BorderRadius.circular(14),
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const FavoriteIconSettingsPage(),
-                    ),
-                  );
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 14,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.star_outline_rounded,
-                        size: 20,
-                        color: tokens.mutedText,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              '收藏图标样式',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              prefs.favoriteIconStyle.label,
                               style: TextStyle(
                                 fontSize: 12,
                                 color: tokens.mutedText,

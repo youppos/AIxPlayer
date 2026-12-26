@@ -22,6 +22,7 @@ class SwipeGestureOverlay extends StatefulWidget {
     required this.totalDuration,
     required this.onTogglePlayPause,
     required this.onDoubleTapFavorite,
+    this.shouldShowHeartBurst,
     required this.onSeek,
     this.onLongPressMenu,
     this.gesturePreset = GesturePreset.classicSwipe,
@@ -66,6 +67,9 @@ class SwipeGestureOverlay extends StatefulWidget {
   final Duration totalDuration;
   final VoidCallback onTogglePlayPause;
   final VoidCallback onDoubleTapFavorite;
+  /// Optional gate evaluated right before [onDoubleTapFavorite] runs; when it
+  /// returns `false`, the center heart burst animation is skipped.
+  final bool Function()? shouldShowHeartBurst;
   final ValueChanged<Duration> onSeek;
   final VoidCallback? onLongPressMenu;
   final GesturePreset gesturePreset;
@@ -374,7 +378,9 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
   }
 
   void _handleDoubleTap() {
+    final showBurst = widget.shouldShowHeartBurst?.call() ?? true;
     widget.onDoubleTapFavorite();
+    if (!showBurst) return;
     setState(() => _showHeartBurst = true);
     Future<void>.delayed(const Duration(milliseconds: 550), () {
       if (mounted) {

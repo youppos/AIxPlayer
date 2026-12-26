@@ -21,6 +21,7 @@ import '../../core/providers/app_providers.dart';
 import '../../core/sources/media_source.dart';
 import '../../core/ui/ios_download_destination_dialog.dart';
 import '../../core/ui/quick_snackbar.dart';
+import '../../core/ui/system_ui_helper.dart';
 import '../feed/standalone_player_page.dart';
 import '../library/cache_tasks_page.dart';
 import '../settings/pro_purchase_page.dart';
@@ -267,7 +268,7 @@ try {
   @override
   void dispose() {
     if (_isFullscreen) {
-      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+      unawaited(applyPlaybackSystemUiMode(immersive: false));
       unawaited(SystemChrome.setPreferredOrientations(const []));
     }
     _urlCtrl.dispose();
@@ -284,8 +285,10 @@ try {
       _isFullscreen = true;
     }
     ref.read(immersiveBrowserProvider.notifier).setImmersive(true);
+    final hideStatusBar =
+        ref.read(appPreferencesProvider).immersivePlaybackHideStatusBar;
     unawaited(
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
+      applyPlaybackSystemUiMode(immersive: hideStatusBar || _fullscreenLandscape),
     );
 
     String orientationHint = 'unknown';
@@ -299,6 +302,7 @@ try {
     if (!_isFullscreen) return;
     if (orientationHint == 'portrait') {
       _fullscreenLandscape = false;
+      unawaited(applyPlaybackSystemUiMode(immersive: hideStatusBar));
       unawaited(
         SystemChrome.setPreferredOrientations(const [
           DeviceOrientation.portraitUp,
@@ -306,6 +310,7 @@ try {
       );
     } else if (orientationHint == 'landscape') {
       _fullscreenLandscape = true;
+      unawaited(applyPlaybackSystemUiMode(immersive: true));
       unawaited(
         SystemChrome.setPreferredOrientations(const [
           DeviceOrientation.landscapeLeft,
@@ -315,6 +320,7 @@ try {
     } else {
       // Cross-origin iframe or uninitialized stream: allow free sensor rotation.
       _fullscreenLandscape = true;
+      unawaited(applyPlaybackSystemUiMode(immersive: true));
       unawaited(SystemChrome.setPreferredOrientations(const []));
     }
   }
@@ -322,6 +328,13 @@ try {
   void _toggleFullscreenOrientation() {
     if (!_isFullscreen) return;
     _fullscreenLandscape = !_fullscreenLandscape;
+    final hideStatusBar =
+        ref.read(appPreferencesProvider).immersivePlaybackHideStatusBar;
+    unawaited(
+      applyPlaybackSystemUiMode(
+        immersive: hideStatusBar || _fullscreenLandscape,
+      ),
+    );
     if (_fullscreenLandscape) {
       unawaited(
         SystemChrome.setPreferredOrientations(const [
@@ -346,7 +359,7 @@ try {
       _isFullscreen = false;
     }
     ref.read(immersiveBrowserProvider.notifier).setImmersive(false);
-    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    unawaited(applyPlaybackSystemUiMode(immersive: false));
     unawaited(
       SystemChrome.setPreferredOrientations(const [
         DeviceOrientation.portraitUp,
