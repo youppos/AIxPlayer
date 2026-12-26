@@ -28,6 +28,8 @@ import '../../core/thumbnails/local_thumbnail_image.dart';
 import '../../core/ui/ios_download_destination_dialog.dart';
 import '../../core/ui/quick_snackbar.dart';
 import '../../core/ui/system_ui_helper.dart';
+import '../../core/upload/nas_upload_task.dart';
+import '../library/widgets/nas_upload_target_sheet.dart';
 import 'feed_controller.dart';
 import 'playback_view_tracker.dart';
 import 'widgets/buffering_logo_indicator.dart';
@@ -1073,6 +1075,33 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                 alreadyDownloaded: isNetworkDownloaded!,
                 currentlyCached: isNetworkCached ?? false,
               ),
+      onUploadToNasTap: item.sourceType == MediaSourceType.local
+          ? () {
+              final rawName = p.basename(item.uri);
+              final fileName =
+                  rawName.isNotEmpty &&
+                          rawName.contains('.') &&
+                          !item.uri.startsWith('phasset://')
+                      ? rawName
+                      : '${item.title.replaceAll(RegExp(r'[/\\:*?"<>|]'), '_')}.mp4';
+              unawaited(
+                openNasUploadFlow(
+                  context,
+                  ref,
+                  items: [
+                    NasUploadInputItem(
+                      localUri: item.uri,
+                      fileName: fileName,
+                      localMediaItem: item,
+                      sizeBytes: item.sizeBytes,
+                    ),
+                  ],
+                ),
+              );
+            }
+          : null,
+      showUploadToNasProBadge:
+          !ref.read(proEntitlementProvider).canUploadToNas,
       onAiEnrichTap: () => _handleAiEnrich(item, handle),
       onShowVideoDetailsTap: () => showVideoDetailsDialog(
         context: context,

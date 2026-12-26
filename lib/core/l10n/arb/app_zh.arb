@@ -3242,5 +3242,56 @@
         "type": "String"
       }
     }
+  },
+  "proBenefitNasUploadTitle": "手机视频上传至 NAS",
+  "proBenefitNasUploadSub": "支持 SMB / WebDAV / NFS 全协议批量与整目录上传，可选自动释放手机空间。",
+  "nasUploadFeatureName": "上传视频到 NAS",
+  "nasUploadProDesc": "支持将手机本地视频（单条、批量或整个文件夹）高速上传至 SMB / WebDAV / NFS 数据源，支持目录浏览与新建、冲突策略及上传后自动清理手机空间。",
+  "nasUploadActionLabel": "上传到 NAS",
+  "nasUploadFolderActionLabel": "上传文件夹到 NAS",
+  "nasUploadPickLocalBtn": "上传本地视频",
+  "nasUploadSheetTitle": "上传到 NAS",
+  "nasUploadSummaryCount": "待上传 {count} 个视频（{size}）",
+  "@nasUploadSummaryCount": {
+    "placeholders": {
+      "count": { "type": "String" },
+      "size": { "type": "String" }
+    }
+  },
+  "nasUploadNoSourcesTitle": "尚未配置可写入的 NAS 数据源",
+  "nasUploadNoSourcesSub": "请先在「资源库 → 网络库」添加 SMB、WebDAV 或 NFS 数据源，再上传本地视频。",
+  "nasUploadSelectTargetLabel": "目标 NAS 数据源",
+  "nasUploadTargetDirLabel": "目标目录",
+  "nasUploadRootDirLabel": "根目录",
+  "nasUploadNewFolderBtn": "新建文件夹",
+  "nasUploadNewFolderTitle": "新建远端文件夹",
+  "nasUploadNewFolderHint": "输入文件夹名称（如 手机备份）",
+  "nasUploadDirEmpty": "当前目录下暂无子文件夹",
+  "nasUploadConflictLabel": "同名文件处理",
+  "nasUploadConflictRename": "自动重命名",
+  "nasUploadConflictSkip": "跳过",
+  "nasUploadConflictOverwrite": "覆盖",
+  "nasUploadDeleteLocalTitle": "上传成功后清理本地源文件",
+  "nasUploadDeleteLocalSub": "仅清理成功上传的视频，按删除设置移入回收站或删除以释放手机空间",
+  "nasUploadStartBtn": "开始上传",
+  "nasUploadEnqueuedToast": "已添加 {count} 个视频到上传队列",
+  "@nasUploadEnqueuedToast": {
+    "placeholders": {
+      "count": { "type": "String" }
+    }
+  },
+  "nasUploadViewProgressBtn": "查看进度",
+  "libCacheTabUploads": "上传 ({count})",
+  "@libCacheTabUploads": {
+    "placeholders": {
+      "count": { "type": "String" }
+    }
+  },
+  "libCacheTabUploadsActive": "上传 ({count}·{active}进行中)",
+  "@libCacheTabUploadsActive": {
+    "placeholders": {
+      "count": { "type": "String" },
+      "active": { "type": "String" }
+    }
   }
 }

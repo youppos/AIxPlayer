@@ -151,6 +151,12 @@ class ProPurchasePage extends ConsumerWidget {
                 ),
                 const SizedBox(height: 12),
                 _BenefitRow(
+                  icon: Icons.cloud_upload_outlined,
+                  title: s.proBenefitNasUploadTitle,
+                  subtitle: s.proBenefitNasUploadSub,
+                ),
+                const SizedBox(height: 12),
+                _BenefitRow(
                   icon: Icons.analytics_outlined,
                   title: s.proBenefitStatsTitle,
                   subtitle: s.proBenefitStatsSub,

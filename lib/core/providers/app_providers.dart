@@ -30,6 +30,7 @@ import '../storage/media_stats_repository.dart';
 import '../theme/app_themes.dart';
 import '../thumbnails/remote_thumbnail_matcher.dart';
 import '../thumbnails/thumbnail_service.dart';
+import '../upload/nas_upload_manager.dart';
 
 /// User deletion behavior when pressing Delete inside the player or library.
 enum DeleteBehavior {
@@ -760,6 +761,9 @@ class AppPreferences {
     this.feedSelectedSourceIds = const [],
     this.feedSelectedFolderPrefixes = const [],
     this.feedIntroDismissed = false,
+    this.lastNasUploadSourceId = '',
+    this.lastNasUploadDir = '',
+    this.lastNasUploadConflictPolicy = UploadConflictPolicy.autoRename,
     this.ignoredUpdateVersion = '',
     this.lastUpdateCheckAtMs = 0,
     this.dailyDownloadDate = '',
@@ -871,6 +875,15 @@ class AppPreferences {
   /// Whether the user clicked "不再提示" on the first-visit Feed intro dialog.
   final bool feedIntroDismissed;
 
+  /// Remembered NAS target source ID for local-to-NAS uploads.
+  final String lastNasUploadSourceId;
+
+  /// Remembered relative directory inside [lastNasUploadSourceId].
+  final String lastNasUploadDir;
+
+  /// Remembered file collision policy for local-to-NAS uploads.
+  final UploadConflictPolicy lastNasUploadConflictPolicy;
+
   /// Tag/version string the user chose to ignore in the update prompt.
   final String ignoredUpdateVersion;
 
@@ -971,6 +984,9 @@ class AppPreferences {
     List<String>? feedSelectedSourceIds,
     List<String>? feedSelectedFolderPrefixes,
     bool? feedIntroDismissed,
+    String? lastNasUploadSourceId,
+    String? lastNasUploadDir,
+    UploadConflictPolicy? lastNasUploadConflictPolicy,
     String? ignoredUpdateVersion,
     int? lastUpdateCheckAtMs,
     String? dailyDownloadDate,
@@ -1061,6 +1077,11 @@ class AppPreferences {
       feedSelectedFolderPrefixes:
           feedSelectedFolderPrefixes ?? this.feedSelectedFolderPrefixes,
       feedIntroDismissed: feedIntroDismissed ?? this.feedIntroDismissed,
+      lastNasUploadSourceId:
+          lastNasUploadSourceId ?? this.lastNasUploadSourceId,
+      lastNasUploadDir: lastNasUploadDir ?? this.lastNasUploadDir,
+      lastNasUploadConflictPolicy:
+          lastNasUploadConflictPolicy ?? this.lastNasUploadConflictPolicy,
       ignoredUpdateVersion: ignoredUpdateVersion ?? this.ignoredUpdateVersion,
       lastUpdateCheckAtMs: lastUpdateCheckAtMs ?? this.lastUpdateCheckAtMs,
       dailyDownloadDate: dailyDownloadDate ?? this.dailyDownloadDate,
@@ -1170,6 +1191,12 @@ Future<AppPreferences> loadPersistedAppPreferences(
         await vault.readAppPref('feed_selected_folder_prefixes');
     final savedFeedIntroDismissed =
         await vault.readAppPref('feed_intro_dismissed');
+    final savedLastNasUploadSourceId =
+        await vault.readAppPref('last_nas_upload_source_id');
+    final savedLastNasUploadDir =
+        await vault.readAppPref('last_nas_upload_dir');
+    final savedLastNasUploadConflict =
+        await vault.readAppPref('last_nas_upload_conflict_policy');
     final savedIgnoredUpdateVersion =
         await vault.readAppPref('ignored_update_version');
     final savedLastUpdateCheckAtMs =
@@ -1409,6 +1436,12 @@ Future<AppPreferences> loadPersistedAppPreferences(
       feedSelectedSourceIds: parseStringList(savedFeedSourceIds),
       feedSelectedFolderPrefixes: parseStringList(savedFeedFolders),
       feedIntroDismissed: savedFeedIntroDismissed == 'true',
+      lastNasUploadSourceId: savedLastNasUploadSourceId ?? '',
+      lastNasUploadDir: savedLastNasUploadDir ?? '',
+      lastNasUploadConflictPolicy: UploadConflictPolicy.values.firstWhere(
+        (e) => e.name == savedLastNasUploadConflict,
+        orElse: () => UploadConflictPolicy.autoRename,
+      ),
       ignoredUpdateVersion: savedIgnoredUpdateVersion ?? '',
       lastUpdateCheckAtMs: int.tryParse(savedLastUpdateCheckAtMs ?? '') ?? 0,
       dailyDownloadDate: savedDailyDownloadDate ?? '',
@@ -1977,6 +2010,23 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
     unawaited(_savePref('feed_intro_dismissed', dismissed.toString()));
   }
 
+  /// Remembers the user's most recent NAS upload target and conflict policy.
+  void setLastNasUploadTarget({
+    required String sourceId,
+    required String relativeDir,
+    required UploadConflictPolicy conflictPolicy,
+  }) {
+    final normDir = normalizeRemoteRelativeDir(relativeDir);
+    state = state.copyWith(
+      lastNasUploadSourceId: sourceId,
+      lastNasUploadDir: normDir,
+      lastNasUploadConflictPolicy: conflictPolicy,
+    );
+    unawaited(_savePref('last_nas_upload_source_id', sourceId));
+    unawaited(_savePref('last_nas_upload_dir', normDir));
+    unawaited(_savePref('last_nas_upload_conflict_policy', conflictPolicy.name));
+  }
+
   /// Persists the release tag ignored by the user during update prompts.
   void setIgnoredUpdateVersion(String versionTag) {
     final cleaned = versionTag.trim();
@@ -2044,6 +2094,25 @@ class LibraryFolderPathsNotifier extends Notifier<Map<String, String>> {
 final libraryFolderPathsProvider =
     NotifierProvider<LibraryFolderPathsNotifier, Map<String, String>>(
   LibraryFolderPathsNotifier.new,
+);
+
+/// Queues a URL to be opened inside the built-in Browser tab (tab 2).
+class PendingBrowserUrlNotifier extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void open(String url) => state = url;
+
+  String? consume() {
+    final current = state;
+    state = null;
+    return current;
+  }
+}
+
+final pendingBrowserUrlProvider =
+    NotifierProvider<PendingBrowserUrlNotifier, String?>(
+  PendingBrowserUrlNotifier.new,
 );
 
 /// Active navigation tab index (0 = Feed, 1 = Local, 2 = Network, 3 = Settings).
@@ -2273,3 +2342,81 @@ final localLibraryRevisionProvider =
     NotifierProvider<LocalLibraryRevisionNotifier, int>(
   LocalLibraryRevisionNotifier.new,
 );
+
+/// Monotonic revision counter bumped whenever network NAS items change
+/// (e.g. after a local-to-NAS upload completes and auto-indexes) so open
+/// network library views refresh silently.
+final networkLibraryRevisionProvider =
+    NotifierProvider<LocalLibraryRevisionNotifier, int>(
+  LocalLibraryRevisionNotifier.new,
+);
+
+/// Global local-to-NAS upload queue manager (SMB / WebDAV / NFSv3).
+final nasUploadManagerProvider = Provider<NasUploadManager>((ref) {
+  final repo = ref.watch(mediaStatsRepositoryProvider);
+  final registry = ref.watch(mediaSourceRegistryProvider);
+  final manager = NasUploadManager(
+    repository: repo,
+    resolveTargetSource: (targetConfig) async {
+      final src = await registry.getOrCreate(targetConfig);
+      return src is UploadableMediaSource ? src as UploadableMediaSource : null;
+    },
+    onRemoteLibraryUpdated: () {
+      ref.read(networkLibraryRevisionProvider.notifier).bump();
+    },
+    onCleanupLocalItems: (uploadedLocalItems) async {
+      if (uploadedLocalItems.isEmpty) return const <String>{};
+      final behavior = ref.read(appPreferencesProvider).deleteBehavior;
+      final sources = await repo.getSources();
+      final byId = {for (final s in sources) s.id: s};
+      final bySource = <String, List<MediaItem>>{};
+      for (final item in uploadedLocalItems) {
+        bySource.putIfAbsent(item.sourceId, () => <MediaItem>[]).add(item);
+      }
+      final cleanedIds = <String>{};
+      final thumbs = ref.read(thumbnailServiceProvider);
+      for (final entry in bySource.entries) {
+        final cfg = byId[entry.key] ??
+            const SourceConfig(
+              id: kDefaultDeviceMediaSourceId,
+              name: '本机视频',
+              type: MediaSourceType.local,
+              rootPath: kDefaultDeviceMediaRoot,
+            );
+        final source = await registry.getOrCreate(cfg);
+        try {
+          if (behavior == DeleteBehavior.permanentWithConfirm) {
+            final removed = await source.deleteManyPermanently(entry.value);
+            if (removed.isNotEmpty) {
+              for (final id in removed) {
+                await repo.removeItem(id);
+              }
+              unawaited(thumbs.deleteThumbnails(removed));
+              cleanedIds.addAll(removed);
+            }
+          } else {
+            final moved = await source.moveManyToTrash(entry.value);
+            if (moved.isNotEmpty) {
+              for (final m in moved.entries) {
+                await repo.setTrashed(
+                  itemId: m.key,
+                  isTrashed: true,
+                  trashedUri: m.value,
+                );
+              }
+              cleanedIds.addAll(moved.keys);
+            }
+          }
+        } on MediaTrashCancelledException {
+          // User dismissed Android system trash confirmation: keep local files.
+        }
+      }
+      if (cleanedIds.isNotEmpty) {
+        ref.read(localLibraryRevisionProvider.notifier).bump();
+      }
+      return cleanedIds;
+    },
+  );
+  ref.onDispose(manager.dispose);
+  return manager;
+});

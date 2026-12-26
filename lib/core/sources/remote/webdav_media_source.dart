@@ -11,6 +11,7 @@ import '../../models/media_item.dart';
 import '../../models/source_config.dart';
 import '../../thumbnails/remote_thumbnail_matcher.dart';
 import '../media_source.dart';
+import 'webdav_stream_uploader.dart';
 
 /// Snapshot reported periodically while scanning a large WebDAV library.
 class WebDavScanProgress {
@@ -33,7 +34,7 @@ class WebDavScanProgress {
 /// Basic-authenticated HTTP Range streaming.
 class WebDavMediaSource
     with SequentialBatchTrash
-    implements MediaSource, SidecarThumbnailReadable {
+    implements MediaSource, SidecarThumbnailReadable, UploadableMediaSource {
   WebDavMediaSource(
     this.config, {
     this.password = '',
@@ -506,6 +507,216 @@ class WebDavMediaSource
       final req = http.Request('MKCOL', colUri)..headers.addAll(_authHeaders);
       await _http.send(req).timeout(const Duration(seconds: 8));
     }
+  }
+
+  Uri _buildRelativeUri(String relativePath, {bool isDirectory = false}) {
+    final root = _buildRootUri();
+    final norm = normalizeRemoteRelativeDir(relativePath);
+    if (norm.isEmpty) return root;
+    final rootSegs = root.pathSegments.where((s) => s.isNotEmpty).toList();
+    final relSegs = norm.split('/');
+    return root.replace(
+      pathSegments: <String>[
+        ...rootSegs,
+        ...relSegs,
+        if (isDirectory) '',
+      ],
+    );
+  }
+
+  @override
+  Future<List<String>> listSubdirectories(String relativeDir) async {
+    final dirUri = _buildRelativeUri(relativeDir, isDirectory: true);
+    final req = http.Request('PROPFIND', dirUri)
+      ..headers.addAll({
+        ..._authHeaders,
+        'Depth': '1',
+        'Content-Type': 'application/xml; charset=utf-8',
+      })
+      ..body = _propfindBody;
+    final streamed = await _http.send(req).timeout(const Duration(seconds: 12));
+    final resp = await http.Response.fromStream(streamed);
+    if (resp.statusCode >= 400) {
+      throw StateError('WebDAV 读取目录失败 (HTTP ${resp.statusCode})');
+    }
+    final body = utf8.decode(resp.bodyBytes, allowMalformed: true);
+    final entries = parseWebDavPropfindXml(body, baseUri: dirUri);
+    final names = <String>[];
+    final selfNorm = _normalizeDirPath(dirUri.path);
+    for (final entry in entries) {
+      if (!entry.isDirectory) continue;
+      if (_normalizeDirPath(entry.uri.path) == selfNorm) continue;
+      final segs = entry.uri.pathSegments.where((s) => s.isNotEmpty).toList();
+      if (segs.isEmpty) continue;
+      final name = _safeDecodeComponent(segs.last);
+      if (name.isEmpty ||
+          name.startsWith('.') ||
+          isIgnoredNasSystemFolderName(name)) {
+        continue;
+      }
+      names.add(name);
+    }
+    names.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return names;
+  }
+
+  @override
+  Future<void> ensureDirectory(String relativeDir) async {
+    final norm = normalizeRemoteRelativeDir(relativeDir);
+    if (norm.isEmpty) return;
+    final root = _buildRootUri();
+    final rootSegs = root.pathSegments.where((s) => s.isNotEmpty).toList();
+    final relSegs = norm.split('/');
+    for (var i = 1; i <= relSegs.length; i++) {
+      final colUri = root.replace(
+        pathSegments: <String>[...rootSegs, ...relSegs.sublist(0, i), ''],
+      );
+      final req = http.Request('MKCOL', colUri)..headers.addAll(_authHeaders);
+      final streamed =
+          await _http.send(req).timeout(const Duration(seconds: 10));
+      final resp = await http.Response.fromStream(streamed);
+      // 201 Created, 200/204 OK, 405 Method Not Allowed (already exists),
+      // 301/302/409 (some servers return 409 when collection already exists).
+      if (resp.statusCode >= 400 &&
+          resp.statusCode != 405 &&
+          resp.statusCode != 409) {
+        throw StateError('WebDAV 创建目录失败 (HTTP ${resp.statusCode})');
+      }
+    }
+  }
+
+  @override
+  Future<bool> remoteFileExists(String relativePath) async {
+    final norm = normalizeRemoteRelativeDir(relativePath);
+    if (norm.isEmpty) return false;
+    final targetUri = _buildRelativeUri(norm);
+    try {
+      final resp = await _http
+          .head(targetUri, headers: _authHeaders)
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode >= 200 && resp.statusCode < 300) return true;
+      if (resp.statusCode == 404) return false;
+    } catch (_) {}
+    // Fallback to PROPFIND Depth: 0 for servers that disallow HEAD.
+    try {
+      final req = http.Request('PROPFIND', targetUri)
+        ..headers.addAll({
+          ..._authHeaders,
+          'Depth': '0',
+          'Content-Type': 'application/xml; charset=utf-8',
+        })
+        ..body = _propfindBody;
+      final streamed =
+          await _http.send(req).timeout(const Duration(seconds: 8));
+      final resp = await http.Response.fromStream(streamed);
+      return resp.statusCode >= 200 && resp.statusCode < 300;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _tryDeleteUri(Uri uri) async {
+    try {
+      final req = http.Request('DELETE', uri)..headers.addAll(_authHeaders);
+      final streamed =
+          await _http.send(req).timeout(const Duration(seconds: 8));
+      await streamed.stream.drain<void>();
+    } catch (_) {}
+  }
+
+  @override
+  Future<RemoteUploadResult> uploadFile({
+    required String localFilePath,
+    required String targetRelativeDir,
+    required String fileName,
+    UploadConflictPolicy conflictPolicy = UploadConflictPolicy.autoRename,
+    void Function(int sentBytes, int totalBytes)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    final dir = normalizeRemoteRelativeDir(targetRelativeDir);
+    if (dir.isNotEmpty) {
+      await ensureDirectory(dir);
+    }
+
+    String joinRel(String name) => dir.isEmpty ? name : '$dir/$name';
+    var finalName = fileName;
+    final initialRel = joinRel(fileName);
+    final alreadyExists = await remoteFileExists(initialRel);
+    if (alreadyExists) {
+      switch (conflictPolicy) {
+        case UploadConflictPolicy.skip:
+          final finalUri = _buildRelativeUri(initialRel);
+          return RemoteUploadResult(
+            relativePath: initialRel,
+            uri: finalUri.toString(),
+            finalFileName: finalName,
+            sizeBytes: 0,
+            wasSkipped: true,
+            uploadedAt: DateTime.now(),
+          );
+        case UploadConflictPolicy.autoRename:
+          finalName = await resolveUniqueRemoteFileName(
+            relativeDir: dir,
+            fileName: fileName,
+            exists: remoteFileExists,
+          );
+        case UploadConflictPolicy.overwrite:
+          break;
+      }
+    }
+
+    final finalRel = joinRel(finalName);
+    final finalUri = _buildRelativeUri(finalRel);
+    final tempName =
+        '.$finalName.${DateTime.now().millisecondsSinceEpoch}.aix_uploading';
+    final tempUri = _buildRelativeUri(joinRel(tempName));
+
+    int uploadedBytes = 0;
+    try {
+      uploadedBytes = await streamPutLocalFileToWebDav(
+        targetUri: tempUri,
+        localFilePath: localFilePath,
+        headers: _authHeaders,
+        onProgress: onProgress,
+        isCancelled: isCancelled,
+      );
+
+      final moveReq = http.Request('MOVE', tempUri)
+        ..headers.addAll({
+          ..._authHeaders,
+          'Destination': finalUri.toString(),
+          'Overwrite':
+              conflictPolicy == UploadConflictPolicy.overwrite ? 'T' : 'F',
+        });
+      final moveStreamed =
+          await _http.send(moveReq).timeout(const Duration(seconds: 20));
+      final moveResp = await http.Response.fromStream(moveStreamed);
+      if (moveResp.statusCode == 405 || moveResp.statusCode == 501) {
+        // Minimal WebDAV server without MOVE: clean temp and PUT directly.
+        await _tryDeleteUri(tempUri);
+        uploadedBytes = await streamPutLocalFileToWebDav(
+          targetUri: finalUri,
+          localFilePath: localFilePath,
+          headers: _authHeaders,
+          onProgress: onProgress,
+          isCancelled: isCancelled,
+        );
+      } else if (moveResp.statusCode >= 400) {
+        throw StateError('WebDAV 重命名落盘失败 (HTTP ${moveResp.statusCode})');
+      }
+    } catch (_) {
+      await _tryDeleteUri(tempUri);
+      rethrow;
+    }
+
+    return RemoteUploadResult(
+      relativePath: finalRel,
+      uri: finalUri.toString(),
+      finalFileName: finalName,
+      sizeBytes: uploadedBytes,
+      wasSkipped: false,
+      uploadedAt: DateTime.now(),
+    );
   }
 
   @override

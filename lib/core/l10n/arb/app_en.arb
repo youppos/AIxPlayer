@@ -3242,5 +3242,56 @@
         "type": "String"
       }
     }
+  },
+  "proBenefitNasUploadTitle": "Upload Local Videos to NAS",
+  "proBenefitNasUploadSub": "Batch & folder upload to SMB, WebDAV, and NFS with optional local space cleanup.",
+  "nasUploadFeatureName": "Upload to NAS",
+  "nasUploadProDesc": "Upload single videos, multi-selected batches, or whole folders from your device to SMB, WebDAV, or NFS shares with remote folder browsing, conflict handling, and optional local cleanup.",
+  "nasUploadActionLabel": "Upload to NAS",
+  "nasUploadFolderActionLabel": "Upload folder to NAS",
+  "nasUploadPickLocalBtn": "Upload local videos",
+  "nasUploadSheetTitle": "Upload to NAS",
+  "nasUploadSummaryCount": "{count} video(s) to upload ({size})",
+  "@nasUploadSummaryCount": {
+    "placeholders": {
+      "count": { "type": "String" },
+      "size": { "type": "String" }
+    }
+  },
+  "nasUploadNoSourcesTitle": "No writable NAS sources configured",
+  "nasUploadNoSourcesSub": "Add an SMB, WebDAV, or NFS source in Library → Network first to upload local videos.",
+  "nasUploadSelectTargetLabel": "Target NAS source",
+  "nasUploadTargetDirLabel": "Target folder",
+  "nasUploadRootDirLabel": "Root",
+  "nasUploadNewFolderBtn": "New folder",
+  "nasUploadNewFolderTitle": "Create remote folder",
+  "nasUploadNewFolderHint": "Folder name (e.g. PhoneBackup)",
+  "nasUploadDirEmpty": "No subfolders here",
+  "nasUploadConflictLabel": "If file exists",
+  "nasUploadConflictRename": "Auto-rename",
+  "nasUploadConflictSkip": "Skip",
+  "nasUploadConflictOverwrite": "Overwrite",
+  "nasUploadDeleteLocalTitle": "Clean up local source after upload",
+  "nasUploadDeleteLocalSub": "Only removes successfully uploaded files per your delete preference to free phone storage",
+  "nasUploadStartBtn": "Start upload",
+  "nasUploadEnqueuedToast": "Added {count} video(s) to upload queue",
+  "@nasUploadEnqueuedToast": {
+    "placeholders": {
+      "count": { "type": "String" }
+    }
+  },
+  "nasUploadViewProgressBtn": "View",
+  "libCacheTabUploads": "Uploads ({count})",
+  "@libCacheTabUploads": {
+    "placeholders": {
+      "count": { "type": "String" }
+    }
+  },
+  "libCacheTabUploadsActive": "Uploads ({count} · {active} active)",
+  "@libCacheTabUploadsActive": {
+    "placeholders": {
+      "count": { "type": "String" },
+      "active": { "type": "String" }
+    }
   }
 }

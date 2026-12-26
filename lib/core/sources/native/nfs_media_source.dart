@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
@@ -68,7 +69,11 @@ class NfsExtraConfig {
 /// streams, seeks, and caches NFS media smoothly across Android, iOS & Desktop.
 class NfsMediaSource
     with SequentialBatchTrash
-    implements MediaSource, ProgressiveScanMediaSource, SidecarThumbnailReadable {
+    implements
+        MediaSource,
+        ProgressiveScanMediaSource,
+        SidecarThumbnailReadable,
+        UploadableMediaSource {
   NfsMediaSource({
     required this.config,
     required this.proxy,
@@ -657,6 +662,227 @@ class NfsMediaSource
       } on NfsException catch (e) {
         if (e.statusCode == NfsRpcConstants.nfsErrNoEnt) return false;
         rethrow;
+      }
+    });
+  }
+
+  @override
+  Future<List<String>> listSubdirectories(String relativeDir) async {
+    return _withFriendlyErrors(() async {
+      final mounted = await _ensureMounted();
+      final baseFh =
+          await _resolveBaseDirHandle(mounted.client, mounted.exportFh);
+      final norm = normalizeRemoteRelativeDir(relativeDir);
+      final dirFh = norm.isEmpty
+          ? baseFh
+          : (await mounted.client.resolvePath(baseFh, norm)).fileHandle;
+      final entries = await mounted.client.listDir(dirFh);
+      final names = <String>[];
+      for (final entry in entries) {
+        if (entry.attr?.isDirectory != true) continue;
+        final name = entry.name;
+        if (name.isEmpty ||
+            name.startsWith('.') ||
+            isIgnoredNasSystemFolderName(name)) {
+          continue;
+        }
+        names.add(name);
+      }
+      names.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      return names;
+    });
+  }
+
+  Future<Uint8List> _ensureDirHandle(
+    NfsV3Client client,
+    Uint8List baseFh,
+    String relativeDir,
+  ) async {
+    final norm = normalizeRemoteRelativeDir(relativeDir);
+    if (norm.isEmpty) return baseFh;
+    var curFh = baseFh;
+    for (final seg in norm.split('/')) {
+      try {
+        final looked = await client.lookup(curFh, seg);
+        curFh = looked.fileHandle;
+      } on NfsException catch (e) {
+        if (e.statusCode != NfsRpcConstants.nfsErrNoEnt) rethrow;
+        curFh = await client.mkdir(curFh, seg);
+      }
+    }
+    return curFh;
+  }
+
+  @override
+  Future<void> ensureDirectory(String relativeDir) async {
+    await _withFriendlyErrors(() async {
+      final mounted = await _ensureMounted();
+      final baseFh =
+          await _resolveBaseDirHandle(mounted.client, mounted.exportFh);
+      await _ensureDirHandle(mounted.client, baseFh, relativeDir);
+    });
+  }
+
+  @override
+  Future<bool> remoteFileExists(String relativePath) async {
+    final norm = normalizeRemoteRelativeDir(relativePath);
+    if (norm.isEmpty) return false;
+    try {
+      final mounted = await _ensureMounted();
+      final baseFh =
+          await _resolveBaseDirHandle(mounted.client, mounted.exportFh);
+      await mounted.client.resolvePath(baseFh, norm);
+      return true;
+    } on NfsException catch (e) {
+      if (e.statusCode == NfsRpcConstants.nfsErrNoEnt) return false;
+      rethrow;
+    }
+  }
+
+  @override
+  Future<RemoteUploadResult> uploadFile({
+    required String localFilePath,
+    required String targetRelativeDir,
+    required String fileName,
+    UploadConflictPolicy conflictPolicy = UploadConflictPolicy.autoRename,
+    void Function(int sentBytes, int totalBytes)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    return _withFriendlyErrors(() async {
+      final file = File(localFilePath);
+      if (!await file.exists()) {
+        throw FileSystemException('本地文件不存在', localFilePath);
+      }
+      final totalBytes = await file.length();
+
+      // Use a dedicated NFSv3 client socket for upload so streaming playback
+      // on the primary connection is never blocked.
+      final uploadClient = _createClient();
+      try {
+        final exportFh = await uploadClient.mount(_exportPath);
+        final baseFh = await _resolveBaseDirHandle(uploadClient, exportFh);
+        final dir = normalizeRemoteRelativeDir(targetRelativeDir);
+        final targetDirFh = await _ensureDirHandle(uploadClient, baseFh, dir);
+
+        Future<bool> existsInUploadClient(String rel) async {
+          try {
+            await uploadClient.resolvePath(baseFh, rel);
+            return true;
+          } on NfsException catch (e) {
+            if (e.statusCode == NfsRpcConstants.nfsErrNoEnt) return false;
+            rethrow;
+          }
+        }
+
+        String joinRel(String name) => dir.isEmpty ? name : '$dir/$name';
+        var finalName = fileName;
+        final initialRel = joinRel(fileName);
+        if (await existsInUploadClient(initialRel)) {
+          switch (conflictPolicy) {
+            case UploadConflictPolicy.skip:
+              return RemoteUploadResult(
+                relativePath: initialRel,
+                uri: _buildItemUri(initialRel),
+                finalFileName: finalName,
+                sizeBytes: totalBytes,
+                wasSkipped: true,
+                uploadedAt: DateTime.now(),
+              );
+            case UploadConflictPolicy.autoRename:
+              finalName = await resolveUniqueRemoteFileName(
+                relativeDir: dir,
+                fileName: fileName,
+                exists: existsInUploadClient,
+              );
+            case UploadConflictPolicy.overwrite:
+              break;
+          }
+        }
+
+        final tempName =
+            '.$finalName.${DateTime.now().millisecondsSinceEpoch}.aix_uploading';
+        final tempFh = await uploadClient.createFile(targetDirFh, tempName);
+        var needsCommit = false;
+        var stableMode = NfsRpcConstants.nfsWriteUnstable;
+
+        try {
+          final raf = await file.open(mode: FileMode.read);
+          const chunkSize = 128 * 1024;
+          var offset = 0;
+          onProgress?.call(0, totalBytes);
+          try {
+            while (offset < totalBytes) {
+              if (isCancelled?.call() == true) {
+                throw const UploadCancelledException();
+              }
+              final remaining = totalBytes - offset;
+              final toRead = remaining < chunkSize ? remaining : chunkSize;
+              final chunk = await raf.read(toRead);
+              if (chunk.isEmpty) break;
+
+              var chunkOff = 0;
+              while (chunkOff < chunk.length) {
+                if (isCancelled?.call() == true) {
+                  throw const UploadCancelledException();
+                }
+                final slice = chunkOff == 0
+                    ? chunk
+                    : Uint8List.sublistView(chunk, chunkOff);
+                final res = await uploadClient.write(
+                  tempFh,
+                  offset,
+                  slice,
+                  stable: stableMode,
+                );
+                if (res.count <= 0) {
+                  throw const NfsException(
+                    'NFS 服务器返回写入字节数为 0',
+                    operation: 'WRITE',
+                  );
+                }
+                if (res.committed == NfsRpcConstants.nfsWriteUnstable) {
+                  needsCommit = true;
+                }
+                offset += res.count;
+                chunkOff += res.count;
+                onProgress?.call(offset, totalBytes);
+              }
+            }
+          } finally {
+            await raf.close();
+          }
+
+          if (isCancelled?.call() == true) {
+            throw const UploadCancelledException();
+          }
+
+          if (needsCommit) {
+            try {
+              await uploadClient.commit(tempFh);
+            } on NfsException catch (e) {
+              if (e.statusCode != NfsRpcConstants.nfsErrNotSupp) rethrow;
+            }
+          }
+
+          await uploadClient.rename(targetDirFh, tempName, targetDirFh, finalName);
+          final finalRel = joinRel(finalName);
+          _fileCache.remove(finalRel);
+          return RemoteUploadResult(
+            relativePath: finalRel,
+            uri: _buildItemUri(finalRel),
+            finalFileName: finalName,
+            sizeBytes: totalBytes,
+            wasSkipped: false,
+            uploadedAt: DateTime.now(),
+          );
+        } catch (_) {
+          try {
+            await uploadClient.remove(targetDirFh, tempName);
+          } catch (_) {}
+          rethrow;
+        }
+      } finally {
+        await uploadClient.dispose().catchError((_) {});
       }
     });
   }

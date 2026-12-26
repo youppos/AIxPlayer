@@ -7553,6 +7553,180 @@ abstract class AppStrings {
   /// In en, this message translates to:
   /// **'{count} plays'**
   String libListPlaysCount(String count);
+
+  /// No description provided for @proBenefitNasUploadTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload Local Videos to NAS'**
+  String get proBenefitNasUploadTitle;
+
+  /// No description provided for @proBenefitNasUploadSub.
+  ///
+  /// In en, this message translates to:
+  /// **'Batch & folder upload to SMB, WebDAV, and NFS with optional local space cleanup.'**
+  String get proBenefitNasUploadSub;
+
+  /// No description provided for @nasUploadFeatureName.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload to NAS'**
+  String get nasUploadFeatureName;
+
+  /// No description provided for @nasUploadProDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload single videos, multi-selected batches, or whole folders from your device to SMB, WebDAV, or NFS shares with remote folder browsing, conflict handling, and optional local cleanup.'**
+  String get nasUploadProDesc;
+
+  /// No description provided for @nasUploadActionLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload to NAS'**
+  String get nasUploadActionLabel;
+
+  /// No description provided for @nasUploadFolderActionLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload folder to NAS'**
+  String get nasUploadFolderActionLabel;
+
+  /// No description provided for @nasUploadPickLocalBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload local videos'**
+  String get nasUploadPickLocalBtn;
+
+  /// No description provided for @nasUploadSheetTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload to NAS'**
+  String get nasUploadSheetTitle;
+
+  /// No description provided for @nasUploadSummaryCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} video(s) to upload ({size})'**
+  String nasUploadSummaryCount(String count, String size);
+
+  /// No description provided for @nasUploadNoSourcesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No writable NAS sources configured'**
+  String get nasUploadNoSourcesTitle;
+
+  /// No description provided for @nasUploadNoSourcesSub.
+  ///
+  /// In en, this message translates to:
+  /// **'Add an SMB, WebDAV, or NFS source in Library → Network first to upload local videos.'**
+  String get nasUploadNoSourcesSub;
+
+  /// No description provided for @nasUploadSelectTargetLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Target NAS source'**
+  String get nasUploadSelectTargetLabel;
+
+  /// No description provided for @nasUploadTargetDirLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Target folder'**
+  String get nasUploadTargetDirLabel;
+
+  /// No description provided for @nasUploadRootDirLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Root'**
+  String get nasUploadRootDirLabel;
+
+  /// No description provided for @nasUploadNewFolderBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'New folder'**
+  String get nasUploadNewFolderBtn;
+
+  /// No description provided for @nasUploadNewFolderTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Create remote folder'**
+  String get nasUploadNewFolderTitle;
+
+  /// No description provided for @nasUploadNewFolderHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Folder name (e.g. PhoneBackup)'**
+  String get nasUploadNewFolderHint;
+
+  /// No description provided for @nasUploadDirEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No subfolders here'**
+  String get nasUploadDirEmpty;
+
+  /// No description provided for @nasUploadConflictLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'If file exists'**
+  String get nasUploadConflictLabel;
+
+  /// No description provided for @nasUploadConflictRename.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-rename'**
+  String get nasUploadConflictRename;
+
+  /// No description provided for @nasUploadConflictSkip.
+  ///
+  /// In en, this message translates to:
+  /// **'Skip'**
+  String get nasUploadConflictSkip;
+
+  /// No description provided for @nasUploadConflictOverwrite.
+  ///
+  /// In en, this message translates to:
+  /// **'Overwrite'**
+  String get nasUploadConflictOverwrite;
+
+  /// No description provided for @nasUploadDeleteLocalTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Clean up local source after upload'**
+  String get nasUploadDeleteLocalTitle;
+
+  /// No description provided for @nasUploadDeleteLocalSub.
+  ///
+  /// In en, this message translates to:
+  /// **'Only removes successfully uploaded files per your delete preference to free phone storage'**
+  String get nasUploadDeleteLocalSub;
+
+  /// No description provided for @nasUploadStartBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Start upload'**
+  String get nasUploadStartBtn;
+
+  /// No description provided for @nasUploadEnqueuedToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Added {count} video(s) to upload queue'**
+  String nasUploadEnqueuedToast(String count);
+
+  /// No description provided for @nasUploadViewProgressBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'View'**
+  String get nasUploadViewProgressBtn;
+
+  /// No description provided for @libCacheTabUploads.
+  ///
+  /// In en, this message translates to:
+  /// **'Uploads ({count})'**
+  String libCacheTabUploads(String count);
+
+  /// No description provided for @libCacheTabUploadsActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Uploads ({count} · {active} active)'**
+  String libCacheTabUploadsActive(String count, String active);
 }
 
 class _AppStringsDelegate extends LocalizationsDelegate<AppStrings> {

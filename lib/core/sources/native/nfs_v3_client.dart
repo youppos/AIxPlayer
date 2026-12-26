@@ -38,11 +38,23 @@ abstract final class NfsRpcConstants {
   static const int nfsProcGetAttr = 1;
   static const int nfsProcLookup = 3;
   static const int nfsProcRead = 6;
+  static const int nfsProcWrite = 7;
+  static const int nfsProcCreate = 8;
   static const int nfsProcMkdir = 9;
   static const int nfsProcRemove = 12;
   static const int nfsProcRename = 14;
   static const int nfsProcReaddir = 16;
   static const int nfsProcReaddirPlus = 17;
+  static const int nfsProcCommit = 21;
+
+  // NFS3 WRITE3args stable_how values
+  static const int nfsWriteUnstable = 0;
+  static const int nfsWriteDataSync = 1;
+  static const int nfsWriteFileSync = 2;
+
+  // NFS3 CREATE3args createmode3 values
+  static const int nfsCreateUnchecked = 0;
+  static const int nfsCreateGuarded = 1;
 
   // NFS3 file types (ftype3)
   static const int ftypeReg = 1;
@@ -897,6 +909,123 @@ class NfsV3Client {
     final eof = r.readBool();
     final data = r.readOpaque();
     return NfsReadResult(data: data, eof: eof);
+  }
+
+  /// Creates or truncates a regular file named [name] inside [parentDirHandle].
+  Future<Uint8List> createFile(
+    Uint8List parentDirHandle,
+    String name, {
+    int mode = 0x1A4, // 0644
+    bool guarded = false,
+  }) async {
+    final conn = await _ensureNfsConn();
+    final args = XdrWriter()
+      ..writeOpaque(parentDirHandle)
+      ..writeString(name)
+      ..writeUint32(
+        guarded
+            ? NfsRpcConstants.nfsCreateGuarded
+            : NfsRpcConstants.nfsCreateUnchecked,
+      )
+      // sattr3: set mode & size=0
+      ..writeBool(true)
+      ..writeUint32(mode)
+      ..writeBool(false) // uid
+      ..writeBool(false) // gid
+      ..writeBool(true) // size
+      ..writeUint64(0)
+      ..writeUint32(0) // atime DONT_CHANGE
+      ..writeUint32(0); // mtime DONT_CHANGE
+    final r = await conn.call(
+      prog: NfsRpcConstants.nfsProg,
+      vers: NfsRpcConstants.nfsVers,
+      proc: NfsRpcConstants.nfsProcCreate,
+      auth: auth,
+      args: args.toBytes(),
+    );
+    final status = r.readUint32();
+    if (status != NfsRpcConstants.nfsOk) {
+      throw NfsException(
+        '${nfsStatusName(status)} ($name)',
+        statusCode: status,
+        operation: 'CREATE',
+      );
+    }
+    final fh = r.readBool() ? r.readOpaque() : null;
+    _skipPostOpAttr(r);
+    _skipWccData(r);
+    if (fh != null) return fh;
+    final looked = await lookup(parentDirHandle, name);
+    return looked.fileHandle;
+  }
+
+  /// Writes [data] to [fileHandle] at [offset] and returns bytes written and
+  /// server commit stability level.
+  Future<({int count, int committed})> write(
+    Uint8List fileHandle,
+    int offset,
+    Uint8List data, {
+    int stable = NfsRpcConstants.nfsWriteUnstable,
+  }) async {
+    final conn = await _ensureNfsConn();
+    final args = XdrWriter()
+      ..writeOpaque(fileHandle)
+      ..writeUint64(offset)
+      ..writeUint32(data.length)
+      ..writeUint32(stable)
+      ..writeOpaque(data);
+    final r = await conn.call(
+      prog: NfsRpcConstants.nfsProg,
+      vers: NfsRpcConstants.nfsVers,
+      proc: NfsRpcConstants.nfsProcWrite,
+      auth: auth,
+      args: args.toBytes(),
+      timeout: const Duration(seconds: 30),
+    );
+    final status = r.readUint32();
+    if (status != NfsRpcConstants.nfsOk) {
+      throw NfsException(
+        nfsStatusName(status),
+        statusCode: status,
+        operation: 'WRITE',
+      );
+    }
+    _skipWccData(r);
+    final count = r.readUint32();
+    final committed = r.readUint32();
+    r.readFixedOpaque(8); // writeverf3
+    return (count: count, committed: committed);
+  }
+
+  /// Flushes previously `UNSTABLE` writes for [fileHandle] to stable storage.
+  Future<void> commit(
+    Uint8List fileHandle, {
+    int offset = 0,
+    int count = 0,
+  }) async {
+    final conn = await _ensureNfsConn();
+    final args = XdrWriter()
+      ..writeOpaque(fileHandle)
+      ..writeUint64(offset)
+      ..writeUint32(count);
+    final r = await conn.call(
+      prog: NfsRpcConstants.nfsProg,
+      vers: NfsRpcConstants.nfsVers,
+      proc: NfsRpcConstants.nfsProcCommit,
+      auth: auth,
+      args: args.toBytes(),
+      timeout: const Duration(seconds: 30),
+    );
+    final status = r.readUint32();
+    if (status != NfsRpcConstants.nfsOk) {
+      throw NfsException(
+        nfsStatusName(status),
+        statusCode: status,
+        operation: 'COMMIT',
+      );
+    }
+    _skipWccData(r);
+    r.readFixedOpaque(8); // writeverf3
   }
 
   /// Creates a directory named [name] inside [parentDirHandle].

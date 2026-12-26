@@ -193,6 +193,115 @@ abstract interface class SidecarThumbnailReadable {
   });
 }
 
+/// Strategy when uploading a file whose target name already exists on the NAS.
+enum UploadConflictPolicy {
+  /// Automatically appends ` (1)`, ` (2)`, ... to avoid overwriting.
+  autoRename,
+
+  /// Skips uploading when a file with the same name already exists.
+  skip,
+
+  /// Replaces the existing remote file atomically after upload completes.
+  overwrite,
+}
+
+/// Thrown when an in-flight upload is cancelled by the user.
+class UploadCancelledException implements Exception {
+  const UploadCancelledException();
+
+  @override
+  String toString() => 'UploadCancelledException';
+}
+
+/// Result metadata returned by [UploadableMediaSource.uploadFile].
+class RemoteUploadResult {
+  const RemoteUploadResult({
+    required this.relativePath,
+    required this.uri,
+    required this.finalFileName,
+    required this.sizeBytes,
+    this.wasSkipped = false,
+    this.uploadedAt,
+  });
+
+  /// Normalized relative path inside the target [MediaSource] (using `/`).
+  final String relativePath;
+
+  /// Playable/canonical remote URI for constructing a [MediaItem].
+  final String uri;
+
+  /// Final file name on the NAS (may differ from original under `autoRename`).
+  final String finalFileName;
+
+  /// File size in bytes.
+  final int sizeBytes;
+
+  /// `true` when [UploadConflictPolicy.skip] skipped uploading an existing file.
+  final bool wasSkipped;
+
+  /// Server/completion timestamp.
+  final DateTime? uploadedAt;
+}
+
+/// Optional capability interface for NAS [MediaSource] backends (SMB, WebDAV,
+/// NFSv3) that support browsing/creating folders and uploading local files.
+abstract interface class UploadableMediaSource {
+  /// Lists direct child directory names under [relativeDir] (`''` for root).
+  /// Implementations should filter out NAS system folders and hidden temp files.
+  Future<List<String>> listSubdirectories(String relativeDir);
+
+  /// Idempotently creates [relativeDir] (and any missing parent directories).
+  Future<void> ensureDirectory(String relativeDir);
+
+  /// Checks whether a remote file already exists at [relativePath].
+  Future<bool> remoteFileExists(String relativePath);
+
+  /// Streams [localFilePath] to [targetRelativeDir]/[fileName] on the NAS.
+  Future<RemoteUploadResult> uploadFile({
+    required String localFilePath,
+    required String targetRelativeDir,
+    required String fileName,
+    UploadConflictPolicy conflictPolicy = UploadConflictPolicy.autoRename,
+    void Function(int sentBytes, int totalBytes)? onProgress,
+    bool Function()? isCancelled,
+  });
+}
+
+/// Normalizes a relative NAS directory path (no leading/trailing `/`, `/` sep).
+String normalizeRemoteRelativeDir(String raw) {
+  return raw
+      .replaceAll('\\', '/')
+      .split('/')
+      .map((s) => s.trim())
+      .where((s) => s.isNotEmpty && s != '.' && s != '..')
+      .join('/');
+}
+
+/// Resolves a unique file name inside [relativeDir] using `name (1).ext`
+/// numbering when [exists] reports a collision.
+Future<String> resolveUniqueRemoteFileName({
+  required String relativeDir,
+  required String fileName,
+  required Future<bool> Function(String candidateRelativePath) exists,
+  int maxAttempts = 200,
+}) async {
+  final dir = normalizeRemoteRelativeDir(relativeDir);
+  String joinRel(String name) => dir.isEmpty ? name : '$dir/$name';
+  if (!await exists(joinRel(fileName))) return fileName;
+
+  final dotIdx = fileName.lastIndexOf('.');
+  final hasExt = dotIdx > 0 && dotIdx < fileName.length - 1;
+  final stem = hasExt ? fileName.substring(0, dotIdx) : fileName;
+  final ext = hasExt ? fileName.substring(dotIdx) : '';
+
+  for (var i = 1; i <= maxAttempts; i++) {
+    final candidate = '$stem ($i)$ext';
+    if (!await exists(joinRel(candidate))) return candidate;
+  }
+  final stamp = DateTime.now().millisecondsSinceEpoch;
+  return '${stem}_$stamp$ext';
+}
+
 /// Deterministic SHA-256 media ID derived from [sourceId] and [relativePath].
 String computeMediaId(String sourceId, String relativePath) {
   final normalized = relativePath.replaceAll('\\', '/');

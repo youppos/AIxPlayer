@@ -4265,6 +4265,104 @@ class AppStringsZh extends AppStrings {
   String libListPlaysCount(String count) {
     return '$count 次播放';
   }
+
+  @override
+  String get proBenefitNasUploadTitle => '手机视频上传至 NAS';
+
+  @override
+  String get proBenefitNasUploadSub =>
+      '支持 SMB / WebDAV / NFS 全协议批量与整目录上传，可选自动释放手机空间。';
+
+  @override
+  String get nasUploadFeatureName => '上传视频到 NAS';
+
+  @override
+  String get nasUploadProDesc =>
+      '支持将手机本地视频（单条、批量或整个文件夹）高速上传至 SMB / WebDAV / NFS 数据源，支持目录浏览与新建、冲突策略及上传后自动清理手机空间。';
+
+  @override
+  String get nasUploadActionLabel => '上传到 NAS';
+
+  @override
+  String get nasUploadFolderActionLabel => '上传文件夹到 NAS';
+
+  @override
+  String get nasUploadPickLocalBtn => '上传本地视频';
+
+  @override
+  String get nasUploadSheetTitle => '上传到 NAS';
+
+  @override
+  String nasUploadSummaryCount(String count, String size) {
+    return '待上传 $count 个视频（$size）';
+  }
+
+  @override
+  String get nasUploadNoSourcesTitle => '尚未配置可写入的 NAS 数据源';
+
+  @override
+  String get nasUploadNoSourcesSub =>
+      '请先在「资源库 → 网络库」添加 SMB、WebDAV 或 NFS 数据源，再上传本地视频。';
+
+  @override
+  String get nasUploadSelectTargetLabel => '目标 NAS 数据源';
+
+  @override
+  String get nasUploadTargetDirLabel => '目标目录';
+
+  @override
+  String get nasUploadRootDirLabel => '根目录';
+
+  @override
+  String get nasUploadNewFolderBtn => '新建文件夹';
+
+  @override
+  String get nasUploadNewFolderTitle => '新建远端文件夹';
+
+  @override
+  String get nasUploadNewFolderHint => '输入文件夹名称（如 手机备份）';
+
+  @override
+  String get nasUploadDirEmpty => '当前目录下暂无子文件夹';
+
+  @override
+  String get nasUploadConflictLabel => '同名文件处理';
+
+  @override
+  String get nasUploadConflictRename => '自动重命名';
+
+  @override
+  String get nasUploadConflictSkip => '跳过';
+
+  @override
+  String get nasUploadConflictOverwrite => '覆盖';
+
+  @override
+  String get nasUploadDeleteLocalTitle => '上传成功后清理本地源文件';
+
+  @override
+  String get nasUploadDeleteLocalSub => '仅清理成功上传的视频，按删除设置移入回收站或删除以释放手机空间';
+
+  @override
+  String get nasUploadStartBtn => '开始上传';
+
+  @override
+  String nasUploadEnqueuedToast(String count) {
+    return '已添加 $count 个视频到上传队列';
+  }
+
+  @override
+  String get nasUploadViewProgressBtn => '查看进度';
+
+  @override
+  String libCacheTabUploads(String count) {
+    return '上传 ($count)';
+  }
+
+  @override
+  String libCacheTabUploadsActive(String count, String active) {
+    return '上传 ($count·$active进行中)';
+  }
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).

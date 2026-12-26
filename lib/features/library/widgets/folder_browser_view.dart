@@ -448,6 +448,8 @@ class FolderListTile extends StatelessWidget {
     this.isHiddenFromGallery = false,
     this.showFolderLockProBadge = false,
     this.onToggleHideFromGallery,
+    this.showUploadToNasProBadge = false,
+    this.onUploadToNas,
   });
 
   final FolderNodeEntry folder;
@@ -458,6 +460,8 @@ class FolderListTile extends StatelessWidget {
   final bool isHiddenFromGallery;
   final bool showFolderLockProBadge;
   final VoidCallback? onToggleHideFromGallery;
+  final bool showUploadToNasProBadge;
+  final VoidCallback? onUploadToNas;
 
   @override
   Widget build(BuildContext context) {
@@ -591,6 +595,8 @@ class FolderListTile extends StatelessWidget {
                     onPlayAll();
                   case 'select':
                     onBatchSelect();
+                  case 'upload_nas':
+                    onUploadToNas?.call();
                   case 'toggle_hide':
                     onToggleHideFromGallery?.call();
                 }
@@ -626,6 +632,31 @@ class FolderListTile extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (onUploadToNas != null)
+                  PopupMenuItem(
+                    value: 'upload_nas',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.cloud_upload_outlined,
+                          size: 18,
+                          color: accent,
+                        ),
+                        const SizedBox(width: 10),
+                        Flexible(
+                          child: Text(
+                            l10n.s.nasUploadFolderActionLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (showUploadToNasProBadge) ...[
+                          const SizedBox(width: 6),
+                          const ProBadge(),
+                        ],
+                      ],
+                    ),
+                  ),
                 if (onToggleHideFromGallery != null)
                   PopupMenuItem(
                     value: 'toggle_hide',

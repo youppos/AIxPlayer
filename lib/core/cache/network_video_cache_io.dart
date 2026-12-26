@@ -70,7 +70,7 @@ class NetworkVideoCache {
     if (active.isEmpty) {
       if (_foregroundServiceActive) {
         _foregroundServiceActive = false;
-        unawaited(DownloadForegroundBridge.stop());
+        unawaited(DownloadForegroundBridge.clearTransferChannel('download'));
       }
       return;
     }
@@ -85,7 +85,8 @@ class NetworkVideoCache {
         ? (primary.progress! * 100).round().clamp(0, 100)
         : -1;
     unawaited(
-      DownloadForegroundBridge.startOrUpdate(
+      DownloadForegroundBridge.updateTransferChannel(
+        'download',
         title: '',
         progressPercent: pct,
         activeCount: active.length,

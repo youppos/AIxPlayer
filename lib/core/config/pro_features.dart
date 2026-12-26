@@ -79,6 +79,7 @@ class ProEntitlement {
     this.canUseCustomFavoriteIcon = false,
     this.canUseCleanupAndDuplicates = false,
     this.canUseViewingStats = false,
+    this.canUploadToNas = false,
     this.dailyDownloadLimit,
   });
 
@@ -96,6 +97,7 @@ class ProEntitlement {
       canUseCustomFavoriteIcon: unlockedPro,
       canUseCleanupAndDuplicates: unlockedPro,
       canUseViewingStats: unlockedPro,
+      canUploadToNas: unlockedPro,
       dailyDownloadLimit: unlockedPro ? null : kFreeDailyDownloadLimit,
     );
   }
@@ -109,7 +111,8 @@ class ProEntitlement {
         canUseProThemes = false,
         canUseCustomFavoriteIcon = false,
         canUseCleanupAndDuplicates = false,
-        canUseViewingStats = false;
+        canUseViewingStats = false,
+        canUploadToNas = false;
 
   /// Convenience preset representing an unlocked Pro build.
   const ProEntitlement.pro()
@@ -120,6 +123,7 @@ class ProEntitlement {
         canUseCustomFavoriteIcon = true,
         canUseCleanupAndDuplicates = true,
         canUseViewingStats = true,
+        canUploadToNas = true,
         dailyDownloadLimit = null;
 
   final bool isPro;
@@ -129,6 +133,7 @@ class ProEntitlement {
   final bool canUseCustomFavoriteIcon;
   final bool canUseCleanupAndDuplicates;
   final bool canUseViewingStats;
+  final bool canUploadToNas;
 
   /// Maximum number of browser/stream downloads allowed per local calendar day.
   /// `null` means unlimited (Debug & Pro builds).

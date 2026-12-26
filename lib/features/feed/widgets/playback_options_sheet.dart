@@ -42,6 +42,8 @@ Future<void> showPlaybackOptionsSheet({
   bool? isNetworkDownloaded,
   bool isNetworkDownloading = false,
   VoidCallback? onDownloadToLocalTap,
+  VoidCallback? onUploadToNasTap,
+  bool showUploadToNasProBadge = false,
   VoidCallback? onAiEnrichTap,
   VoidCallback? onShowVideoDetailsTap,
   double? initialBrightness,
@@ -80,6 +82,8 @@ Future<void> showPlaybackOptionsSheet({
       isNetworkDownloaded: isNetworkDownloaded,
       isNetworkDownloading: isNetworkDownloading,
       onDownloadToLocalTap: onDownloadToLocalTap,
+      onUploadToNasTap: onUploadToNasTap,
+      showUploadToNasProBadge: showUploadToNasProBadge,
       onAiEnrichTap: onAiEnrichTap,
       onShowVideoDetailsTap: onShowVideoDetailsTap,
       initialBrightness: initialBrightness,
@@ -308,6 +312,8 @@ class _PlaybackOptionsSheet extends StatefulWidget {
     this.isNetworkDownloaded,
     this.isNetworkDownloading = false,
     this.onDownloadToLocalTap,
+    this.onUploadToNasTap,
+    this.showUploadToNasProBadge = false,
     this.onAiEnrichTap,
     this.onShowVideoDetailsTap,
     this.initialBrightness,
@@ -345,6 +351,8 @@ class _PlaybackOptionsSheet extends StatefulWidget {
   final bool? isNetworkDownloaded;
   final bool isNetworkDownloading;
   final VoidCallback? onDownloadToLocalTap;
+  final VoidCallback? onUploadToNasTap;
+  final bool showUploadToNasProBadge;
   final VoidCallback? onAiEnrichTap;
   final VoidCallback? onShowVideoDetailsTap;
   final double? initialBrightness;
@@ -593,6 +601,21 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                       onTap: () {
                         Navigator.of(widget.sheetContext).pop();
                         widget.onDownloadToLocalTap!();
+                      },
+                    ),
+                  ],
+                  if (widget.onUploadToNasTap != null) ...[
+                    Divider(height: 1, color: palette.dividerColor),
+                    _SheetActionRow(
+                      key: const Key('playback_options_upload_to_nas'),
+                      icon: Icons.cloud_upload_outlined,
+                      title: l10n.s.nasUploadActionLabel,
+                      trailingText: widget.showUploadToNasProBadge
+                          ? 'PRO'
+                          : 'SMB / WebDAV / NFS',
+                      onTap: () {
+                        Navigator.of(widget.sheetContext).pop();
+                        widget.onUploadToNasTap!();
                       },
                     ),
                   ],

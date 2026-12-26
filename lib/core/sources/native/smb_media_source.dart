@@ -15,6 +15,8 @@ import 'package:smb_connect/src/connect/impl/smb2/create/smb2_close_request.dart
 import 'package:smb_connect/src/connect/impl/smb2/create/smb2_close_response.dart';
 import 'package:smb_connect/src/connect/impl/smb2/io/smb2_read_request.dart';
 import 'package:smb_connect/src/connect/impl/smb2/io/smb2_read_response.dart';
+import 'package:smb_connect/src/connect/impl/smb2/io/smb2_write_request.dart';
+import 'package:smb_connect/src/connect/impl/smb2/io/smb2_write_response.dart';
 import 'package:smb_connect/src/connect/impl/smb2/nego/smb2_negotiate_response.dart';
 import 'package:smb_connect/src/connect/impl/smb2/smb2_connect.dart';
 import 'package:smb_connect/src/connect/smb_tree.dart';
@@ -72,7 +74,11 @@ String extractSmbErrorMessage(Object error) {
 /// [SmbStreamProxy] so `media_kit` streams and seeks smoothly on Android & iOS.
 class SmbMediaSource
     with SequentialBatchTrash
-    implements MediaSource, ProgressiveScanMediaSource, SidecarThumbnailReadable {
+    implements
+        MediaSource,
+        ProgressiveScanMediaSource,
+        SidecarThumbnailReadable,
+        UploadableMediaSource {
   SmbMediaSource({
     required this.config,
     required this.password,
@@ -175,6 +181,7 @@ class SmbMediaSource
       maximumBufferSize: 1024 * 1024 + 4096,
       transactionBufferSize: 1024 * 1024 + 4096,
       receiveBufferSize: 1024 * 1024,
+      sendBufferSize: 1024 * 1024,
     );
     final port = config.port > 0 ? config.port : 445;
     final transport = FastSmbTransport(cfg, config.host, port);
@@ -889,6 +896,296 @@ class SmbMediaSource
   }
 
   @override
+  Future<List<String>> listSubdirectories(String relativeDir) async {
+    final norm = normalizeRemoteRelativeDir(relativeDir);
+    if (_isMultiShare && norm.isEmpty) {
+      return List<String>.of(_configuredShares);
+    }
+    final conn = await _ensureConnected();
+    final targetPath = norm.isEmpty ? _baseSmbPath : _fullSmbPath(norm);
+    final folder = await conn.file(targetPath);
+    if (!folder.isExists || !folder.isDirectory()) {
+      return const <String>[];
+    }
+    final entries = await conn.listFiles(folder);
+    final names = <String>[];
+    for (final entry in entries) {
+      if (!entry.isDirectory()) continue;
+      final name = entry.name;
+      if (name.isEmpty ||
+          name == '.' ||
+          name == '..' ||
+          name.startsWith('.') ||
+          isIgnoredNasSystemFolderName(name)) {
+        continue;
+      }
+      names.add(name);
+    }
+    names.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return names;
+  }
+
+  Future<void> _ensureDirectoryOnConn(
+    SmbConnect conn,
+    String relativeDir,
+  ) async {
+    final norm = normalizeRemoteRelativeDir(relativeDir);
+    if (norm.isEmpty) return;
+    final segs = norm.split('/');
+    final startIdx = _isMultiShare &&
+            segs.isNotEmpty &&
+            _configuredShares.contains(segs.first)
+        ? 1
+        : 0;
+    for (var i = startIdx; i < segs.length; i++) {
+      final subRel = segs.sublist(0, i + 1).join('/');
+      final fullPath = _fullSmbPath(subRel);
+      final existing = await conn.file(fullPath);
+      if (!existing.isExists) {
+        await conn.createFolder(fullPath);
+      }
+    }
+  }
+
+  @override
+  Future<void> ensureDirectory(String relativeDir) async {
+    final conn = await _ensureConnected();
+    await _ensureDirectoryOnConn(conn, relativeDir);
+  }
+
+  @override
+  Future<bool> remoteFileExists(String relativePath) async {
+    final norm = normalizeRemoteRelativeDir(relativePath);
+    if (norm.isEmpty) return false;
+    final conn = await _ensureConnected();
+    final f = await conn.file(_fullSmbPath(norm));
+    return f.isExists;
+  }
+
+  Future<void> _writeLocalFileViaFastSmb2(
+    _FastSmb2Connect conn,
+    SmbFile remoteFile,
+    File localFile,
+    int totalBytes, {
+    void Function(int sentBytes, int totalBytes)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    final tree = await conn.getShareTree(remoteFile.share);
+    final createResp = await conn.openFile(
+      remoteFile,
+      access: SmbConstants.FILE_WRITE_DATA | SmbConstants.FILE_READ_ATTRIBUTES,
+      openFlags: SmbConstants.O_CREAT | SmbConstants.O_TRUNC,
+      sharing: SmbConstants.FILE_SHARE_READ,
+      attrs: SmbConstants.ATTR_NORMAL,
+    );
+    if (createResp.status != NtStatus.NT_STATUS_OK) {
+      throw SmbReadableException(
+        SmbException.getMessageByCode(createResp.status),
+      );
+    }
+    final fileId = createResp.fileId;
+    var maxWrite = 512 * 1024;
+    final neg = conn.transport.getNegotiatedResponse();
+    if (neg is Smb2NegotiateResponse) {
+      final negotiated = neg.maxWriteSize;
+      if (negotiated > 0) {
+        maxWrite = min(maxWrite, negotiated);
+      }
+    }
+    maxWrite = max(64 * 1024, min(maxWrite, 512 * 1024));
+
+    try {
+      final raf = await localFile.open(mode: FileMode.read);
+      var offset = 0;
+      onProgress?.call(0, totalBytes);
+      try {
+        while (offset < totalBytes) {
+          if (isCancelled?.call() == true) {
+            throw const UploadCancelledException();
+          }
+          final remaining = totalBytes - offset;
+          final toRead = remaining < maxWrite ? remaining : maxWrite;
+          final chunk = await raf.read(toRead);
+          if (chunk.isEmpty) break;
+
+          var chunkOff = 0;
+          while (chunkOff < chunk.length) {
+            if (isCancelled?.call() == true) {
+              throw const UploadCancelledException();
+            }
+            final sliceLen = chunk.length - chunkOff;
+            final req = _Smb2FastWriteRequest(
+              tree.config,
+              fileId,
+              data1: chunk,
+              dataOffset: chunkOff,
+              dataLength: sliceLen,
+              offset: offset,
+            );
+            tree.prepare(req);
+            final resp =
+                await tree.transport.sendrecv<_Smb2FastWriteResponse>(
+              req,
+              params: const {RequestParam.NO_RETRY},
+            );
+            if (resp.status != NtStatus.NT_STATUS_OK) {
+              throw SmbReadableException(
+                SmbException.getMessageByCode(resp.status),
+              );
+            }
+            final written = resp.count;
+            if (written <= 0) {
+              throw const SmbReadableException('SMB 服务器返回写入字节数为 0');
+            }
+            offset += written;
+            chunkOff += written;
+            onProgress?.call(offset, totalBytes);
+          }
+        }
+      } finally {
+        await raf.close();
+      }
+    } finally {
+      try {
+        final closeReq = Smb2CloseRequest(
+          tree.config,
+          fileId: fileId,
+          fileName: remoteFile.uncPath,
+        );
+        closeReq.setCloseFlags(
+          Smb2CloseResponse.SMB2_CLOSE_FLAG_POSTQUERY_ATTRIB,
+        );
+        tree.prepare(closeReq);
+        await tree.transport.sendrecv(
+          closeReq,
+          params: const {RequestParam.NO_RETRY},
+        );
+      } catch (_) {}
+    }
+  }
+
+  @override
+  Future<RemoteUploadResult> uploadFile({
+    required String localFilePath,
+    required String targetRelativeDir,
+    required String fileName,
+    UploadConflictPolicy conflictPolicy = UploadConflictPolicy.autoRename,
+    void Function(int sentBytes, int totalBytes)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    final localFile = File(localFilePath);
+    if (!await localFile.exists()) {
+      throw FileSystemException('本地文件不存在', localFilePath);
+    }
+    final totalBytes = await localFile.length();
+    // Use a dedicated SMB connection for upload so playback reads stay smooth.
+    final conn = await _createSocketConnection();
+    try {
+      final dir = normalizeRemoteRelativeDir(targetRelativeDir);
+      if (dir.isNotEmpty) {
+        await _ensureDirectoryOnConn(conn, dir);
+      }
+
+      String joinRel(String name) => dir.isEmpty ? name : '$dir/$name';
+      Future<bool> existsOnConn(String rel) async {
+        final f = await conn.file(_fullSmbPath(rel));
+        return f.isExists;
+      }
+
+      var finalName = fileName;
+      final initialRel = joinRel(fileName);
+      if (await existsOnConn(initialRel)) {
+        switch (conflictPolicy) {
+          case UploadConflictPolicy.skip:
+            return RemoteUploadResult(
+              relativePath: initialRel,
+              uri: _fullSmbPath(initialRel),
+              finalFileName: finalName,
+              sizeBytes: totalBytes,
+              wasSkipped: true,
+              uploadedAt: DateTime.now(),
+            );
+          case UploadConflictPolicy.autoRename:
+            finalName = await resolveUniqueRemoteFileName(
+              relativeDir: dir,
+              fileName: fileName,
+              exists: existsOnConn,
+            );
+          case UploadConflictPolicy.overwrite:
+            break;
+        }
+      }
+
+      final finalRel = joinRel(finalName);
+      final finalSmbPath = _fullSmbPath(finalRel);
+      final tempName =
+          '.$finalName.${DateTime.now().millisecondsSinceEpoch}.aix_uploading';
+      final tempSmbPath = _fullSmbPath(joinRel(tempName));
+      final tempFile = await conn.createFile(tempSmbPath);
+
+      try {
+        if (conn is _FastSmb2Connect) {
+          await _writeLocalFileViaFastSmb2(
+            conn,
+            tempFile,
+            localFile,
+            totalBytes,
+            onProgress: onProgress,
+            isCancelled: isCancelled,
+          );
+        } else {
+          final sink = await conn.openWrite(tempFile);
+          var sent = 0;
+          onProgress?.call(0, totalBytes);
+          try {
+            await for (final chunk in localFile.openRead()) {
+              if (isCancelled?.call() == true) {
+                throw const UploadCancelledException();
+              }
+              sink.add(chunk);
+              sent += chunk.length;
+              onProgress?.call(sent, totalBytes);
+            }
+            await sink.flush();
+          } finally {
+            await sink.close();
+          }
+        }
+
+        if (isCancelled?.call() == true) {
+          throw const UploadCancelledException();
+        }
+
+        final freshTemp = await conn.file(tempSmbPath);
+        await conn.rename(
+          freshTemp,
+          finalSmbPath,
+          replace: conflictPolicy == UploadConflictPolicy.overwrite,
+        );
+        _fileCache.remove(finalSmbPath);
+        return RemoteUploadResult(
+          relativePath: finalRel,
+          uri: finalSmbPath,
+          finalFileName: finalName,
+          sizeBytes: totalBytes,
+          wasSkipped: false,
+          uploadedAt: DateTime.now(),
+        );
+      } catch (_) {
+        try {
+          final leftover = await conn.file(tempSmbPath);
+          if (leftover.isExists) {
+            await conn.delete(leftover);
+          }
+        } catch (_) {}
+        rethrow;
+      }
+    } finally {
+      await conn.close().catchError((_) {});
+    }
+  }
+
+  @override
   Future<void> dispose() async {
     _fileCache.clear();
     _blockCache.clear();
@@ -1408,5 +1705,41 @@ class _Smb2FastReadResponse extends Smb2ReadResponse {
     );
     bufferIndex = max(bufferIndex, dataStart + dataLength);
     return bufferIndex - start;
+  }
+}
+
+class _Smb2FastWriteRequest extends Smb2WriteRequest {
+  _Smb2FastWriteRequest(
+    super.config,
+    super.fileId, {
+    required super.data1,
+    required super.dataOffset,
+    required super.dataLength,
+    required super.offset,
+  }) {
+    final cc = ((max(dataLength, 1) - 1) ~/ 65536) + 1;
+    creditCharge = cc;
+    credit = cc < 16 ? 16 : cc;
+  }
+
+  @override
+  Smb2WriteResponse createResponse(
+    Configuration config,
+    covariant dynamic req,
+  ) {
+    return _Smb2FastWriteResponse(config);
+  }
+}
+
+class _Smb2FastWriteResponse extends Smb2WriteResponse {
+  _Smb2FastWriteResponse(super.config);
+
+  @override
+  int readBytesWireFormat(Uint8List buffer, int bufferIndex) {
+    final structureSize = SMBUtil.readInt2(buffer, bufferIndex);
+    if (structureSize == 9) {
+      return readErrorResponse(buffer, bufferIndex);
+    }
+    return super.readBytesWireFormat(buffer, bufferIndex);
   }
 }

@@ -4414,4 +4414,103 @@ class AppStringsIt extends AppStrings {
   String libListPlaysCount(String count) {
     return '$count ripr.';
   }
+
+  @override
+  String get proBenefitNasUploadTitle => 'Upload Local Videos to NAS';
+
+  @override
+  String get proBenefitNasUploadSub =>
+      'Batch & folder upload to SMB, WebDAV, and NFS with optional local space cleanup.';
+
+  @override
+  String get nasUploadFeatureName => 'Upload to NAS';
+
+  @override
+  String get nasUploadProDesc =>
+      'Upload single videos, multi-selected batches, or whole folders from your device to SMB, WebDAV, or NFS shares with remote folder browsing, conflict handling, and optional local cleanup.';
+
+  @override
+  String get nasUploadActionLabel => 'Upload to NAS';
+
+  @override
+  String get nasUploadFolderActionLabel => 'Upload folder to NAS';
+
+  @override
+  String get nasUploadPickLocalBtn => 'Upload local videos';
+
+  @override
+  String get nasUploadSheetTitle => 'Upload to NAS';
+
+  @override
+  String nasUploadSummaryCount(String count, String size) {
+    return '$count video(s) to upload ($size)';
+  }
+
+  @override
+  String get nasUploadNoSourcesTitle => 'No writable NAS sources configured';
+
+  @override
+  String get nasUploadNoSourcesSub =>
+      'Add an SMB, WebDAV, or NFS source in Library → Network first to upload local videos.';
+
+  @override
+  String get nasUploadSelectTargetLabel => 'Target NAS source';
+
+  @override
+  String get nasUploadTargetDirLabel => 'Target folder';
+
+  @override
+  String get nasUploadRootDirLabel => 'Root';
+
+  @override
+  String get nasUploadNewFolderBtn => 'New folder';
+
+  @override
+  String get nasUploadNewFolderTitle => 'Create remote folder';
+
+  @override
+  String get nasUploadNewFolderHint => 'Folder name (e.g. PhoneBackup)';
+
+  @override
+  String get nasUploadDirEmpty => 'No subfolders here';
+
+  @override
+  String get nasUploadConflictLabel => 'If file exists';
+
+  @override
+  String get nasUploadConflictRename => 'Auto-rename';
+
+  @override
+  String get nasUploadConflictSkip => 'Skip';
+
+  @override
+  String get nasUploadConflictOverwrite => 'Overwrite';
+
+  @override
+  String get nasUploadDeleteLocalTitle => 'Clean up local source after upload';
+
+  @override
+  String get nasUploadDeleteLocalSub =>
+      'Only removes successfully uploaded files per your delete preference to free phone storage';
+
+  @override
+  String get nasUploadStartBtn => 'Start upload';
+
+  @override
+  String nasUploadEnqueuedToast(String count) {
+    return 'Added $count video(s) to upload queue';
+  }
+
+  @override
+  String get nasUploadViewProgressBtn => 'View';
+
+  @override
+  String libCacheTabUploads(String count) {
+    return 'Uploads ($count)';
+  }
+
+  @override
+  String libCacheTabUploadsActive(String count, String active) {
+    return 'Uploads ($count · $active active)';
+  }
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,6 +23,7 @@ import '../../core/thumbnails/local_thumbnail_image.dart';
 import '../../core/thumbnails/remote_thumbnail_matcher.dart';
 import '../../core/thumbnails/thumbnail_service.dart';
 import '../../core/ui/quick_snackbar.dart';
+import '../../core/upload/nas_upload_task.dart';
 import '../feed/feed_controller.dart';
 import '../feed/standalone_player_page.dart';
 import 'ai_search_sheet.dart';
@@ -31,6 +33,7 @@ import 'widgets/add_source_dialog.dart';
 import 'widgets/cold_cleanup_sheet.dart';
 import 'widgets/file_size_filter_sheet.dart';
 import 'widgets/folder_browser_view.dart';
+import 'widgets/nas_upload_target_sheet.dart';
 import 'widgets/poster_placeholder_cover.dart';
 
 enum LibraryScope { local, network }
@@ -447,6 +450,135 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     } finally {
       if (mounted) setState(() => _batchBusy = false);
     }
+  }
+
+  String _fileNameForMediaItem(MediaItem item) {
+    final fromUri = p.basename(item.uri);
+    if (fromUri.isNotEmpty && fromUri.contains('.') && !item.uri.startsWith('phasset://')) {
+      return fromUri;
+    }
+    final fromRel = p.basename(item.relativePath);
+    if (fromRel.isNotEmpty && fromRel.contains('.')) {
+      return fromRel;
+    }
+    final safeTitle = item.title.replaceAll(RegExp(r'[/\\:*?"<>|]'), '_').trim();
+    return safeTitle.isEmpty ? 'video_${item.id.substring(0, 8)}.mp4' : '$safeTitle.mp4';
+  }
+
+  Future<void> _batchUploadSelectedToNas() async {
+    final targets = _selectedItems
+        .where((e) => e.sourceType == MediaSourceType.local)
+        .toList(growable: false);
+    if (targets.isEmpty || _batchBusy) return;
+    final inputs = targets
+        .map(
+          (item) => NasUploadInputItem(
+            localUri: item.uri,
+            fileName: _fileNameForMediaItem(item),
+            localMediaItem: item,
+            sizeBytes: item.sizeBytes,
+          ),
+        )
+        .toList(growable: false);
+    final started = await openNasUploadFlow(
+      context,
+      ref,
+      items: inputs,
+    );
+    if (started && mounted) {
+      setState(() {
+        _selectionMode = false;
+        _selectedItemIds.clear();
+      });
+    }
+  }
+
+  Future<void> _uploadLocalFolderToNas(FolderNodeEntry folder) async {
+    final targets = folder.recursiveItems
+        .where((e) => e.sourceType == MediaSourceType.local)
+        .toList(growable: false);
+    if (targets.isEmpty) return;
+    final folderNorm = normalizeRemoteRelativeDir(folder.path);
+    final folderName = folder.name.trim().isNotEmpty
+        ? folder.name.trim()
+        : (folderNorm.isEmpty ? 'LocalFolder' : folderNorm.split('/').last);
+
+    final inputs = targets.map((item) {
+      final itemRelDir = normalizeRemoteRelativeDir(
+        p.dirname(item.relativePath.replaceAll('\\', '/')),
+      );
+      var subDir = folderName;
+      if (folderNorm.isNotEmpty && itemRelDir.startsWith('$folderNorm/')) {
+        final tail = itemRelDir.substring(folderNorm.length + 1);
+        if (tail.isNotEmpty) subDir = '$folderName/$tail';
+      }
+      return NasUploadInputItem(
+        localUri: item.uri,
+        fileName: _fileNameForMediaItem(item),
+        localMediaItem: item,
+        subRelativeDir: subDir,
+        sizeBytes: item.sizeBytes,
+      );
+    }).toList(growable: false);
+
+    await openNasUploadFlow(
+      context,
+      ref,
+      items: inputs,
+    );
+  }
+
+  Future<void> _pickLocalVideosAndUploadToCurrentNas() async {
+    final l10n = AppLocalizations.of(context);
+    final entitlement = ref.read(proEntitlementProvider);
+    if (!entitlement.canUploadToNas) {
+      await showProFeatureDialog(
+        context,
+        featureName: l10n.s.nasUploadFeatureName,
+        description: l10n.s.nasUploadProDesc,
+      );
+      return;
+    }
+
+    final picked = await FilePicker.pickFiles(
+      type: FileType.video,
+    );
+    if (picked.isEmpty || !mounted) return;
+    final inputs = <NasUploadInputItem>[];
+    for (final f in picked) {
+      final path = f.path;
+      if (path == null || path.isEmpty) continue;
+      var sizeBytes = 0;
+      try {
+        sizeBytes = await f.xFile.length();
+      } catch (_) {}
+      inputs.add(
+        NasUploadInputItem(
+          localUri: path,
+          fileName: f.name.isNotEmpty ? f.name : p.basename(path),
+          sizeBytes: sizeBytes,
+        ),
+      );
+    }
+    if (inputs.isEmpty || !mounted) return;
+
+    final currentSourceId = _selectedSourceId != null &&
+            _sources.any(
+              (s) =>
+                  s.id == _selectedSourceId && isWritableNasSourceType(s.type),
+            )
+        ? _selectedSourceId
+        : null;
+
+    await openNasUploadFlow(
+      context,
+      ref,
+      items: inputs,
+      initialSourceId: currentSourceId,
+      initialRelativeDir: currentSourceId != null ? _currentFolderPath : null,
+      allowDeleteLocalOption: false,
+      onRequestAddNasSource: _addSource,
+    );
   }
 
   Future<void> _batchClearCachedSelected() async {
@@ -2904,110 +3036,85 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
+              Divider(height: 1, thickness: 0.5, color: tokens.hairlineSeparator),
+              const SizedBox(height: 4),
               Row(
                 children: [
-                  if (_filter == _LibraryFilter.disliked) ...[
+                  if (_filter == _LibraryFilter.disliked)
                     Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: hasSelection ? _batchRestoreInterested : null,
-                        icon: const Icon(Icons.thumb_up_alt_outlined, size: 17),
-                        label: Text(
-                          l10n.restoreInterested,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                      child: _BatchBarAction(
+                        icon: Icons.thumb_up_alt_outlined,
+                        label: l10n.restoreInterested,
+                        enabled: hasSelection,
+                        onTap: _batchRestoreInterested,
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                  ] else if (_filter == _LibraryFilter.trashed) ...[
+                    )
+                  else if (_filter == _LibraryFilter.trashed)
                     Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: hasSelection ? _batchRestoreTrashed : null,
-                        icon: const Icon(Icons.restore_rounded, size: 17),
-                        label: Text(
-                          l10n.s.libRestoreBtn,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                      child: _BatchBarAction(
+                        icon: Icons.restore_rounded,
+                        label: l10n.s.libRestoreBtn,
+                        enabled: hasSelection,
+                        onTap: _batchRestoreTrashed,
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                  ] else if (widget.scope == LibraryScope.network &&
-                      _filter == _LibraryFilter.cached) ...[
+                    )
+                  else if (widget.scope == LibraryScope.local &&
+                      _filter != _LibraryFilter.trashed)
                     Expanded(
-                      child: OutlinedButton.icon(
+                      child: _BatchBarAction(
+                        key: const Key('library_batch_upload_nas_button'),
+                        icon: Icons.cloud_upload_outlined,
+                        label: l10n.s.nasUploadActionLabel,
+                        enabled: hasSelection,
+                        showProBadge:
+                            !ref.watch(proEntitlementProvider).canUploadToNas,
+                        onTap: _batchUploadSelectedToNas,
+                      ),
+                    )
+                  else if (widget.scope == LibraryScope.network &&
+                      _filter == _LibraryFilter.cached)
+                    Expanded(
+                      child: _BatchBarAction(
                         key: const Key('library_batch_clear_cache_button'),
-                        onPressed:
-                            hasSelection ? _batchClearCachedSelected : null,
-                        icon: const Icon(
-                          Icons.cleaning_services_outlined,
-                          size: 17,
-                        ),
-                        label: Text(
-                          l10n.s.libBatchClearCacheBtn,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        icon: Icons.cleaning_services_outlined,
+                        label: l10n.s.libBatchClearCacheBtn,
+                        enabled: hasSelection,
+                        onTap: _batchClearCachedSelected,
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                  ] else if (widget.scope == LibraryScope.network) ...[
+                    )
+                  else if (widget.scope == LibraryScope.network)
                     Expanded(
-                      child: OutlinedButton.icon(
+                      child: _BatchBarAction(
                         key: const Key('library_batch_cache_button'),
-                        onPressed: hasSelection ? _batchCacheSelected : null,
-                        icon: const Icon(
-                          Icons.cloud_download_outlined,
-                          size: 17,
-                        ),
-                        label: Text(
-                          l10n.s.libBatchCacheSelectedBtn,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        icon: Icons.cloud_download_outlined,
+                        label: l10n.s.libBatchCacheSelectedBtn,
+                        enabled: hasSelection,
+                        onTap: _batchCacheSelected,
                       ),
                     ),
-                    const SizedBox(width: 8),
-                  ],
-                  if (_filter != _LibraryFilter.trashed) ...[
+                  if (_filter != _LibraryFilter.trashed)
                     Expanded(
-                      child: OutlinedButton.icon(
+                      child: _BatchBarAction(
                         key: const Key('library_batch_ai_enrich_button'),
-                        onPressed: hasSelection ? _batchEnrichSelected : null,
-                        icon: const Icon(
-                          Icons.auto_awesome_outlined,
-                          size: 17,
-                        ),
-                        label: Text(
-                          l10n.s.libBatchAiEnrichBtn,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        icon: Icons.auto_awesome_outlined,
+                        label: l10n.s.libBatchAiEnrichBtn,
+                        enabled: hasSelection,
+                        onTap: _batchEnrichSelected,
                       ),
                     ),
-                    const SizedBox(width: 8),
-                  ],
                   Expanded(
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: scheme.error,
-                        foregroundColor: scheme.onError,
-                      ),
-                      onPressed: hasSelection ? _batchDeleteSelected : null,
-                      icon: Icon(
-                        _filter == _LibraryFilter.trashed
-                            ? Icons.delete_forever_rounded
-                            : Icons.delete_outline_rounded,
-                        size: 18,
-                      ),
-                      label: Text(
-                        _batchBusy
-                            ? '...'
-                            : '${l10n.deleteSelected}${selectedCount > 0 ? ' ($selectedCount)' : ''}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                    child: _BatchBarAction(
+                      icon: _filter == _LibraryFilter.trashed
+                          ? Icons.delete_forever_rounded
+                          : Icons.delete_outline_rounded,
+                      label: _batchBusy
+                          ? '...'
+                          : '${l10n.deleteSelected}${selectedCount > 0 ? ' ($selectedCount)' : ''}',
+                      enabled: hasSelection,
+                      color: scheme.error,
+                      destructive: true,
+                      onTap: _batchDeleteSelected,
                     ),
                   ),
                 ],
@@ -3023,6 +3130,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   Widget build(BuildContext context) {
     if (widget.scope == LibraryScope.local) {
       ref.listen<int>(localLibraryRevisionProvider, (_, _) {
+        if (mounted) {
+          unawaited(_loadData(silent: true));
+        }
+      });
+    } else {
+      ref.listen<int>(networkLibraryRevisionProvider, (_, _) {
         if (mounted) {
           unawaited(_loadData(silent: true));
         }
@@ -3255,12 +3368,23 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                 .read(networkVideoCacheProvider)
                                 .tasksNotifier,
                             builder: (ctx, tasks, _) {
-                              final activeCount =
-                                  tasks.where((t) => t.isActive).length;
-                              return Badge(
-                                isLabelVisible: activeCount > 0,
-                                label: Text('$activeCount'),
-                                child: const Icon(Icons.more_horiz_rounded),
+                              return ValueListenableBuilder<
+                                  List<NasUploadTaskInfo>>(
+                                valueListenable: ref
+                                    .read(nasUploadManagerProvider)
+                                    .tasksNotifier,
+                                builder: (ctx2, uploadTasks, _) {
+                                  final activeCount =
+                                      tasks.where((t) => t.isActive).length +
+                                          uploadTasks
+                                              .where((t) => t.isActive)
+                                              .length;
+                                  return Badge(
+                                    isLabelVisible: activeCount > 0,
+                                    label: Text('$activeCount'),
+                                    child: const Icon(Icons.more_horiz_rounded),
+                                  );
+                                },
                               );
                             },
                           ),
@@ -3268,6 +3392,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                             switch (action) {
                               case 'add_source':
                                 await _addSource();
+                                break;
+                              case 'upload_local_to_nas':
+                                await _pickLocalVideosAndUploadToCurrentNas();
                                 break;
                               case 'import_legacy':
                                 await _importLegacyVideos();
@@ -3318,6 +3445,37 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                 ),
                               ),
                             ),
+                            if (widget.scope == LibraryScope.network &&
+                                _sources.any(
+                                  (s) => isWritableNasSourceType(s.type),
+                                ))
+                              PopupMenuItem(
+                                key: const Key('network_menu_upload_local'),
+                                value: 'upload_local_to_nas',
+                                child: ListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  leading:
+                                      const Icon(Icons.cloud_upload_outlined),
+                                  title: Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          l10n.s.nasUploadPickLocalBtn,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      if (!ref
+                                          .read(proEntitlementProvider)
+                                          .canUploadToNas) ...[
+                                        const SizedBox(width: 6),
+                                        const ProBadge(),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ),
                             if (_legacyVideos)
                               PopupMenuItem(
                                 value: 'import_legacy',
@@ -3333,17 +3491,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                   title: Text(l10n.s.libScanAllLocalMenu),
                                 ),
                               ),
-                            if (widget.scope == LibraryScope.network)
-                              PopupMenuItem(
-                                value: 'cache_tasks',
-                                child: ListTile(
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                  leading:
-                                      const Icon(Icons.cloud_download_outlined),
-                                  title: Text(l10n.s.libCacheTasksMenu),
-                                ),
+                            PopupMenuItem(
+                              value: 'cache_tasks',
+                              child: ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                leading:
+                                    const Icon(Icons.cloud_download_outlined),
+                                title: Text(l10n.s.libCacheTasksMenu),
                               ),
+                            ),
                             PopupMenuItem(
                               value: 'cold_cleanup',
                               child: ListTile(
@@ -3706,6 +3863,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           isHiddenFromGallery: isHidden,
                           showFolderLockProBadge:
                               isLocalScope && !canUseFolderLock,
+                          showUploadToNasProBadge: isLocalScope &&
+                              !ref.watch(proEntitlementProvider).canUploadToNas,
+                          onUploadToNas: isLocalScope
+                              ? () => _uploadLocalFolderToNas(folder)
+                              : null,
                           onToggleHideFromGallery: isLocalScope
                               ? () {
                                   if (!canUseFolderLock && !isHidden) {
@@ -4510,6 +4672,98 @@ class _MediaListTileState extends ConsumerState<_MediaListTile> {
             else if (widget.item.isFavorite)
               const Icon(Icons.star_rounded, size: 18, color: Colors.amber),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// System-gallery-style vertical icon + label action button used inside the
+/// library batch selection toolbar so 3+ actions never ellipsize on phones.
+class _BatchBarAction extends StatelessWidget {
+  const _BatchBarAction({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.enabled,
+    required this.onTap,
+    this.color,
+    this.destructive = false,
+    this.showProBadge = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool enabled;
+  final VoidCallback onTap;
+  final Color? color;
+  final bool destructive;
+  final bool showProBadge;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final baseColor = color ?? scheme.primary;
+    final fg = enabled ? baseColor : scheme.onSurface.withValues(alpha: 0.34);
+    final bg = (destructive && enabled)
+        ? baseColor.withValues(alpha: 0.12)
+        : Colors.transparent;
+
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(icon, size: 22, color: fg),
+                  if (showProBadge)
+                    Positioned(
+                      right: -18,
+                      top: -6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.primary,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          'PRO',
+                          style: TextStyle(
+                            fontSize: 8,
+                            fontWeight: FontWeight.w800,
+                            color: scheme.onPrimary,
+                            height: 1.1,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: destructive ? FontWeight.w700 : FontWeight.w600,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
