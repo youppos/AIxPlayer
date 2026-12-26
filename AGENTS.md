@@ -6,7 +6,7 @@
 
 ## 1. 项目概览 (Project Overview)
 
-- **项目名称 / 品牌**：**AIxPlayer**（Dart 包名 `aix_player`，Android `applicationId` / iOS `Bundle Identifier` 为 `dev.aixplayer.app`，当前版本 `0.2.20+24`）—— 跨平台 Flutter 本地与局域网 NAS（SMB / WebDAV / 订阅）短视频刷片播放器（支持 Android、iOS/iPadOS、Desktop 及 Web 预览）。
+- **项目名称 / 品牌**：**AIxPlayer**（Dart 包名 `aix_player`，Android `applicationId` / iOS `Bundle Identifier` 为 `dev.aixplayer.app`，当前版本 `0.2.21+25`）—— 跨平台 Flutter 本地与局域网 NAS（SMB / WebDAV / 订阅）短视频刷片播放器（支持 Android、iOS/iPadOS、Desktop 及 Web 预览）。
 - **本地路径**：仓库根目录（`<repo_root>`）
 - **GitHub 远端**：`https://github.com/youppos/AIxPlayer.git`（主分支 `main`，自动发版 Tag `v*`）
 - **真机调试设备**：Android 真机（如 Android 16 / SDK 36，运行 `adb devices` 获取 `<device_id>`）
@@ -35,7 +35,7 @@
 - `lib/core/models/media_item.dart`：核心实体 `MediaItem`，包含播放次数、进度、完播率、收藏、不感兴趣、待清理、AI 简介、`tags`、`thumbnailPath` 与 `TagMatchMode`；提供 `deduplicateLocalMediaItems` 按物理 `uri` 去重重叠本地源（如 `mediastore://all` 与自定义 `DCIM` 源），保留元数据最完整的记录。
 - `lib/core/models/tag_category.dart`：「分类组 → 标签」两级体系模型（`TagCategory`、`TagTaxonomy`、`TagTaxonomyTemplate` 4 套内置模板）、`AiClassificationMode`（`strict` 严格限定 / `preferExisting` 优先已有 / `free` 自由生成）及批量输入解析 `parseBatchTagInput` / `parseBatchCategoryNames`。
 - `lib/core/models/source_config.dart`：本地目录、全机媒体库与 SMB 数据源配置模型（支持编辑已有配置且留空保留原密码）。
-- `lib/core/database/app_database.dart` / `app_database.g.dart`：Drift SQLite（`schemaVersion = 2`），通过 `database_factory.dart` 区分 Native 与 Web。
+- `lib/core/database/app_database.dart` / `app_database.g.dart`：Drift SQLite（`schemaVersion = 4`，`fileModifiedAt` 与 `updatedAt` 解耦，防止播放/收藏/封面刷新影响「最近更新」日期排序），通过 `database_factory.dart` 区分 Native 与 Web。
 - `lib/core/storage/media_stats_repository.dart` / `in_memory_media_stats_repository.dart`：提供增删改查、多标签筛选、冷门大文件查询（`findColdItems`）及全局标签整理（`getTagUsageCounts`、`renameTagGlobally`、`mergeTagsGlobally`、`deleteTagGlobally`）。
 - `lib/core/storage/duplicate_video_finder.dart` + `local_file_fingerprint.dart`（`_io.dart` / `_web.dart`）：分层检测**精确重复**（同大小 + 同名或本地头尾 64 KB 采样指纹）与**疑似同片**（标准化去分辨率/后缀片名一致），并推荐保留最佳副本。
 
