@@ -120,7 +120,7 @@ void main() {
   );
 
   testWidgets(
-    'landscape classic mode opens menu even when long-pressing side edges',
+    'landscape classic mode triggers hold-speed on side edges and menu in center',
     (WidgetTester tester) async {
       var menuOpenCount = 0;
       var holdSpeedStartCount = 0;
@@ -148,10 +148,17 @@ void main() {
         ),
       );
 
+      // Left 25% edge triggers hold-speed even in landscape mode.
       await tester.longPressAt(const Offset(30, 180));
       await tester.pump();
+      expect(holdSpeedStartCount, 1);
+      expect(menuOpenCount, 0);
+
+      // Let the 1s hold-speed overlay fade out, then long-press center for menu.
+      await tester.pump(const Duration(seconds: 2));
+      await tester.longPressAt(const Offset(320, 180));
+      await tester.pump();
       expect(menuOpenCount, 1);
-      expect(holdSpeedStartCount, 0);
     },
   );
 

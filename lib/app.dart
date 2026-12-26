@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/config/app_update_service.dart';
+import 'core/config/app_version_service.dart';
 import 'core/l10n/app_localizations.dart';
 import 'core/layout/responsive_layout.dart';
 import 'core/models/media_item.dart';
@@ -18,6 +20,7 @@ import 'features/feed/feed_controller.dart';
 import 'features/feed/feed_page.dart';
 import 'features/library/resource_hub_page.dart';
 import 'features/settings/settings_page.dart';
+import 'features/settings/widgets/app_update_dialog.dart';
 
 /// Root application widget with adaptive phone/tablet navigation,
 /// curated Apple-inspired / dark-cinema themes, 50-language support, and
@@ -71,6 +74,7 @@ class _AdaptiveShellState extends ConsumerState<_AdaptiveShell>
     with WidgetsBindingObserver {
   final Set<int> _visitedTabs = <int>{};
   StreamSubscription<String>? _localMediaWatchSub;
+  bool _autoUpdateCheckScheduled = false;
 
   static const _pages = <Widget>[
     FeedPage(),
@@ -100,8 +104,54 @@ class _AdaptiveShellState extends ConsumerState<_AdaptiveShell>
                 minInterval: Duration.zero,
               ),
         );
+        unawaited(_maybeRunSilentUpdateCheck());
       });
     }
+  }
+
+  Future<void> _maybeRunSilentUpdateCheck() async {
+    if (_autoUpdateCheckScheduled || !mounted) return;
+    _autoUpdateCheckScheduled = true;
+
+    final prefs = ref.read(appPreferencesProvider);
+    final now = DateTime.now();
+    if (!shouldRunAutoUpdateCheck(
+      lastCheckAtMs: prefs.lastUpdateCheckAtMs,
+      now: now,
+    )) {
+      return;
+    }
+
+    // Record attempt immediately so repeated cold starts within 24h stay quiet.
+    ref
+        .read(appPreferencesProvider.notifier)
+        .setLastUpdateCheckAtMs(now.millisecondsSinceEpoch);
+
+    final currentInfo = await loadAppVersionInfo();
+    final result = await checkForAppUpdate(currentInfo: currentInfo);
+    if (!mounted) return;
+    if (result.status != AppUpdateCheckStatus.updateAvailable ||
+        result.update == null) {
+      // Auto-check stays completely silent on timeout, error, or up-to-date.
+      return;
+    }
+
+    final update = result.update!;
+    final latestPrefs = ref.read(appPreferencesProvider);
+    if (latestPrefs.ignoredUpdateVersion == update.tagName) {
+      return;
+    }
+
+    await showAppUpdateAvailableDialog(
+      context: context,
+      info: update,
+      currentVersionDisplay: currentInfo.displayVersion,
+      onIgnoreVersion: () {
+        ref
+            .read(appPreferencesProvider.notifier)
+            .setIgnoredUpdateVersion(update.tagName);
+      },
+    );
   }
 
   @override

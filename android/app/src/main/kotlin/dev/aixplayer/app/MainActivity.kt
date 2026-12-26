@@ -232,6 +232,10 @@ class MainActivity : FlutterFragmentActivity() {
                         val opened = openAppDetailsSettings()
                         result.success(opened)
                     }
+                    "openExternalUrl" -> {
+                        val url = call.argument<String>("url")?.trim().orEmpty()
+                        result.success(openExternalUrl(url))
+                    }
                     "hasAllFilesAccess" -> {
                         result.success(hasAllFilesAccessPermission())
                     }
@@ -684,6 +688,21 @@ class MainActivity : FlutterFragmentActivity() {
         return try {
             val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                 data = Uri.fromParts("package", packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openExternalUrl(rawUrl: String): Boolean {
+        if (!rawUrl.startsWith("https://") && !rawUrl.startsWith("http://")) {
+            return false
+        }
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             startActivity(intent)

@@ -650,6 +650,8 @@ class AppPreferences {
     this.feedSelectedSourceIds = const [],
     this.feedSelectedFolderPrefixes = const [],
     this.feedIntroDismissed = false,
+    this.ignoredUpdateVersion = '',
+    this.lastUpdateCheckAtMs = 0,
     this.dailyDownloadDate = '',
     this.dailyDownloadCount = 0,
     this.iosDownloadSaveLocation = IosDownloadSaveLocation.ask,
@@ -759,6 +761,12 @@ class AppPreferences {
   /// Whether the user clicked "不再提示" on the first-visit Feed intro dialog.
   final bool feedIntroDismissed;
 
+  /// Tag/version string the user chose to ignore in the update prompt.
+  final String ignoredUpdateVersion;
+
+  /// Epoch milliseconds of the last background/manual update check attempt.
+  final int lastUpdateCheckAtMs;
+
   final String dailyDownloadDate;
   final int dailyDownloadCount;
   final IosDownloadSaveLocation iosDownloadSaveLocation;
@@ -853,6 +861,8 @@ class AppPreferences {
     List<String>? feedSelectedSourceIds,
     List<String>? feedSelectedFolderPrefixes,
     bool? feedIntroDismissed,
+    String? ignoredUpdateVersion,
+    int? lastUpdateCheckAtMs,
     String? dailyDownloadDate,
     int? dailyDownloadCount,
     IosDownloadSaveLocation? iosDownloadSaveLocation,
@@ -941,6 +951,8 @@ class AppPreferences {
       feedSelectedFolderPrefixes:
           feedSelectedFolderPrefixes ?? this.feedSelectedFolderPrefixes,
       feedIntroDismissed: feedIntroDismissed ?? this.feedIntroDismissed,
+      ignoredUpdateVersion: ignoredUpdateVersion ?? this.ignoredUpdateVersion,
+      lastUpdateCheckAtMs: lastUpdateCheckAtMs ?? this.lastUpdateCheckAtMs,
       dailyDownloadDate: dailyDownloadDate ?? this.dailyDownloadDate,
       dailyDownloadCount: dailyDownloadCount ?? this.dailyDownloadCount,
       iosDownloadSaveLocation:
@@ -1048,6 +1060,10 @@ Future<AppPreferences> loadPersistedAppPreferences(
         await vault.readAppPref('feed_selected_folder_prefixes');
     final savedFeedIntroDismissed =
         await vault.readAppPref('feed_intro_dismissed');
+    final savedIgnoredUpdateVersion =
+        await vault.readAppPref('ignored_update_version');
+    final savedLastUpdateCheckAtMs =
+        await vault.readAppPref('last_update_check_at_ms');
     final savedDailyDownloadDate =
         await vault.readAppPref('daily_download_date');
     final savedDailyDownloadCount =
@@ -1283,6 +1299,8 @@ Future<AppPreferences> loadPersistedAppPreferences(
       feedSelectedSourceIds: parseStringList(savedFeedSourceIds),
       feedSelectedFolderPrefixes: parseStringList(savedFeedFolders),
       feedIntroDismissed: savedFeedIntroDismissed == 'true',
+      ignoredUpdateVersion: savedIgnoredUpdateVersion ?? '',
+      lastUpdateCheckAtMs: int.tryParse(savedLastUpdateCheckAtMs ?? '') ?? 0,
       dailyDownloadDate: savedDailyDownloadDate ?? '',
       dailyDownloadCount: int.tryParse(savedDailyDownloadCount ?? '') ?? 0,
       verifiedProLicense: verifiedLicense,
@@ -1847,6 +1865,19 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
   void setFeedIntroDismissed(bool dismissed) {
     state = state.copyWith(feedIntroDismissed: dismissed);
     unawaited(_savePref('feed_intro_dismissed', dismissed.toString()));
+  }
+
+  /// Persists the release tag ignored by the user during update prompts.
+  void setIgnoredUpdateVersion(String versionTag) {
+    final cleaned = versionTag.trim();
+    state = state.copyWith(ignoredUpdateVersion: cleaned);
+    unawaited(_savePref('ignored_update_version', cleaned));
+  }
+
+  /// Persists the epoch milliseconds of the most recent update check attempt.
+  void setLastUpdateCheckAtMs(int epochMs) {
+    state = state.copyWith(lastUpdateCheckAtMs: epochMs);
+    unawaited(_savePref('last_update_check_at_ms', epochMs.toString()));
   }
 
   void setFeedSourceMode(FeedSourceMode mode) {

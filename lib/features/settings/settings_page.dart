@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/ai/local_llm_client.dart';
 import '../../core/cache/network_cache_policy.dart';
+import '../../core/config/app_update_service.dart';
 import '../../core/config/app_version_service.dart';
 import '../../core/config/pro_features.dart';
 import '../../core/l10n/app_localizations.dart';
@@ -22,6 +23,7 @@ import 'network_cache_settings_page.dart';
 import 'network_feed_settings_page.dart';
 import 'playback_display_settings_page.dart';
 import 'viewing_stats_page.dart';
+import 'widgets/app_update_dialog.dart';
 
 /// Playback preferences, Apple-inspired themes, 100-language picker,
 /// privacy/anti-peek lock, thumbnail cache controls, and local-LLM BYOK settings.
@@ -42,6 +44,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   int _networkCacheBytes = 0;
   List<SourceConfig> _knownSources = const [];
   bool _testingLlm = false;
+  bool _checkingUpdate = false;
   String? _llmStatus;
 
   @override
@@ -151,6 +154,47 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       _testingLlm = false;
       _llmStatus = ok ? '✅ $msg' : '❌ $msg';
     });
+  }
+
+  Future<void> _handleManualUpdateCheck() async {
+    if (_checkingUpdate) return;
+    setState(() => _checkingUpdate = true);
+
+    final currentInfo = await ref.read(appVersionInfoProvider.future);
+    final result = await checkForAppUpdate(currentInfo: currentInfo);
+
+    if (!mounted) return;
+    setState(() => _checkingUpdate = false);
+
+    ref
+        .read(appPreferencesProvider.notifier)
+        .setLastUpdateCheckAtMs(DateTime.now().millisecondsSinceEpoch);
+
+    switch (result.status) {
+      case AppUpdateCheckStatus.updateAvailable:
+        final update = result.update!;
+        await showAppUpdateAvailableDialog(
+          context: context,
+          info: update,
+          currentVersionDisplay: currentInfo.displayVersion,
+          onIgnoreVersion: () {
+            ref
+                .read(appPreferencesProvider.notifier)
+                .setIgnoredUpdateVersion(update.tagName);
+          },
+        );
+      case AppUpdateCheckStatus.upToDate:
+        showQuickFeedbackSnackBar(
+          ScaffoldMessenger.of(context),
+          message: '已是最新版本（${currentInfo.displayVersion}）',
+        );
+      case AppUpdateCheckStatus.failed:
+        await showAppUpdateFailedDialog(
+          context: context,
+          message: result.errorMessage ?? '网络异常，请稍后重试',
+          onRetry: _handleManualUpdateCheck,
+        );
+    }
   }
 
   Future<void> _openLanguagePicker(
@@ -1409,6 +1453,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           },
                   );
                 },
+              ),
+              const Divider(indent: 56),
+              ListTile(
+                key: const Key('settings_check_update_tile'),
+                leading: const Icon(Icons.system_update_rounded),
+                title: const Text('检查更新'),
+                subtitle: Text(
+                  _checkingUpdate ? '正在检查最新版本…' : '自动后台检查失败静默，仅手动检查提示',
+                  style: TextStyle(fontSize: 12, color: tokens.mutedText),
+                ),
+                trailing: _checkingUpdate
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.chevron_right_rounded),
+                onTap: _checkingUpdate ? null : _handleManualUpdateCheck,
               ),
             ],
           ),
