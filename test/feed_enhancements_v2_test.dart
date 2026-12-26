@@ -286,7 +286,7 @@ void main() {
   );
 
   testWidgets(
-    'Req #2, #3, #5, #7: portrait hides return button, scrubber is widened/thickened, landscape uses icon-only exit and locks vertical swipe',
+    'Req #2, #3, #5, #7: portrait hides return button, scrubber is widened/thickened, landscape uses icon-only exit and allows vertical swipe',
     (WidgetTester tester) async {
       tester.view.physicalSize = const Size(400, 800);
       tester.view.devicePixelRatio = 1.0;
@@ -359,10 +359,15 @@ void main() {
       expect(find.byKey(const Key('feed_screen_lock_button')), findsNothing);
       expect(find.text('退出全屏'), findsNothing);
 
-      // Req #3: PageView uses NeverScrollableScrollPhysics in landscape
+      // Landscape allows vertical swipe switching when unlocked and not zoomed.
       final pageView = tester.widget<PageView>(find.byType(PageView));
-      expect(pageView.physics, isA<NeverScrollableScrollPhysics>());
-      await tester.drag(find.byType(PageView), const Offset(0, -400));
+      expect(pageView.physics, isNull);
+      await tester.drag(find.byType(PageView), const Offset(0, -600));
+      await tester.pumpAndSettle();
+      expect(container.read(feedControllerProvider).currentIndex, 1);
+
+      // Swipe back to index 0, then tap to pause -> back & lock buttons appear.
+      await tester.drag(find.byType(PageView), const Offset(0, 600));
       await tester.pumpAndSettle();
       expect(container.read(feedControllerProvider).currentIndex, 0);
 
@@ -819,6 +824,66 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       expect(handle.isPlaying, isTrue);
       expect(find.byKey(const Key('center_play_button')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Landscape classicSwipe long-press uses 1/4 left, 2/4 center, 1/4 right zones like portrait',
+    (WidgetTester tester) async {
+      var menuCount = 0;
+      var holdStartCount = 0;
+      var deleteTriggeredCount = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 800,
+              height: 400,
+              child: SwipeGestureOverlay(
+                isPlaying: true,
+                isLandscape: true,
+                gesturePreset: GesturePreset.classicSwipe,
+                leftEdgeAction: EdgeLongPressAction.deleteSlide,
+                rightEdgeAction: EdgeLongPressAction.variableSpeed,
+                currentPosition: const Duration(seconds: 5),
+                totalDuration: const Duration(seconds: 60),
+                onTogglePlayPause: () {},
+                onDoubleTapFavorite: () {},
+                onSeek: (_) {},
+                onLongPressMenu: () => menuCount++,
+                onHoldSpeedStart: () => holdStartCount++,
+                onDeleteCurrentVideo: () => deleteTriggeredCount++,
+                child: const ColoredBox(color: Colors.black),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Left 1/4 (x = 180 <= 200) -> leftEdgeAction (deleteSlide), NOT menu
+      final leftGesture = await tester.startGesture(const Offset(180, 200));
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      expect(menuCount, 0);
+      expect(find.byKey(const Key('hold_delete_zone')), findsOneWidget);
+      await leftGesture.up();
+      await tester.pump();
+      expect(deleteTriggeredCount, 0);
+
+      // Center 2/4 (x = 220 > 200) -> playback menu
+      final centerLeftGesture = await tester.startGesture(const Offset(220, 200));
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      await centerLeftGesture.up();
+      await tester.pump();
+      expect(menuCount, 1);
+
+      // Right 1/4 (x = 620 >= 600) -> rightEdgeAction (variableSpeed), NOT menu
+      final rightGesture = await tester.startGesture(const Offset(620, 200));
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      expect(menuCount, 1);
+      expect(holdStartCount, 1);
+      await rightGesture.up();
+      await tester.pump(const Duration(milliseconds: 1200));
     },
   );
 }

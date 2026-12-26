@@ -1357,7 +1357,7 @@ class _StandaloneVideoPlayerPageState
               controller: _pageController,
               scrollDirection: Axis.vertical,
               allowImplicitScrolling: true,
-              physics: (_isScreenLocked || _isLandscape || _isMultiTouchZooming)
+              physics: (_isScreenLocked || _isMultiTouchZooming)
                   ? const NeverScrollableScrollPhysics()
                   : null,
               itemCount: _items.length,

@@ -85,6 +85,9 @@ class NfsMediaSource
   final List<String> lastScanErrors = <String>[];
 
   @override
+  final Set<String> lastSkippedDirPrefixes = <String>{};
+
+  @override
   bool lastScanReachedLimit = false;
 
   NfsV3Client? _client;
@@ -222,6 +225,7 @@ class NfsMediaSource
         previewFolderNames == null || effectivePreviewFolders.isNotEmpty;
     final sidecarIndex = RemoteThumbnailIndex();
     lastScanErrors.clear();
+    lastSkippedDirPrefixes.clear();
     lastScanReachedLimit = false;
     _fileCache.clear();
 
@@ -316,6 +320,7 @@ class NfsMediaSource
           throw lastErr ?? StateError('NFS 根目录扫描失败');
         }
         lastScanErrors.add('NFS 跳过子目录 /${task.prefix}: $lastErr');
+        lastSkippedDirPrefixes.add(task.prefix);
         emitProgress(task.prefix);
         continue;
       }
@@ -465,10 +470,12 @@ class NfsMediaSource
 
   @override
   Future<Uri> resolvePlayableUri(MediaItem item) async {
+    final key = item.isTrashed ? item.uri : item.relativePath;
+    _fileCache.remove(key);
     await proxy.start();
     return proxy.buildStreamUri(
       sourceId: id,
-      relativePath: item.isTrashed ? item.uri : item.relativePath,
+      relativePath: key,
     );
   }
 
@@ -486,11 +493,21 @@ class NfsMediaSource
       fh = cached.fh;
       size = cached.size;
     } else {
-      final resolved = await mounted.client.resolvePath(mounted.exportFh, exportRel);
-      fh = resolved.fileHandle;
-      final attr = resolved.attr ?? await mounted.client.getAttr(fh);
-      if (!attr.isFile) return null;
-      size = attr.size;
+      try {
+        final resolved =
+            await mounted.client.resolvePath(mounted.exportFh, exportRel);
+        fh = resolved.fileHandle;
+        final attr = resolved.attr ?? await mounted.client.getAttr(fh);
+        if (!attr.isFile) return null;
+        size = attr.size;
+      } on NfsException catch (e) {
+        if (e.statusCode == NfsRpcConstants.nfsErrNoEnt ||
+            e.statusCode == NfsRpcConstants.nfsErrStale) {
+          _fileCache.remove(relativeOrUri);
+          return null;
+        }
+        rethrow;
+      }
     }
     return _NfsRandomAccessByteSource(
       client: mounted.client,

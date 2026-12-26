@@ -697,6 +697,55 @@ class FeedController extends Notifier<FeedState> {
     return removedIds.length;
   }
 
+  /// Removes DB records, cached thumbnails, and active feed entries for
+  /// non-trashed items of a full-tree remote [sourceId] (SMB / NFS / WebDAV)
+  /// that were absent from a completed scan.
+  ///
+  /// Items under any prefix in [skippedDirPrefixes] are preserved so a
+  /// transient error on one subdirectory never deletes its indexed videos.
+  Future<int> pruneMissingRemoteItems({
+    required String sourceId,
+    required MediaSourceType sourceType,
+    required Set<String> discoveredIds,
+    Set<String> skippedDirPrefixes = const {},
+  }) async {
+    if (sourceType != MediaSourceType.smb &&
+        sourceType != MediaSourceType.nfs &&
+        sourceType != MediaSourceType.webdav) {
+      return 0;
+    }
+    final repo = ref.read(mediaStatsRepositoryProvider);
+    final existing = await repo.queryLibrary(
+      sourceId: sourceId,
+      sourceType: sourceType,
+      trashedOnly: false,
+      excludeDisliked: false,
+    );
+    final normalizedSkipped = skippedDirPrefixes
+        .map((p) => p.replaceAll('\\', '/').replaceAll(RegExp(r'^/+|/+$'), ''))
+        .toSet();
+    // An empty prefix indicates the root or an unknown subtree failed.
+    if (normalizedSkipped.contains('')) return 0;
+
+    final staleIds = <String>{};
+    for (final item in existing) {
+      if (discoveredIds.contains(item.id)) continue;
+      final rel = item.relativePath
+          .replaceAll('\\', '/')
+          .replaceAll(RegExp(r'^/+|/+$'), '');
+      final underSkippedDir = normalizedSkipped.any(
+        (prefix) => rel == prefix || rel.startsWith('$prefix/'),
+      );
+      if (underSkippedDir) continue;
+      staleIds.add(item.id);
+    }
+    if (staleIds.isNotEmpty) {
+      await _removeVerifiedRows(staleIds, removeFromFeedState: true);
+      ref.read(localLibraryRevisionProvider.notifier).bump();
+    }
+    return staleIds.length;
+  }
+
   /// Removes an item from the active feed list (after trashing or deleting).
   void removeFromFeed(String itemId) {
     _removeMatching((item) => item.id == itemId);

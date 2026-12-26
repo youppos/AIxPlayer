@@ -926,7 +926,7 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final height = constraints.maxHeight;
-        final sideZoneWidth = math.min(width * 0.20, 120.0);
+        final sideZoneWidth = width * 0.25;
         return Listener(
           behavior: HitTestBehavior.translucent,
           onPointerDown: _onRawPointerDown,
@@ -958,8 +958,8 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
                 _beginHoldSpeed(onLeftSide: onLeft);
                 return;
               }
-              final inSideZone = !widget.isLandscape &&
-                  (x <= sideZoneWidth || x >= width - sideZoneWidth);
+              final inSideZone =
+                  x <= sideZoneWidth || x >= width - sideZoneWidth;
               if (inSideZone &&
                   (widget.onHoldSpeedStart != null ||
                       widget.onHoldSpeedChange != null ||

@@ -960,12 +960,28 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           },
         );
         await repo.upsertDiscoveredItems(discovered);
+        final wasCancelled = _cancelNetworkScan || !mounted;
+        var removedCount = 0;
+        if (!wasCancelled && !source.lastScanReachedLimit) {
+          removedCount = await ref
+              .read(feedControllerProvider.notifier)
+              .pruneMissingRemoteItems(
+                sourceId: config.id,
+                sourceType: config.type,
+                discoveredIds: {for (final item in discovered) item.id},
+                skippedDirPrefixes: source.lastSkippedDirPrefixes,
+              );
+        }
         await ref.read(feedControllerProvider.notifier).reloadFromRepository();
         final skipped = source.lastScanErrors.length;
         final cancelledNote = _cancelNetworkScan ? '（已手动停止，保留已扫描内容）' : '';
+        final limitNote = source.lastScanReachedLimit
+            ? '（已达单次扫描上限，建议指定子目录精准扫描）'
+            : '';
         final skipNote = skipped > 0 ? '，跳过 $skipped 个异常目录' : '';
+        final removedNote = removedCount > 0 ? '，已清理 $removedCount 个失效记录' : '';
         _showSnack(
-          '扫描完成：在「${config.name}」发现 ${discovered.length} 个视频$skipNote$cancelledNote',
+          '扫描完成：在「${config.name}」发现 ${discovered.length} 个视频$removedNote$skipNote$limitNote$cancelledNote',
         );
         return;
       }
@@ -986,6 +1002,18 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           },
         );
         await repo.upsertDiscoveredItems(discovered);
+        final wasCancelled = _cancelNetworkScan || !mounted;
+        var removedCount = 0;
+        if (!wasCancelled && !progressive.lastScanReachedLimit) {
+          removedCount = await ref
+              .read(feedControllerProvider.notifier)
+              .pruneMissingRemoteItems(
+                sourceId: config.id,
+                sourceType: config.type,
+                discoveredIds: {for (final item in discovered) item.id},
+                skippedDirPrefixes: progressive.lastSkippedDirPrefixes,
+              );
+        }
         await ref.read(feedControllerProvider.notifier).reloadFromRepository();
         final skipped = progressive.lastScanErrors.length;
         final cancelledNote = _cancelNetworkScan ? '（已手动停止，保留已扫描内容）' : '';
@@ -993,8 +1021,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             ? '（已达单次扫描上限，建议指定子目录精准扫描）'
             : '';
         final skipNote = skipped > 0 ? '，跳过 $skipped 个异常目录' : '';
+        final removedNote = removedCount > 0 ? '，已清理 $removedCount 个失效记录' : '';
         _showSnack(
-          '扫描完成：在「${config.name}」发现 ${discovered.length} 个视频$skipNote$limitNote$cancelledNote',
+          '扫描完成：在「${config.name}」发现 ${discovered.length} 个视频$removedNote$skipNote$limitNote$cancelledNote',
         );
         return;
       }
@@ -1289,6 +1318,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       return;
     }
     var totalDiscovered = 0;
+    var totalRemoved = 0;
+    var failedSources = 0;
+    final feedCtrl = ref.read(feedControllerProvider.notifier);
+    final repo = ref.read(mediaStatsRepositoryProvider);
     final prefs = ref.read(appPreferencesProvider);
     final previewFolders = prefs.preferRemoteSidecarThumbnails
         ? parseRemoteThumbnailFolderNames(prefs.remoteThumbnailFolderNames)
@@ -1298,26 +1331,49 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         final source =
             await ref.read(mediaSourceRegistryProvider).getOrCreate(config);
         final List<MediaItem> discovered;
+        var canPrune = false;
+        var skippedPrefixes = const <String>{};
         if (source is WebDavMediaSource) {
           discovered = await source.scanMediaWithProgress(
             previewFolderNames: previewFolders,
           );
+          canPrune = !source.lastScanReachedLimit;
+          skippedPrefixes = source.lastSkippedDirPrefixes;
         } else if (source is ProgressiveScanMediaSource) {
-          discovered = await (source as ProgressiveScanMediaSource)
-              .scanMediaWithProgress(previewFolderNames: previewFolders);
+          final progressive = source as ProgressiveScanMediaSource;
+          discovered = await progressive.scanMediaWithProgress(
+            previewFolderNames: previewFolders,
+          );
+          canPrune = !progressive.lastScanReachedLimit;
+          skippedPrefixes = progressive.lastSkippedDirPrefixes;
         } else {
           discovered = await source.scanMedia();
         }
         totalDiscovered += discovered.length;
-        await ref
-            .read(mediaStatsRepositoryProvider)
-            .upsertDiscoveredItems(discovered);
-      } catch (_) {}
+        await repo.upsertDiscoveredItems(discovered);
+        if (canPrune) {
+          totalRemoved += await feedCtrl.pruneMissingRemoteItems(
+            sourceId: config.id,
+            sourceType: config.type,
+            discoveredIds: {for (final item in discovered) item.id},
+            skippedDirPrefixes: skippedPrefixes,
+          );
+        }
+      } catch (e) {
+        failedSources++;
+        debugPrint('[Library] network refresh failed for ${config.name}: $e');
+      }
     }
-    await ref.read(feedControllerProvider.notifier).reloadFromRepository();
+    await feedCtrl.reloadFromRepository();
     await _loadData(silent: true);
     if (mounted) {
-      _showSnack('网络库已刷新（共 $totalDiscovered 个视频）');
+      if (failedSources == targets.length) {
+        _showSnack('网络库刷新失败，请检查网络连接后重试');
+      } else {
+        final removedNote = totalRemoved > 0 ? '，已清理 $totalRemoved 个失效记录' : '';
+        final failNote = failedSources > 0 ? '，$failedSources 个源刷新失败' : '';
+        _showSnack('网络库已刷新（共 $totalDiscovered 个视频$removedNote$failNote）');
+      }
     }
   }
 

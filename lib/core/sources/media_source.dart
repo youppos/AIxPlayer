@@ -113,6 +113,11 @@ abstract interface class ProgressiveScanMediaSource {
   /// Non-fatal subdirectory errors recorded during the most recent scan.
   List<String> get lastScanErrors;
 
+  /// Normalized relative directory prefixes (no leading/trailing `/`) that
+  /// failed during the most recent scan and must be excluded from stale-record
+  /// pruning. An empty string means an unknown/root subtree failed.
+  Set<String> get lastSkippedDirPrefixes;
+
   /// Whether the most recent scan stopped early because of safety caps.
   bool get lastScanReachedLimit;
 

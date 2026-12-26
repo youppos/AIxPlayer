@@ -265,14 +265,17 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   void _syncSystemUiMode() {
     if (_disposing || !mounted) return;
     if (ref.read(navigationTabProvider) != 0) return;
-    final hideStatusBar =
-        ref.read(appPreferencesProvider).immersivePlaybackHideStatusBar;
+    final prefs = ref.read(appPreferencesProvider);
+    final bottomBarShown = !_clearScreenMode &&
+        !_isLandscape &&
+        !_isHoldSpeeding &&
+        (!prefs.autoHideFeedBottomBar || _feedBottomBarRevealed);
     unawaited(
       applyPlaybackSystemUiMode(
         immersive: _isLandscape ||
             _clearScreenMode ||
             _isHoldSpeeding ||
-            hideStatusBar,
+            (prefs.immersivePlaybackHideStatusBar && !bottomBarShown),
       ),
     );
   }
@@ -301,6 +304,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     if (_feedBottomBarRevealed == revealed) return;
     setState(() => _feedBottomBarRevealed = revealed);
     _syncImmersiveProvider();
+    _syncSystemUiMode();
   }
 
   void _cancelAutoClearTimer() {
@@ -1421,7 +1425,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
               controller: _pageController,
               scrollDirection: Axis.vertical,
               allowImplicitScrolling: true,
-              physics: (_isScreenLocked || _isLandscape || _isMultiTouchZooming)
+              physics: (_isScreenLocked || _isMultiTouchZooming)
                   ? const NeverScrollableScrollPhysics()
                   : null,
               itemCount: feedState.items.length,

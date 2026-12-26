@@ -97,7 +97,10 @@ class GestureSettingsPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 20),
-          _SectionLabel(label: '竖屏长按侧边功能（经典模式）', color: tokens.mutedText),
+          _SectionLabel(
+            label: '长按侧边功能（经典模式 · 左 1/4 / 右 1/4）',
+            color: tokens.mutedText,
+          ),
           Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(14),

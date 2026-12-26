@@ -118,8 +118,11 @@ class _AdaptiveShellState extends ConsumerState<_AdaptiveShell>
     final browserFullscreen = ref.read(immersiveBrowserProvider);
     if (selected == 1 || selected == 3 || (selected == 2 && !browserFullscreen)) {
       unawaited(applyPlaybackSystemUiMode(immersive: false));
-    } else if (selected == 0 && hideStatusBar) {
-      unawaited(applyPlaybackSystemUiMode(immersive: true));
+    } else if (selected == 0) {
+      final isImmersiveFeed = ref.read(immersiveFeedProvider);
+      unawaited(
+        applyPlaybackSystemUiMode(immersive: hideStatusBar && isImmersiveFeed),
+      );
     }
   }
 

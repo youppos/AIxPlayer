@@ -91,6 +91,9 @@ class SmbMediaSource
   final List<String> lastScanErrors = <String>[];
 
   @override
+  final Set<String> lastSkippedDirPrefixes = <String>{};
+
+  @override
   bool lastScanReachedLimit = false;
 
   SmbConnect? _connection;
@@ -402,6 +405,7 @@ class SmbMediaSource
         previewFolderNames == null || effectivePreviewFolders.isNotEmpty;
     final sidecarIndex = RemoteThumbnailIndex();
     lastScanErrors.clear();
+    lastSkippedDirPrefixes.clear();
     lastScanReachedLimit = false;
     _fileCache.clear();
 
@@ -444,6 +448,7 @@ class SmbMediaSource
               final err = StateError('共享目录不存在或无访问权限：$sharePath');
               firstRootError ??= err;
               lastScanErrors.add('SMB 跳过不可访问共享 $sharePath');
+              lastSkippedDirPrefixes.add(share);
               continue;
             }
             if (visited.add(shareFolder.path)) {
@@ -454,6 +459,7 @@ class SmbMediaSource
             lastScanErrors.add(
               'SMB 跳过不可访问共享 $sharePath: ${extractSmbErrorMessage(e)}',
             );
+            lastSkippedDirPrefixes.add(share);
           }
         }
         if (queue.isEmpty) {
@@ -569,6 +575,7 @@ class SmbMediaSource
         }
         final errMsg = extractSmbErrorMessage(lastErr ?? 'unknown');
         lastScanErrors.add('SMB 跳过子目录 /${task.prefix}: $errMsg');
+        lastSkippedDirPrefixes.add(task.prefix);
         emitProgress(task.prefix);
         continue;
       }
@@ -720,12 +727,30 @@ class SmbMediaSource
     }
   }
 
+  bool _isNotFoundError(Object error) {
+    final lower = extractSmbErrorMessage(error).toLowerCase();
+    return lower.contains('0xc0000034') ||
+        lower.contains('0xc000003a') ||
+        lower.contains('0xc000000f') ||
+        lower.contains('object_name_not_found') ||
+        lower.contains('object_path_not_found') ||
+        lower.contains('no_such_file') ||
+        lower.contains('cannot find the file') ||
+        lower.contains('cannot find the path');
+  }
+
   @override
   Future<Uri> resolvePlayableUri(MediaItem item) async {
+    final relOrUri = item.isTrashed ? item.uri : item.relativePath;
+    final smbPath =
+        relOrUri.startsWith('/') ? relOrUri : _fullSmbPath(relOrUri);
+    // Drop any cached metadata for this file once on open so deleted NAS files
+    // return a clean HTTP 404 before streaming headers are sent.
+    _fileCache.remove(smbPath);
     await proxy.start();
     return proxy.buildStreamUri(
       sourceId: id,
-      relativePath: item.isTrashed ? item.uri : item.relativePath,
+      relativePath: relOrUri,
     );
   }
 
@@ -743,10 +768,22 @@ class SmbMediaSource
           ? relativeOrFullPath
           : _fullSmbPath(relativeOrFullPath);
       final cached = _fileCache[smbPath];
-      final smbFile = (cached != null && cached.isExists && cached.isFile())
-          ? cached
-          : await conn.file(smbPath);
-      if (!smbFile.isExists || !smbFile.isFile()) return null;
+      final SmbFile smbFile;
+      try {
+        smbFile = (cached != null && cached.isExists && cached.isFile())
+            ? cached
+            : await conn.file(smbPath);
+      } catch (e) {
+        if (_isNotFoundError(e)) {
+          _fileCache.remove(smbPath);
+          return null;
+        }
+        rethrow;
+      }
+      if (!smbFile.isExists || !smbFile.isFile()) {
+        _fileCache.remove(smbPath);
+        return null;
+      }
       _fileCache[smbPath] = smbFile;
       return _SmbRandomAccessByteSource(
         primaryConn: conn,
@@ -755,6 +792,7 @@ class SmbMediaSource
         contentType: SmbStreamProxy.mimeTypeForPath(smbFile.name),
         blockCache: useCache ? _blockCache : null,
         onNetworkBytes: onNetworkBytes,
+        onNotFound: (path) => _fileCache.remove(path),
         onConnectionError: (failedConn, error) {
           if (!_isStaleSessionError(error)) return;
           if (identical(_connection, failedConn)) {
@@ -904,6 +942,7 @@ class _SmbRandomAccessByteSource implements RandomAccessByteSource {
     required this.contentType,
     required this.blockCache,
     this.onNetworkBytes,
+    this.onNotFound,
     this.onConnectionError,
   });
 
@@ -912,6 +951,7 @@ class _SmbRandomAccessByteSource implements RandomAccessByteSource {
   final SmbFile file;
   final _SmbBlockCache? blockCache;
   final void Function(int bytes)? onNetworkBytes;
+  final void Function(String smbPath)? onNotFound;
   final void Function(SmbConnect conn, Object error)? onConnectionError;
 
   @override
@@ -974,7 +1014,14 @@ class _SmbRandomAccessByteSource implements RandomAccessByteSource {
           attrs: SmbConstants.ATTR_NORMAL,
         );
         if (createResp.status != NtStatus.NT_STATUS_OK) {
-          throw SmbException(SmbException.getMessageByCode(createResp.status));
+          final err =
+              SmbException(SmbException.getMessageByCode(createResp.status));
+          if (createResp.status == NtStatus.NT_STATUS_OBJECT_NAME_NOT_FOUND ||
+              createResp.status == NtStatus.NT_STATUS_OBJECT_PATH_NOT_FOUND ||
+              createResp.status == NtStatus.NT_STATUS_NO_SUCH_FILE) {
+            onNotFound?.call(file.path);
+          }
+          throw err;
         }
         return (conn: conn, tree: tree, fileId: createResp.fileId);
       } catch (e) {

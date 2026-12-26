@@ -59,6 +59,13 @@ class WebDavMediaSource
   /// [scanMedia] call (e.g. HTTP 403/404 or timeout on a nested folder).
   final List<String> lastScanErrors = <String>[];
 
+  /// Normalized relative directory prefixes that failed during the most recent
+  /// scan and must be preserved during stale-record pruning.
+  final Set<String> lastSkippedDirPrefixes = <String>{};
+
+  /// Whether the most recent scan stopped early because of [maxItems].
+  bool lastScanReachedLimit = false;
+
   @override
   String get id => config.id;
 
@@ -143,6 +150,8 @@ class WebDavMediaSource
         previewFolderNames == null || effectivePreviewFolders.isNotEmpty;
     final sidecarIndex = RemoteThumbnailIndex();
     lastScanErrors.clear();
+    lastSkippedDirPrefixes.clear();
+    lastScanReachedLimit = false;
     final root = _buildRootUri();
     final results = <MediaItem>[];
     final pendingBatch = <MediaItem>[];
@@ -242,6 +251,7 @@ class WebDavMediaSource
         }
         final msg = 'WebDAV 跳过子目录 ${dirUri.path}: $lastErr';
         lastScanErrors.add(msg);
+        lastSkippedDirPrefixes.add(_relativePathFrom(root.path, dirUri.path));
         debugPrint(msg);
         return;
       }
@@ -262,13 +272,18 @@ class WebDavMediaSource
         }
         final msg = 'WebDAV 解析子目录 XML 失败 ${dirUri.path}: $e';
         lastScanErrors.add(msg);
+        lastSkippedDirPrefixes.add(_relativePathFrom(root.path, dirUri.path));
         debugPrint(msg);
         return;
       }
 
       scannedDirs++;
       for (final entry in entries) {
-        if (results.length >= maxItems || isCancelled?.call() == true) break;
+        if (results.length >= maxItems) {
+          lastScanReachedLimit = true;
+          break;
+        }
+        if (isCancelled?.call() == true) break;
         final entryPath = entry.uri.path;
         if (_normalizeDirPath(entryPath) == _normalizeDirPath(dirUri.path)) {
           continue;
@@ -333,7 +348,11 @@ class WebDavMediaSource
 
     final running = <Future<void>>{};
     while (true) {
-      if (isCancelled?.call() == true || results.length >= maxItems || rootError != null) {
+      if (results.length >= maxItems) {
+        lastScanReachedLimit = true;
+        break;
+      }
+      if (isCancelled?.call() == true || rootError != null) {
         break;
       }
       while (queue.isNotEmpty &&
