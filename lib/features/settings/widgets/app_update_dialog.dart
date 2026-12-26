@@ -1,10 +1,50 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/config/app_update_downloader.dart';
 import '../../../core/config/app_update_service.dart';
 import '../../../core/l10n/app_localizations.dart';
+import '../../../core/providers/app_providers.dart';
 import '../../../core/ui/quick_snackbar.dart';
+
+/// Opens [url] inside the built-in Browser tab (tab 2) when [ref] is provided,
+/// falling back to the system browser or clipboard copy otherwise.
+Future<void> openUpdatePageInBrowser(
+  BuildContext context,
+  String url, {
+  WidgetRef? ref,
+}) async {
+  if (ref != null) {
+    ref.read(pendingBrowserUrlProvider.notifier).open(url);
+    ref.read(navigationTabProvider.notifier).selectTab(2);
+    return;
+  }
+  await launchUpdateUrlOrCopy(context, url);
+}
+
+/// Opens the in-app APK download + install progress dialog for a direct [url]
+/// (e.g. intercepted from the built-in browser when downloading from PGYER).
+Future<void> showAppUpdateUrlDownloadDialog({
+  required BuildContext context,
+  required String url,
+  required String tagName,
+  int? sizeBytes,
+}) async {
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _AppUpdateDownloadDialog(
+      info: AppUpdateInfo(
+        tagName: tagName,
+        releaseNotes: '',
+        htmlUrl: kPgyerDownloadPageUrl,
+        apkUrl: url,
+        apkSizeBytes: sizeBytes,
+      ),
+    ),
+  );
+}
 
 /// Opens [url] in the system browser, or copies it to clipboard if the platform
 /// cannot launch external browsers directly.
@@ -25,6 +65,7 @@ Future<void> showAppUpdateAvailableDialog({
   required AppUpdateInfo info,
   required String currentVersionDisplay,
   required VoidCallback onIgnoreVersion,
+  WidgetRef? ref,
 }) async {
   final notes = info.releaseNotes.trim();
   final sizeSuffix = info.formattedSize.isNotEmpty
@@ -74,7 +115,7 @@ Future<void> showAppUpdateAvailableDialog({
             onPressed: () => Navigator.of(dialogCtx).pop(),
             child: Text(l10n.s.setUpdateLaterBtn),
           ),
-          FilledButton(
+          TextButton(
             onPressed: () {
               Navigator.of(dialogCtx).pop();
               if (canDirectInstall) {
@@ -87,7 +128,14 @@ Future<void> showAppUpdateAvailableDialog({
                 launchUpdateUrlOrCopy(context, info.preferredDownloadUrl);
               }
             },
-            child: Text(l10n.s.setUpdateNowBtn),
+            child: Text(l10n.s.setUpdateGithubDlBtn),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.of(dialogCtx).pop();
+              openUpdatePageInBrowser(context, kPgyerDownloadPageUrl, ref: ref);
+            },
+            child: Text(l10n.s.setUpdateMirrorDlBtn),
           ),
         ],
       );
@@ -100,6 +148,7 @@ Future<void> showAppUpdateFailedDialog({
   required BuildContext context,
   required String message,
   required VoidCallback onRetry,
+  WidgetRef? ref,
 }) async {
   await showDialog<void>(
     context: context,
@@ -120,10 +169,10 @@ Future<void> showAppUpdateFailedDialog({
             },
             child: Text(l10n.s.setUpdateGithubDlBtn),
           ),
-          TextButton(
+          FilledButton.tonal(
             onPressed: () {
               Navigator.of(dialogCtx).pop();
-              launchUpdateUrlOrCopy(context, kPgyerDownloadPageUrl);
+              openUpdatePageInBrowser(context, kPgyerDownloadPageUrl, ref: ref);
             },
             child: Text(l10n.s.setUpdateMirrorDlBtn),
           ),

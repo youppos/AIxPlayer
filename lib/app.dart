@@ -146,6 +146,7 @@ class _AdaptiveShellState extends ConsumerState<_AdaptiveShell>
       context: context,
       info: update,
       currentVersionDisplay: currentInfo.displayVersion,
+      ref: ref,
       onIgnoreVersion: () {
         ref
             .read(appPreferencesProvider.notifier)

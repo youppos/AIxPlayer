@@ -14,6 +14,7 @@ import '../../core/browser/browser_storage.dart';
 import '../../core/browser/userscript_manager.dart';
 import '../../core/browser/video_sniffer.dart';
 import '../../core/cache/network_cache_policy.dart';
+import '../../core/config/app_update_downloader.dart';
 import '../../core/config/pro_features.dart';
 import '../../core/l10n/app_localizations.dart';
 import '../../core/models/media_item.dart';
@@ -23,6 +24,7 @@ import '../../core/sources/media_source.dart';
 import '../../core/ui/ios_download_destination_dialog.dart';
 import '../../core/ui/quick_snackbar.dart';
 import '../../core/ui/system_ui_helper.dart';
+import '../settings/widgets/app_update_dialog.dart';
 import '../feed/standalone_player_page.dart';
 import '../library/cache_tasks_page.dart';
 import '../settings/pro_purchase_page.dart';
@@ -1672,6 +1674,26 @@ try {
     final l10n = AppLocalizations.of(context);
     final colorScheme = Theme.of(context).colorScheme;
     final isBrowserTabActive = ref.watch(navigationTabProvider) == 2;
+    ref.listen<String?>(pendingBrowserUrlProvider, (_, nextUrl) {
+      if (nextUrl == null || nextUrl.trim().isEmpty) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final pending = ref.read(pendingBrowserUrlProvider.notifier).consume();
+        if (pending != null && pending.trim().isNotEmpty) {
+          _navigateToInput(pending);
+        }
+      });
+    });
+    final initialPendingUrl = ref.read(pendingBrowserUrlProvider);
+    if (initialPendingUrl != null && initialPendingUrl.trim().isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final pending = ref.read(pendingBrowserUrlProvider.notifier).consume();
+        if (pending != null && pending.trim().isNotEmpty) {
+          _navigateToInput(pending);
+        }
+      });
+    }
     return PopScope(
       canPop: !isBrowserTabActive || _showHome,
       onPopInvokedWithResult: isBrowserTabActive
@@ -1937,6 +1959,30 @@ try {
                             },
                             onDownloadStartRequest: (_, req) {
                               final uri = req.url.uriValue;
+                              final mime = (req.mimeType ?? '').toLowerCase();
+                              final pathLower = uri.path.toLowerCase();
+                              final isApkDownload =
+                                  mime == 'application/vnd.android.package-archive' ||
+                                      pathLower.endsWith('.apk');
+                              if (isApkDownload &&
+                                  isInAppApkUpdateSupported &&
+                                  mounted) {
+                                final fileName = uri.pathSegments.isNotEmpty
+                                    ? uri.pathSegments.last
+                                    : 'update.apk';
+                                final tagLabel = fileName
+                                    .replaceAll(RegExp(r'\.apk$', caseSensitive: false), '')
+                                    .trim();
+                                showAppUpdateUrlDownloadDialog(
+                                  context: context,
+                                  url: uri.toString(),
+                                  tagName: tagLabel.isNotEmpty ? tagLabel : 'update',
+                                  sizeBytes: req.contentLength > 0
+                                      ? req.contentLength
+                                      : null,
+                                );
+                                return;
+                              }
                               _handleSniffedRequest(
                                 url: uri,
                                 mimeType: req.mimeType,

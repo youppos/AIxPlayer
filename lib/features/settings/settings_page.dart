@@ -179,6 +179,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           context: context,
           info: update,
           currentVersionDisplay: currentInfo.displayVersion,
+          ref: ref,
           onIgnoreVersion: () {
             ref
                 .read(appPreferencesProvider.notifier)
@@ -195,6 +196,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           context: context,
           message: result.errorMessage ?? l10n.s.setUpdateNetworkRetryFallback,
           onRetry: _handleManualUpdateCheck,
+          ref: ref,
         );
     }
   }
