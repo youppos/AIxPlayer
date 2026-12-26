@@ -6,7 +6,7 @@
 
 ## 1. 项目概览 (Project Overview)
 
-- **项目名称 / 品牌**：**AIxPlayer**（Dart 包名 `aix_player`，Android `applicationId` / iOS `Bundle Identifier` 为 `dev.aixplayer.app`，当前版本 `0.2.19+23`）—— 跨平台 Flutter 本地与局域网 NAS（SMB / WebDAV / 订阅）短视频刷片播放器（支持 Android、iOS/iPadOS、Desktop 及 Web 预览）。
+- **项目名称 / 品牌**：**AIxPlayer**（Dart 包名 `aix_player`，Android `applicationId` / iOS `Bundle Identifier` 为 `dev.aixplayer.app`，当前版本 `0.2.20+24`）—— 跨平台 Flutter 本地与局域网 NAS（SMB / WebDAV / 订阅）短视频刷片播放器（支持 Android、iOS/iPadOS、Desktop 及 Web 预览）。
 - **本地路径**：仓库根目录（`<repo_root>`）
 - **GitHub 远端**：`https://github.com/youppos/AIxPlayer.git`（主分支 `main`，自动发版 Tag `v*`）
 - **真机调试设备**：Android 真机（如 Android 16 / SDK 36，运行 `adb devices` 获取 `<device_id>`）
@@ -185,6 +185,13 @@ Set-Location <repo_root>
     - 徽章必须写成同一行内联 HTML `<a><img/></a>`，不要用多行 Markdown 徽章（IDE 预览图片未加载时会竖排大片留白）；用户明确不喜欢大量加粗，正文与卡片避免 `**`/`<b>`。
     - shields 静态徽章文字中的半角 `?` 必须编码为 `%3F`（中文可用全角 `？`），否则会被当作查询参数截断。
     - 中文 README 不写价格、不放邮箱；联系方式**只保留 QQ 群 `1080525648`**（严禁在任何代码或文档中写入作者邮箱）。修改 `README.md` 时同步修改 `README_EN.md`。
+22. **Windows 终端 Git 推送/拉取超时（代理未传给 Git）**
+    - 浏览器能打开 GitHub 但终端 `git push` / `git ls-remote` 报 `Connection was reset` 或 `Failed to connect to github.com port 443` 时，通常是因为终端没有继承 Windows 系统代理（当前常见为 `127.0.0.1:9674`）。
+    - **不要修改 `git config --global`**；先读取系统代理，再用 `-c http.proxy` / `-c https.proxy` 临时指定代理执行 Git 命令：
+      ```powershell
+      $proxy = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings').ProxyServer
+      if ($proxy) { git -c http.proxy="http://$proxy" -c https.proxy="http://$proxy" push origin main }
+      ```
 
 ---
 
