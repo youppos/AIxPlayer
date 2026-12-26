@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../l10n/app_localizations.dart';
 import '../providers/app_providers.dart';
 import '../theme/app_themes.dart';
 import '../ui/quick_snackbar.dart';
@@ -210,64 +211,66 @@ Future<void> showProFeatureDialog(
 }) {
   return showDialog<void>(
     context: context,
-    builder: (ctx) => AlertDialog(
-      title: Row(
-        children: [
-          const Icon(Icons.workspace_premium_rounded, color: Colors.amber),
-          const SizedBox(width: 8),
-          Expanded(child: Text('$featureName（Pro 功能）')),
-        ],
-      ),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+    builder: (ctx) {
+      final l10n = AppLocalizations.of(ctx);
+      final s = l10n.s;
+      return AlertDialog(
+        title: Row(
           children: [
-            Text(
-              description ??
-                  '「$featureName」为 Pro 专属功能。基础播放、手动标签、本地 .nfo 解析、基础主题与每日 3 次嗅探下载均保持免费使用。',
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              '推广期永久买断优惠：\n'
-              '· 优惠价 ¥4.9（原价 ¥24.9）\n'
-              '· 活动 3 个月后结束，恢复原价',
-              style: TextStyle(fontSize: 12.5, height: 1.45),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              '联系获取激活码：\n'
-              'QQ 交流群：$kCommunityQqGroup',
-              style: const TextStyle(fontSize: 12.5, height: 1.45),
-            ),
+            const Icon(Icons.workspace_premium_rounded, color: Colors.amber),
+            const SizedBox(width: 8),
+            Expanded(child: Text(s.proFeatureDialogTitle(featureName))),
           ],
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () {
-            Navigator.of(ctx).pop();
-            showProActivationDialog(context);
-          },
-          child: const Text('输入激活码'),
-        ),
-        TextButton(
-          onPressed: () {
-            Navigator.of(ctx).pop();
-            Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => const ProPurchasePage(),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                description ?? s.proFeatureDialogDefaultDesc(featureName),
               ),
-            );
-          },
-          child: const Text('购买激活码'),
+              const SizedBox(height: 12),
+              Text(
+                s.proFeatureDialogPromo,
+                style: const TextStyle(fontSize: 12.5, height: 1.45),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                l10n.isChinese
+                    ? s.proFeatureDialogContactZh(kCommunityQqGroup)
+                    : s.proFeatureDialogContactIntl(kGithubLicenseContactUrl),
+                style: const TextStyle(fontSize: 12.5, height: 1.45),
+              ),
+            ],
+          ),
         ),
-        FilledButton(
-          onPressed: () => Navigator.of(ctx).pop(),
-          child: const Text('知道了'),
-        ),
-      ],
-    ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              showProActivationDialog(context);
+            },
+            child: Text(s.proEnterCodeBtn),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const ProPurchasePage(),
+                ),
+              );
+            },
+            child: Text(s.proBuyCodeBtn),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.commonGotIt),
+          ),
+        ],
+      );
+    },
   );
 }
 
@@ -300,9 +303,10 @@ class _ProActivationDialogState extends ConsumerState<_ProActivationDialog> {
   }
 
   Future<void> _submit() async {
+    final l10n = AppLocalizations.of(context);
     final raw = _ctrl.text.trim();
     if (raw.isEmpty) {
-      setState(() => _error = '请输入激活码（以 AIX- 开头）');
+      setState(() => _error = l10n.s.proActivateEmptyErr);
       return;
     }
     setState(() {
@@ -316,7 +320,7 @@ class _ProActivationDialogState extends ConsumerState<_ProActivationDialog> {
     if (verified == null) {
       setState(() {
         _verifying = false;
-        _error = '激活码无效、已过期或格式不正确，请核对后重试';
+        _error = l10n.s.proActivateInvalidErr;
       });
       return;
     }
@@ -325,16 +329,21 @@ class _ProActivationDialogState extends ConsumerState<_ProActivationDialog> {
     if (messenger != null) {
       showQuickFeedbackSnackBar(
         messenger,
-        message: '已激活 ${verified.tierDisplayName}（编号 ${verified.id}）',
+        message: l10n.s.proActivatedSnack(
+          verified.localizedTierDisplayName(l10n),
+          verified.id,
+        ),
       );
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final s = l10n.s;
     final existing = ref.watch(appPreferencesProvider).verifiedProLicense;
     return AlertDialog(
-      title: const Text('激活 AIxPlayer Pro'),
+      title: Text(s.proActivateDialogTitle),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -343,7 +352,10 @@ class _ProActivationDialogState extends ConsumerState<_ProActivationDialog> {
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Text(
-                '当前已激活：${existing.tierDisplayName}（编号 ${existing.id}）',
+                s.proActivatedStatus(
+                  existing.localizedTierDisplayName(l10n),
+                  existing.id,
+                ),
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
@@ -351,9 +363,9 @@ class _ProActivationDialogState extends ConsumerState<_ProActivationDialog> {
                 ),
               ),
             ),
-          const Text(
-            '粘贴以 AIX- 开头的离线激活码，无需联网即可验证解锁全部 Pro 功能。',
-            style: TextStyle(fontSize: 12.5),
+          Text(
+            s.proActivateDesc,
+            style: const TextStyle(fontSize: 12.5),
           ),
           const SizedBox(height: 10),
           Container(
@@ -366,9 +378,11 @@ class _ProActivationDialogState extends ConsumerState<_ProActivationDialog> {
                 width: 0.8,
               ),
             ),
-            child: const Text(
-              '还没有激活码？推广期永久买断优惠 ¥4.9（原价 ¥24.9，活动 3 个月后结束），加入官方 QQ 群 $kCommunityQqGroup 联系群主即可获取。',
-              style: TextStyle(fontSize: 12, height: 1.4),
+            child: Text(
+              l10n.isChinese
+                  ? s.proActivatePromoHintZh(kCommunityQqGroup)
+                  : s.proActivatePromoHintIntl(kGithubLicenseContactUrl),
+              style: const TextStyle(fontSize: 12, height: 1.4),
             ),
           ),
           const SizedBox(height: 12),
@@ -416,26 +430,26 @@ class _ProActivationDialogState extends ConsumerState<_ProActivationDialog> {
                   ),
                 );
               },
-              child: const Row(
+              child: Row(
                 children: [
-                  Icon(
+                  const Icon(
                     Icons.workspace_premium_rounded,
                     size: 18,
                     color: Colors.amber,
                   ),
-                  SizedBox(width: 8),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      '购买激活码 · 查看 Pro 权益与价格',
+                      s.proActivateBuyRowBtn,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
-                  Icon(Icons.chevron_right_rounded, size: 18),
+                  const Icon(Icons.chevron_right_rounded, size: 18),
                 ],
               ),
             ),
@@ -455,11 +469,11 @@ class _ProActivationDialogState extends ConsumerState<_ProActivationDialog> {
                       Navigator.of(context).pop();
                     }
                   },
-            child: const Text('清除授权'),
+            child: Text(s.proClearLicenseBtn),
           ),
         TextButton(
           onPressed: _verifying ? null : () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+          child: Text(s.commonCancel),
         ),
         FilledButton(
           key: const Key('pro_license_submit'),
@@ -470,7 +484,7 @@ class _ProActivationDialogState extends ConsumerState<_ProActivationDialog> {
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('立即激活'),
+              : Text(s.proActivateNowBtn),
         ),
       ],
     );

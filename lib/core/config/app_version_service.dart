@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../l10n/app_localizations.dart';
+
 /// Runtime version and environment metadata read from the installed app bundle.
 class AppVersionInfo {
   const AppVersionInfo({
@@ -31,12 +33,21 @@ class AppVersionInfo {
   String get summarySubtitle => '$displayVersion · $platformLabel · $buildMode';
 
   /// Multi-line diagnostic snippet copied when the user taps the version row.
-  String formatDiagnosticText({required String licenseLabel}) {
+  String formatDiagnosticText({
+    required String licenseLabel,
+    AppLocalizations? l10n,
+  }) {
     final osPart = osVersion.trim().isNotEmpty ? osVersion.trim() : platformLabel;
+    if (l10n == null || l10n.isChinese) {
+      return 'AIxPlayer $displayVersion\n'
+          '平台：$osPart\n'
+          '构建：$buildMode\n'
+          '授权：$licenseLabel';
+    }
     return 'AIxPlayer $displayVersion\n'
-        '平台：$osPart\n'
-        '构建：$buildMode\n'
-        '授权：$licenseLabel';
+        'Platform: $osPart\n'
+        'Build: $buildMode\n'
+        'License: $licenseLabel';
   }
 }
 

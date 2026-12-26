@@ -478,8 +478,10 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                       iconColor: widget.isFavorite!
                           ? const Color(0xFFFF6B95)
                           : null,
-                      title: widget.isFavorite! ? '已收藏' : '收藏',
-                      trailingText: widget.isFavorite! ? '点击取消' : '未收藏',
+                      title: widget.isFavorite! ? l10n.favorited : l10n.favorite,
+                      trailingText: widget.isFavorite!
+                          ? l10n.s.feedOptFavoriteTapToCancel
+                          : l10n.s.feedOptNotFavorited,
                       highlighted: widget.isFavorite!,
                       onTap: () {
                         Navigator.of(widget.sheetContext).pop();
@@ -504,7 +506,7 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                     _SheetActionRow(
                       key: const Key('playback_options_feed_source'),
                       icon: Icons.video_collection_outlined,
-                      title: '刷片内容来源',
+                      title: l10n.s.feedSourceSheetTitle,
                       trailingText: widget.currentFeedSourceLabel,
                       onTap: () {
                         Navigator.of(widget.sheetContext).pop();
@@ -528,7 +530,7 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                       key: const Key('playback_options_ai_enrich'),
                       icon: Icons.auto_awesome_outlined,
                       iconColor: palette.accent,
-                      title: 'AI 识片 / 刮削打标',
+                      title: l10n.s.feedOptAiEnrichTitle,
                       onTap: () {
                         Navigator.of(widget.sheetContext).pop();
                         widget.onAiEnrichTap!();
@@ -549,10 +551,11 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                           ? palette.cacheActiveColor
                           : null,
                       title: widget.isNetworkCached!
-                          ? '已缓存到本地 · 删除缓存'
-                          : '缓存到本地',
-                      trailingText:
-                          widget.isNetworkCached! ? '已缓存' : '临时可清理',
+                          ? l10n.s.feedOptCachedDeleteTitle
+                          : l10n.s.feedOptCacheToLocalTitle,
+                      trailingText: widget.isNetworkCached!
+                          ? l10n.s.feedOptCachedBadge
+                          : l10n.s.feedOptTempCleanableBadge,
                       onTap: () {
                         Navigator.of(widget.sheetContext).pop();
                         widget.onToggleNetworkCacheTap!();
@@ -574,19 +577,19 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                           ? palette.downloadActiveColor
                           : null,
                       title: widget.isNetworkDownloaded!
-                          ? '已永久下载到相册'
+                          ? l10n.s.feedOptDownloadedTitle
                           : (widget.isNetworkDownloading
-                              ? '正在永久下载到相册…'
+                              ? l10n.s.feedOptDownloadingTitle
                               : (widget.isNetworkCached == true
-                                  ? '将缓存转存为永久下载'
-                                  : '下载到相册（永久保存）')),
+                                  ? l10n.s.feedOptPromoteCacheTitle
+                                  : l10n.s.feedOptDownloadPermanentTitle)),
                       trailingText: widget.isNetworkDownloaded!
-                          ? '已下载'
+                          ? l10n.s.feedOptDownloadedBadge
                           : (widget.isNetworkDownloading
-                              ? '下载中'
+                              ? l10n.s.feedOptDownloadingBadge
                               : (widget.isNetworkCached == true
-                                  ? '秒转存'
-                                  : '不受清理')),
+                                  ? l10n.s.feedOptQuickPromoteBadge
+                                  : l10n.s.feedOptExemptCleanBadge)),
                       onTap: () {
                         Navigator.of(widget.sheetContext).pop();
                         widget.onDownloadToLocalTap!();
@@ -598,8 +601,8 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                     _SheetActionRow(
                       key: const Key('playback_options_video_details'),
                       icon: Icons.info_outline_rounded,
-                      title: '视频详情',
-                      trailingText: '编码 / 分辨率 / 码率',
+                      title: l10n.s.feedOptVideoDetailsTitle,
+                      trailingText: l10n.s.feedOptVideoDetailsTrailing,
                       onTap: () {
                         Navigator.of(widget.sheetContext).pop();
                         widget.onShowVideoDetailsTap!();
@@ -641,7 +644,7 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                         ),
                         const SizedBox(width: 10),
                         Text(
-                          '倍速',
+                          l10n.s.feedSpeedLabel,
                           style: TextStyle(
                             color: palette.primaryText,
                             fontSize: 15,
@@ -656,7 +659,7 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                               children: [
                                 for (final rate in kPlaybackSpeedOptions)
                                   Padding(
-                                    padding: const EdgeInsets.only(right: 4),
+                                    padding: const EdgeInsetsDirectional.only(end: 4),
                                     child: InkWell(
                                       borderRadius: BorderRadius.circular(14),
                                       onTap: () {
@@ -714,7 +717,7 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                               ),
                               const SizedBox(width: 10),
                               Text(
-                                '提高亮度',
+                                l10n.s.feedOptBrightnessTitle,
                                 style: TextStyle(
                                   color: palette.primaryText,
                                   fontSize: 15,
@@ -725,7 +728,7 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                               Text(
                                 _isCustomBrightness
                                     ? '${(_brightness * 100).round()}%'
-                                    : '跟随系统',
+                                    : l10n.s.followSystemShort,
                                 style: TextStyle(
                                   color: _isCustomBrightness
                                       ? palette.accent
@@ -751,9 +754,9 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                                     setState(() => _isCustomBrightness = false);
                                     widget.onBrightnessChanged!(-1.0);
                                   },
-                                  child: const Text(
-                                    '恢复默认',
-                                    style: TextStyle(fontSize: 12),
+                                  child: Text(
+                                    l10n.s.feedOptResetDefault,
+                                    style: const TextStyle(fontSize: 12),
                                   ),
                                 ),
                             ],
@@ -771,7 +774,7 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                             icon: Icons.brightness_6_rounded,
                             label: _isCustomBrightness
                                 ? '${(_brightness * 100).round()}%'
-                                : '跟随系统',
+                                : l10n.s.followSystemShort,
                             onChanged: (value) {
                               setState(() {
                                 _brightness = value;
@@ -806,7 +809,7 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                               ),
                               const SizedBox(width: 10),
                               Text(
-                                '提高音量',
+                                l10n.s.feedOptVolumeTitle,
                                 style: TextStyle(
                                   color: palette.primaryText,
                                   fontSize: 15,
@@ -816,7 +819,9 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                               const SizedBox(width: 8),
                               Text(
                                 _volume > 100.5
-                                    ? '${_volume.round()}%（增益）'
+                                    ? l10n.s.feedOptVolumeBoostBadge(
+                                        _volume.round().toString(),
+                                      )
                                     : '${_volume.round()}%',
                                 style: TextStyle(
                                   color: _volume > 100.5
@@ -864,7 +869,9 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                                 ? Icons.volume_off_rounded
                                 : Icons.volume_up_rounded,
                             label: _volume > 100.5
-                                ? '${_volume.round()}% 增益'
+                                ? l10n.s.feedOptVolumeBoostLabel(
+                                    _volume.round().toString(),
+                                  )
                                 : '${_volume.round()}%',
                             onChanged: (value) {
                               setState(() => _volume = value);
@@ -892,7 +899,7 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                               ),
                               const SizedBox(width: 10),
                               Text(
-                                '画面比例',
+                                l10n.s.feedOptVideoFitTitle,
                                 style: TextStyle(
                                   color: palette.primaryText,
                                   fontSize: 15,
@@ -908,9 +915,9 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                               children: [
                                 for (final mode in VideoFitMode.values)
                                   Padding(
-                                    padding: const EdgeInsets.only(right: 8),
+                                    padding: const EdgeInsetsDirectional.only(end: 8),
                                     child: _SheetOptionPill(
-                                      label: mode.label,
+                                      label: mode.localizedLabel(l10n),
                                       selected: _selectedFit == mode,
                                       onTap: () {
                                         setState(() => _selectedFit = mode);
@@ -941,7 +948,7 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                             ),
                             const SizedBox(width: 10),
                             Text(
-                              '播放顺序',
+                              l10n.s.feedOptPlaybackOrderTitle,
                               style: TextStyle(
                                 color: palette.primaryText,
                                 fontSize: 15,
@@ -957,7 +964,7 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                           children: [
                             for (final mode in FeedPlaybackMode.values)
                               _SheetOptionPill(
-                                label: mode.label,
+                                label: mode.localizedLabel(l10n),
                                 selected: _selectedMode == mode,
                                 onTap: () {
                                   setState(() => _selectedMode = mode);
@@ -985,8 +992,8 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                   // System wireless cast
                   _SheetActionRow(
                     icon: Icons.cast_rounded,
-                    title: '投屏',
-                    trailingText: '无线投屏设置',
+                    title: l10n.s.feedOptCastTitle,
+                    trailingText: l10n.s.feedOptCastTrailing,
                     onTap: () {
                       Navigator.of(widget.sheetContext).pop();
                       widget.onCastTap();
@@ -996,8 +1003,10 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                   // Audio-only background mode
                   _SheetActionRow(
                     icon: Icons.headphones_rounded,
-                    title: '听视频',
-                    trailingText: _audioOnly ? '已开启 (点击关闭)' : '省电熄屏/后台听音',
+                    title: l10n.s.feedOptAudioOnlyTitle,
+                    trailingText: _audioOnly
+                        ? l10n.s.feedOptAudioOnlyOnTrailing
+                        : l10n.s.feedOptAudioOnlyOffTrailing,
                     highlighted: _audioOnly,
                     onTap: () {
                       final next = !_audioOnly;
@@ -1010,8 +1019,10 @@ class _PlaybackOptionsSheetState extends State<_PlaybackOptionsSheet>
                   // Clear screen mode
                   _SheetActionRow(
                     icon: Icons.crop_free_rounded,
-                    title: '清屏播放',
-                    trailingText: _clearScreen ? '退出清屏' : '隐藏按钮与文字',
+                    title: l10n.s.feedOptClearScreenTitle,
+                    trailingText: _clearScreen
+                        ? l10n.exitClearScreen
+                        : l10n.s.feedOptClearScreenOffTrailing,
                     highlighted: _clearScreen,
                     onTap: () {
                       final next = !_clearScreen;
@@ -1387,7 +1398,7 @@ class _VideoDetailsDialog extends StatelessWidget {
   final MediaItem item;
   final Future<VideoDetails> detailsFuture;
 
-  String _inferContainerFormat(VideoDetails details) {
+  String _inferContainerFormat(VideoDetails details, AppLocalizations l10n) {
     final fromEngine = details.containerFormat?.trim();
     if (fromEngine != null && fromEngine.isNotEmpty) {
       return fromEngine.toUpperCase();
@@ -1397,12 +1408,12 @@ class _VideoDetailsDialog extends StatelessWidget {
     final clean = rawPath.split('?').first;
     final ext = p.extension(clean).replaceFirst('.', '').trim().toUpperCase();
     if (ext.isNotEmpty) return ext;
-    return '未知';
+    return l10n.s.commonUnknown;
   }
 
-  String _formatDuration(Duration d) {
+  String _formatDuration(Duration d, AppLocalizations l10n) {
     final total = d.inSeconds;
-    if (total <= 0) return '未知';
+    if (total <= 0) return l10n.s.commonUnknown;
     final h = total ~/ 3600;
     final m = (total % 3600) ~/ 60;
     final s = total % 60;
@@ -1414,8 +1425,8 @@ class _VideoDetailsDialog extends StatelessWidget {
     return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   }
 
-  String _formatFileSize(int bytes) {
-    if (bytes <= 0) return '未知';
+  String _formatFileSize(int bytes, AppLocalizations l10n) {
+    if (bytes <= 0) return l10n.s.commonUnknown;
     if (bytes >= 1024 * 1024 * 1024) {
       return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
     }
@@ -1428,34 +1439,36 @@ class _VideoDetailsDialog extends StatelessWidget {
     return '$bytes B';
   }
 
-  String _formatBitrate(int? bps) {
-    if (bps == null || bps <= 0) return '未知';
+  String _formatBitrate(int? bps, AppLocalizations l10n) {
+    if (bps == null || bps <= 0) return l10n.s.commonUnknown;
     if (bps >= 1000 * 1000) {
       return '${(bps / (1000 * 1000)).toStringAsFixed(2)} Mbps';
     }
     return '${(bps / 1000).toStringAsFixed(0)} kbps';
   }
 
-  String _formatSourceType(MediaSourceType type) => switch (type) {
-        MediaSourceType.local => '本地媒体库',
-        MediaSourceType.smb => 'SMB 局域网共享',
-        MediaSourceType.webdav => 'WebDAV 远程库',
-        MediaSourceType.nfs => 'NFS 局域网共享',
-        MediaSourceType.remoteFeed => '网络订阅 / 嗅探流',
-        MediaSourceType.script => '扩展源',
+  String _formatSourceType(MediaSourceType type, AppLocalizations l10n) =>
+      switch (type) {
+        MediaSourceType.local => l10n.s.feedDetailsSourceLocal,
+        MediaSourceType.smb => l10n.s.feedDetailsSourceSmb,
+        MediaSourceType.webdav => l10n.s.feedDetailsSourceWebdav,
+        MediaSourceType.nfs => l10n.s.feedDetailsSourceNfs,
+        MediaSourceType.remoteFeed => l10n.s.feedDetailsSourceRemoteFeed,
+        MediaSourceType.script => l10n.s.feedDetailsSourceScript,
       };
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return AlertDialog(
       key: const Key('video_details_dialog'),
-      title: const Row(
+      title: Row(
         children: [
-          Icon(Icons.info_outline_rounded, size: 22),
-          SizedBox(width: 8),
-          Text('视频详情'),
+          const Icon(Icons.info_outline_rounded, size: 22),
+          const SizedBox(width: 8),
+          Text(l10n.s.feedOptVideoDetailsTitle),
         ],
       ),
       content: SizedBox(
@@ -1469,7 +1482,7 @@ class _VideoDetailsDialog extends StatelessWidget {
                 : Duration(milliseconds: item.durationMs);
             final resolution = details.width > 0 && details.height > 0
                 ? '${details.width} × ${details.height}'
-                : '未知';
+                : l10n.s.commonUnknown;
             final videoCodec =
                 (details.videoCodec?.trim().isNotEmpty == true
                         ? details.videoCodec!.trim()
@@ -1486,7 +1499,7 @@ class _VideoDetailsDialog extends StatelessWidget {
             ];
             final fpsLabel = details.fps != null && details.fps! > 0
                 ? '${details.fps!.toStringAsFixed(2)} fps'
-                : '未知';
+                : l10n.s.commonUnknown;
             int? overallBitrate = details.overallBitrateBps;
             if ((overallBitrate == null || overallBitrate <= 0) &&
                 item.sizeBytes > 0 &&
@@ -1497,28 +1510,60 @@ class _VideoDetailsDialog extends StatelessWidget {
             }
             final bitrateParts = <String>[
               if (overallBitrate != null && overallBitrate > 0)
-                _formatBitrate(overallBitrate),
+                _formatBitrate(overallBitrate, l10n),
               if (details.videoBitrateBps != null &&
                   details.videoBitrateBps! > 0)
-                '视频 ${_formatBitrate(details.videoBitrateBps)}',
+                l10n.s.feedDetailsVideoBitrate(
+                  _formatBitrate(details.videoBitrateBps, l10n),
+                ),
               if (details.audioBitrateBps != null &&
                   details.audioBitrateBps! > 0)
-                '音频 ${_formatBitrate(details.audioBitrateBps)}',
+                l10n.s.feedDetailsAudioBitrate(
+                  _formatBitrate(details.audioBitrateBps, l10n),
+                ),
             ];
             final pathValue = item.uri.isNotEmpty ? item.uri : item.relativePath;
 
             final rows = <(String, String)>[
-              ('标题', item.title),
-              ('封装格式', _inferContainerFormat(details)),
-              ('视频编码', videoCodec.isEmpty ? '未知' : videoCodec),
-              ('音频编码', audioParts.isEmpty ? '未知' : audioParts.join(' · ')),
-              ('分辨率', resolution),
-              ('帧率', fpsLabel),
-              ('码率', bitrateParts.isEmpty ? '未知' : bitrateParts.join(' / ')),
-              ('时长', _formatDuration(effectiveDuration)),
-              ('文件大小', _formatFileSize(item.sizeBytes)),
-              ('来源', _formatSourceType(item.sourceType)),
-              ('路径 / 地址', pathValue.isEmpty ? '未知' : pathValue),
+              (l10n.s.feedDetailsFieldTitle, item.title),
+              (
+                l10n.s.feedDetailsFieldContainer,
+                _inferContainerFormat(details, l10n),
+              ),
+              (
+                l10n.s.feedDetailsFieldVideoCodec,
+                videoCodec.isEmpty ? l10n.s.commonUnknown : videoCodec,
+              ),
+              (
+                l10n.s.feedDetailsFieldAudioCodec,
+                audioParts.isEmpty
+                    ? l10n.s.commonUnknown
+                    : audioParts.join(' · '),
+              ),
+              (l10n.s.feedDetailsFieldResolution, resolution),
+              (l10n.s.feedDetailsFieldFps, fpsLabel),
+              (
+                l10n.s.feedDetailsFieldBitrate,
+                bitrateParts.isEmpty
+                    ? l10n.s.commonUnknown
+                    : bitrateParts.join(' / '),
+              ),
+              (
+                l10n.s.feedDetailsFieldDuration,
+                _formatDuration(effectiveDuration, l10n),
+              ),
+              (
+                l10n.s.feedDetailsFieldSize,
+                _formatFileSize(item.sizeBytes, l10n),
+              ),
+              (
+                l10n.s.feedDetailsFieldSource,
+                _formatSourceType(item.sourceType, l10n),
+              ),
+              (
+                l10n.s.feedDetailsFieldPath,
+                pathValue.isEmpty ? l10n.s.commonUnknown : pathValue,
+              ),
             ];
 
             return SingleChildScrollView(
@@ -1568,7 +1613,7 @@ class _VideoDetailsDialog extends StatelessWidget {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('关闭'),
+          child: Text(l10n.s.commonClose),
         ),
       ],
     );
@@ -1743,6 +1788,7 @@ class _SpeedPickerPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final palette = _SheetPalette.of(context);
     final viewPadding = MediaQuery.viewPaddingOf(context);
     final speeds = isLandscapeDrawer
@@ -1759,7 +1805,7 @@ class _SpeedPickerPanel extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: Text(
-            '播放倍速',
+            l10n.s.feedSpeedPickerTitle,
             textAlign: TextAlign.center,
             style: TextStyle(
               color: palette.secondaryText,
@@ -1774,7 +1820,7 @@ class _SpeedPickerPanel extends StatelessWidget {
             builder: (context) {
               final selected = (currentRate - rate).abs() < 0.01;
               final label = (rate - 1.0).abs() < 0.01
-                  ? '1.0x 正常'
+                  ? l10n.s.feedSpeedNormal1x
                   : '${rate}x';
               return InkWell(
                 key: Key('speed_picker_option_${rate}x'),

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/cache/network_cache_policy.dart';
+import '../../core/l10n/app_localizations.dart';
 import '../../core/models/media_item.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/sources/media_source.dart';
@@ -71,11 +72,12 @@ class _CacheTasksPageState extends ConsumerState<CacheTasksPage>
       savePrivately: destination == IosDownloadSaveLocation.privateMedia,
     );
     if (!mounted) return;
+    final l10n = AppLocalizations.of(context);
     showQuickFeedbackSnackBar(
       messenger,
       message: res != null
-          ? '已转存到 ${formatDownloadDestinationLabel(res.uri)}（永久保存）'
-          : '转存失败，缓存文件可能已失效',
+          ? l10n.s.libCachePromoteSuccess(formatDownloadDestinationLabel(res.uri))
+          : l10n.s.libCachePromoteFailed,
     );
     if (res != null) {
       _tabController.animateTo(0);
@@ -130,6 +132,7 @@ class _CacheTasksPageState extends ConsumerState<CacheTasksPage>
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final cache = ref.read(networkVideoCacheProvider);
     final tokens = AppThemeTokens.of(context);
     final accent = Theme.of(context).colorScheme.primary;
@@ -166,14 +169,14 @@ class _CacheTasksPageState extends ConsumerState<CacheTasksPage>
 
         return Scaffold(
           appBar: AppBar(
-            title: const Text('下载与缓存任务'),
+            title: Text(l10n.s.libCacheTasksTitle),
             actions: [
               if (hasFinished)
                 TextButton(
                   onPressed: () => cache.clearFinishedTasks(
                     isLocalDownload: isDownloadTab,
                   ),
-                  child: const Text('清除已完成'),
+                  child: Text(l10n.s.libCacheClearFinished),
                 ),
             ],
             bottom: PreferredSize(
@@ -186,13 +189,21 @@ class _CacheTasksPageState extends ConsumerState<CacheTasksPage>
                     tabs: [
                       Tab(
                         text: downloadActiveCount > 0
-                            ? '下载 (${downloadTasks.length}) · $downloadActiveCount 进行中'
-                            : '下载 (${downloadTasks.length})',
+                            ? l10n.s.libCacheTabDownloadsActive(
+                                '${downloadTasks.length}',
+                                '$downloadActiveCount',
+                              )
+                            : l10n.s.libCacheTabDownloads(
+                                '${downloadTasks.length}',
+                              ),
                       ),
                       Tab(
                         text: cacheActiveCount > 0
-                            ? '缓存 (${cacheTasks.length}) · $cacheActiveCount 进行中'
-                            : '缓存 (${cacheTasks.length})',
+                            ? l10n.s.libCacheTabCachesActive(
+                                '${cacheTasks.length}',
+                                '$cacheActiveCount',
+                              )
+                            : l10n.s.libCacheTabCaches('${cacheTasks.length}'),
                       ),
                     ],
                   ),
@@ -202,7 +213,7 @@ class _CacheTasksPageState extends ConsumerState<CacheTasksPage>
                       children: [
                         _TaskFilterPill(
                           key: const Key('cache_tasks_filter_all'),
-                          label: '全部 (${tasks.length})',
+                          label: l10n.s.libCountAll('${tasks.length}'),
                           selected: _filter == _CacheTaskFilter.all,
                           accent: accent,
                           tokens: tokens,
@@ -212,7 +223,7 @@ class _CacheTasksPageState extends ConsumerState<CacheTasksPage>
                         const SizedBox(width: 8),
                         _TaskFilterPill(
                           key: const Key('cache_tasks_filter_active'),
-                          label: '进行中 ($activeCount)',
+                          label: l10n.s.libCacheFilterActive('$activeCount'),
                           selected: _filter == _CacheTaskFilter.active,
                           accent: accent,
                           tokens: tokens,
@@ -222,7 +233,8 @@ class _CacheTasksPageState extends ConsumerState<CacheTasksPage>
                         const SizedBox(width: 8),
                         _TaskFilterPill(
                           key: const Key('cache_tasks_filter_completed'),
-                          label: '已完成 ($completedCount)',
+                          label:
+                              l10n.s.libCacheFilterCompleted('$completedCount'),
                           selected: _filter == _CacheTaskFilter.completed,
                           accent: accent,
                           tokens: tokens,
@@ -256,15 +268,19 @@ class _CacheTasksPageState extends ConsumerState<CacheTasksPage>
                           isDownloadTab
                               ? switch (_filter) {
                                   _CacheTaskFilter.all =>
-                                    '暂无永久下载任务\n视频保存在 Movies/AIxPlayer，不受缓存自动清理影响',
-                                  _CacheTaskFilter.active => '当前没有进行中的下载任务',
-                                  _CacheTaskFilter.completed => '暂无已完成的下载任务',
+                                    l10n.s.libCacheEmptyDownloadsAll,
+                                  _CacheTaskFilter.active =>
+                                    l10n.s.libCacheEmptyDownloadsActive,
+                                  _CacheTaskFilter.completed =>
+                                    l10n.s.libCacheEmptyDownloadsCompleted,
                                 }
                               : switch (_filter) {
                                   _CacheTaskFilter.all =>
-                                    '暂无临时缓存任务\n播放网络视频或长按「缓存到本地」后将在此显示实时进度',
-                                  _CacheTaskFilter.active => '当前没有进行中的缓存任务',
-                                  _CacheTaskFilter.completed => '暂无已完成的缓存任务',
+                                    l10n.s.libCacheEmptyCachesAll,
+                                  _CacheTaskFilter.active =>
+                                    l10n.s.libCacheEmptyCachesActive,
+                                  _CacheTaskFilter.completed =>
+                                    l10n.s.libCacheEmptyCachesCompleted,
                                 },
                           textAlign: TextAlign.center,
                           style: TextStyle(
@@ -373,6 +389,7 @@ class _CacheTaskCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final tokens = AppThemeTokens.of(context);
     final accent = Theme.of(context).colorScheme.primary;
     final pct = task.progress;
@@ -381,17 +398,28 @@ class _CacheTaskCard extends StatelessWidget {
         ? formatDownloadSpeed(task.speedBytesPerSec)
         : '';
     final statusLabel = switch (task.status) {
-      CacheTaskStatus.queued => '排队等待中…',
+      CacheTaskStatus.queued => l10n.s.libCacheStatusQueued,
       CacheTaskStatus.downloading => pct != null
           ? '${formatDownloadBytes(task.receivedBytes)} / ${formatDownloadBytes(task.totalBytes)} · ${(pct * 100).toStringAsFixed(0)}%'
-          : '已下载 ${formatDownloadBytes(task.receivedBytes)}…',
+          : l10n.s.libCacheStatusDownloadingUnknown(
+              formatDownloadBytes(task.receivedBytes),
+            ),
       CacheTaskStatus.paused => pct != null
-          ? '已暂停 · ${formatDownloadBytes(task.receivedBytes)} / ${formatDownloadBytes(task.totalBytes)} · ${(pct * 100).toStringAsFixed(0)}%'
-          : '已暂停 · 已下载 ${formatDownloadBytes(task.receivedBytes)}',
-      CacheTaskStatus.completed =>
-        '已完成 · ${formatDownloadBytes(task.receivedBytes)}',
-      CacheTaskStatus.cancelled => '已取消',
-      CacheTaskStatus.failed => '失败：${task.errorMessage ?? "未知错误"}',
+          ? l10n.s.libCacheStatusPaused(
+              formatDownloadBytes(task.receivedBytes),
+              formatDownloadBytes(task.totalBytes),
+              (pct * 100).toStringAsFixed(0),
+            )
+          : l10n.s.libCacheStatusPausedUnknown(
+              formatDownloadBytes(task.receivedBytes),
+            ),
+      CacheTaskStatus.completed => l10n.s.libCacheStatusCompleted(
+          formatDownloadBytes(task.receivedBytes),
+        ),
+      CacheTaskStatus.cancelled => l10n.s.libCacheStatusCancelled,
+      CacheTaskStatus.failed => l10n.s.libCacheStatusFailed(
+          task.errorMessage ?? l10n.s.libCacheUnknownError,
+        ),
     };
     final barColor = task.status == CacheTaskStatus.paused
         ? Colors.amber
@@ -456,7 +484,7 @@ class _CacheTaskCard extends StatelessWidget {
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
-                      task.triggerSource.label,
+                      task.triggerSource.localizedLabel(l10n),
                       style: TextStyle(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w600,
@@ -468,21 +496,23 @@ class _CacheTaskCard extends StatelessWidget {
                   ),
                   if (onPause != null)
                     IconButton(
-                      tooltip: '暂停下载',
+                      tooltip: l10n.s.libCacheTooltipPause,
                       visualDensity: VisualDensity.compact,
                       onPressed: onPause,
                       icon: const Icon(Icons.pause_rounded, size: 19),
                     ),
                   if (onResume != null)
                     IconButton(
-                      tooltip: '继续下载',
+                      tooltip: l10n.s.libCacheTooltipResume,
                       visualDensity: VisualDensity.compact,
                       onPressed: onResume,
                       icon: const Icon(Icons.play_arrow_rounded, size: 20),
                     ),
                   if (onCancel != null)
                     IconButton(
-                      tooltip: task.isActive ? '取消下载' : '删除任务',
+                      tooltip: task.isActive
+                          ? l10n.s.libCacheTooltipCancel
+                          : l10n.s.libCacheTooltipDeleteTask,
                       visualDensity: VisualDensity.compact,
                       onPressed: onCancel,
                       icon: const Icon(Icons.close_rounded, size: 18),
@@ -490,14 +520,16 @@ class _CacheTaskCard extends StatelessWidget {
                   if (onPromoteToDownload != null)
                     IconButton(
                       key: Key('cache_task_promote_${task.itemId}'),
-                      tooltip: '转为永久下载',
+                      tooltip: l10n.s.libCacheTooltipPromote,
                       visualDensity: VisualDensity.compact,
                       onPressed: onPromoteToDownload,
                       icon: const Icon(Icons.save_alt_rounded, size: 19),
                     ),
                   if (onPlay != null)
                     IconButton(
-                      tooltip: task.isLocalDownload ? '播放下载视频' : '播放缓存视频',
+                      tooltip: task.isLocalDownload
+                          ? l10n.s.libCacheTooltipPlayDownload
+                          : l10n.s.libCacheTooltipPlayCache,
                       visualDensity: VisualDensity.compact,
                       onPressed: onPlay,
                       icon: const Icon(

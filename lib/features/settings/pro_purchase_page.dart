@@ -3,26 +3,30 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/pro_features.dart';
+import '../../core/l10n/app_localizations.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_themes.dart';
 import '../../core/ui/quick_snackbar.dart';
 
 /// Dedicated overview page showing AIxPlayer Pro advantages, current
-/// promotional pricing, and how to purchase an offline license key via the
-/// official QQ group.
+/// promotional pricing, and how to obtain an offline license key
+/// (official QQ group for Chinese locales, GitHub Issues for all other locales).
 class ProPurchasePage extends ConsumerWidget {
   const ProPurchasePage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final s = l10n.s;
     final tokens = AppThemeTokens.of(context);
     final surfaceColor = Theme.of(context).colorScheme.surface;
     final accent = Theme.of(context).colorScheme.primary;
     final license = ref.watch(appPreferencesProvider).verifiedProLicense;
+    final isChinese = l10n.isChinese;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('AIxPlayer Pro'),
+        title: Text(s.proTitle),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
@@ -32,8 +36,8 @@ class ProPurchasePage extends ConsumerWidget {
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+                begin: AlignmentDirectional.topStart,
+                end: AlignmentDirectional.bottomEnd,
                 colors: [
                   Colors.amber.withValues(alpha: 0.22),
                   accent.withValues(alpha: 0.12),
@@ -63,21 +67,21 @@ class ProPurchasePage extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(width: 12),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'AIxPlayer Pro 永久会员',
-                            style: TextStyle(
+                            s.proLifetimeMember,
+                            style: const TextStyle(
                               fontSize: 19,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
-                          SizedBox(height: 2),
+                          const SizedBox(height: 2),
                           Text(
-                            '一次买断 · 多端离线通用 · 后续新功能免补差价',
-                            style: TextStyle(fontSize: 12),
+                            s.proHeroSubtitle,
+                            style: const TextStyle(fontSize: 12),
                           ),
                         ],
                       ),
@@ -87,8 +91,11 @@ class ProPurchasePage extends ConsumerWidget {
                 const SizedBox(height: 14),
                 Text(
                   license != null
-                      ? '当前已激活：${license.tierDisplayName}（编号 ${license.id}）'
-                      : '推广期限时优惠 ¥4.9（原价 ¥24.9），活动 3 个月后结束，永久有效。',
+                      ? s.proActivatedStatus(
+                          license.localizedTierDisplayName(l10n),
+                          license.id,
+                        )
+                      : s.proPromoBanner,
                   style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w600,
@@ -111,45 +118,48 @@ class ProPurchasePage extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Pro 专属权益',
-                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+                Text(
+                  s.proBenefitsTitle,
+                  style: const TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 const SizedBox(height: 12),
-                const _BenefitRow(
+                _BenefitRow(
                   icon: Icons.folder_off_outlined,
-                  title: '隐私文件夹锁定隐藏',
-                  subtitle: '写入 .nomedia 仅在 AIxPlayer 内可见，不出现在手机系统相册',
+                  title: s.proBenefitVaultTitle,
+                  subtitle: s.proBenefitVaultSub,
                 ),
                 const SizedBox(height: 12),
-                const _BenefitRow(
+                _BenefitRow(
                   icon: Icons.auto_awesome_outlined,
-                  title: 'AI 智能整理与搜片套件',
-                  subtitle: '关键帧识片自动打标、自然语言语义搜片、智能推荐流与 AI 分类模板',
+                  title: s.proBenefitAiTitle,
+                  subtitle: s.proBenefitAiSub,
                 ),
                 const SizedBox(height: 12),
-                const _BenefitRow(
+                _BenefitRow(
                   icon: Icons.palette_outlined,
-                  title: '10 套精选主题与个性外观',
-                  subtitle: '解锁 Catppuccin、Tokyo Night、Nord、Rosé Pine 等主题与自定义收藏图标',
+                  title: s.proBenefitThemesTitle,
+                  subtitle: s.proBenefitThemesSub,
                 ),
                 const SizedBox(height: 12),
-                const _BenefitRow(
+                _BenefitRow(
                   icon: Icons.bolt_rounded,
-                  title: '流媒体无限高速下载',
-                  subtitle: '解除免费版每日 3 次下载限制，畅享多线程并发与断点续传',
+                  title: s.proBenefitDownloadsTitle,
+                  subtitle: s.proBenefitDownloadsSub,
                 ),
                 const SizedBox(height: 12),
-                const _BenefitRow(
+                _BenefitRow(
                   icon: Icons.analytics_outlined,
-                  title: '深度报告与硬盘瘦身',
-                  subtitle: '重复视频指纹查重、冷门大文件清理及日/周/月/年观影统计报告',
+                  title: s.proBenefitStatsTitle,
+                  subtitle: s.proBenefitStatsSub,
                 ),
                 const SizedBox(height: 12),
-                const _BenefitRow(
+                _BenefitRow(
                   icon: Icons.groups_outlined,
-                  title: '优先需求通道与抢先内测',
-                  subtitle: '合理共性需求优先排期评估，新版本功能第一时间体验',
+                  title: s.proBenefitPriorityTitle,
+                  subtitle: s.proBenefitPrioritySub,
                 ),
               ],
             ),
@@ -167,13 +177,16 @@ class ProPurchasePage extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  '推广期买断优惠',
-                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+                Text(
+                  s.proPromoSectionTitle,
+                  style: const TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '现处于推广阶段，活动 3 个月后结束，已购用户永久有效、免补差价',
+                  s.proPromoSectionSub,
                   style: TextStyle(fontSize: 12, color: tokens.mutedText),
                 ),
                 const SizedBox(height: 12),
@@ -204,9 +217,9 @@ class ProPurchasePage extends ConsumerWidget {
                                 color: Colors.amber.withValues(alpha: 0.24),
                                 borderRadius: BorderRadius.circular(6),
                               ),
-                              child: const Text(
-                                '推广优惠',
-                                style: TextStyle(
+                              child: Text(
+                                s.proPromoTag,
+                                style: const TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w700,
                                   color: Colors.amber,
@@ -215,7 +228,7 @@ class ProPurchasePage extends ConsumerWidget {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              '永久买断 · 活动 3 个月后恢复原价 ¥24.9',
+                              s.proPromoPermanentNote,
                               style: TextStyle(
                                 fontSize: 12,
                                 color: tokens.mutedText,
@@ -239,7 +252,7 @@ class ProPurchasePage extends ConsumerWidget {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '原价 ¥24.9',
+                            s.proPromoOriginalPrice,
                             style: TextStyle(
                               fontSize: 12,
                               color: tokens.mutedText,
@@ -257,7 +270,7 @@ class ProPurchasePage extends ConsumerWidget {
           ),
           const SizedBox(height: 16),
 
-          // How to buy via QQ group
+          // Contact channel (QQ group for Chinese, GitHub Issues for all other locales)
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -270,22 +283,26 @@ class ProPurchasePage extends ConsumerWidget {
               children: [
                 Row(
                   children: [
-                    Icon(Icons.forum_outlined, size: 18, color: accent),
+                    Icon(
+                      isChinese ? Icons.forum_outlined : Icons.code_rounded,
+                      size: 18,
+                      color: accent,
+                    ),
                     const SizedBox(width: 8),
-                    const Text(
-                      '如何获取激活码',
-                      style: TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w700,
+                    Expanded(
+                      child: Text(
+                        s.proHowToBuyTitle,
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  '1. 复制下方官方 QQ 群号并申请入群\n'
-                  '2. 联系群主获取专属激活码（AIX-...）\n'
-                  '3. 返回 App 粘贴激活码，离线秒解锁全部 Pro 功能',
+                  isChinese ? s.proHowToBuyStepsZh : s.proHowToBuyStepsIntl,
                   style: TextStyle(
                     fontSize: 13,
                     height: 1.55,
@@ -302,11 +319,15 @@ class ProPurchasePage extends ConsumerWidget {
                   ),
                   child: Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Text(
-                          '官方 QQ 群：$kCommunityQqGroup',
-                          style: TextStyle(
-                            fontSize: 14.5,
+                          isChinese
+                              ? s.proOfficialQqGroup(kCommunityQqGroup)
+                              : s.proOfficialGithubLabel(
+                                  kGithubLicenseContactUrl,
+                                ),
+                          style: const TextStyle(
+                            fontSize: 14,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -314,16 +335,21 @@ class ProPurchasePage extends ConsumerWidget {
                       TextButton.icon(
                         key: const Key('pro_purchase_copy_qq_inline'),
                         onPressed: () {
-                          Clipboard.setData(
-                            const ClipboardData(text: kCommunityQqGroup),
-                          );
+                          final value = isChinese
+                              ? kCommunityQqGroup
+                              : kGithubLicenseContactUrl;
+                          Clipboard.setData(ClipboardData(text: value));
                           showQuickFeedbackSnackBar(
                             ScaffoldMessenger.of(context),
-                            message: '已复制 QQ 群号：$kCommunityQqGroup',
+                            message: isChinese
+                                ? s.proCopiedQqGroup(kCommunityQqGroup)
+                                : s.proCopiedGithubGuide(
+                                    kGithubLicenseContactUrl,
+                                  ),
                           );
                         },
                         icon: const Icon(Icons.copy_rounded, size: 16),
-                        label: const Text('复制'),
+                        label: Text(s.commonCopy),
                       ),
                     ],
                   ),
@@ -334,16 +360,21 @@ class ProPurchasePage extends ConsumerWidget {
                   child: FilledButton.icon(
                     key: const Key('pro_purchase_copy_qq_button'),
                     onPressed: () {
-                      Clipboard.setData(
-                        const ClipboardData(text: kCommunityQqGroup),
-                      );
+                      final value = isChinese
+                          ? kCommunityQqGroup
+                          : kGithubLicenseContactUrl;
+                      Clipboard.setData(ClipboardData(text: value));
                       showQuickFeedbackSnackBar(
                         ScaffoldMessenger.of(context),
-                        message: '已复制 QQ 群号 $kCommunityQqGroup，去 QQ 搜索加群联系群主吧',
+                        message: isChinese
+                            ? s.proCopiedQqGroupGuide(kCommunityQqGroup)
+                            : s.proCopiedGithubGuide(kGithubLicenseContactUrl),
                       );
                     },
                     icon: const Icon(Icons.copy_rounded, size: 18),
-                    label: const Text('复制 QQ 群号联系群主购买'),
+                    label: Text(
+                      isChinese ? s.proCopyQqBuyBtn : s.proCopyGithubBtn,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -353,7 +384,7 @@ class ProPurchasePage extends ConsumerWidget {
                     key: const Key('pro_purchase_enter_code_button'),
                     onPressed: () => showProActivationDialog(context),
                     icon: const Icon(Icons.vpn_key_outlined, size: 18),
-                    label: const Text('我已有激活码，立即激活'),
+                    label: Text(s.proEnterExistingKeyBtn),
                   ),
                 ),
               ],

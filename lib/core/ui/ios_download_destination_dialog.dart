@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../l10n/app_localizations.dart';
 import '../providers/app_providers.dart';
 
 Future<IosDownloadSaveLocation?> resolveIosDestination(
@@ -61,10 +62,12 @@ class _IosDownloadDestinationDialogState
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final s = l10n.s;
     final accent = Theme.of(context).colorScheme.primary;
     return AlertDialog(
       scrollable: true,
-      title: const Text('选择下载保存位置'),
+      title: Text(s.iosDestDialogTitle),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -79,8 +82,8 @@ class _IosDownloadDestinationDialogState
                     IosDownloadSaveLocation.privateMedia => Icons.lock_outline,
                     _ => Icons.folder_outlined,
                   },
-                  title: loc.label,
-                  subtitle: loc.subtitle,
+                  title: loc.localizedLabel(l10n),
+                  subtitle: loc.localizedSubtitle(l10n),
                   selected: _location == loc,
                   accent: accent,
                   onTap: () => setState(() => _location = loc),
@@ -91,20 +94,20 @@ class _IosDownloadDestinationDialogState
             controlAffinity: ListTileControlAffinity.leading,
             value: _remember,
             onChanged: (v) => setState(() => _remember = v ?? true),
-            title: const Text('记住我的选择', style: TextStyle(fontSize: 14)),
+            title: Text(s.iosDestRemember, style: const TextStyle(fontSize: 14)),
           ),
         ],
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+          child: Text(s.commonCancel),
         ),
         FilledButton(
           onPressed: () => Navigator.of(
             context,
           ).pop((location: _location, remember: _remember)),
-          child: const Text('确定'),
+          child: Text(s.commonConfirm),
         ),
       ],
     );

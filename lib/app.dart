@@ -255,12 +255,12 @@ class _AdaptiveShellState extends ConsumerState<_AdaptiveShell>
                 NavigationRailDestination(
                   icon: const Icon(Icons.video_library_outlined),
                   selectedIcon: const Icon(Icons.video_library_rounded),
-                  label: const Text('资源库'),
+                  label: Text(l10n.tabLibrary),
                 ),
                 NavigationRailDestination(
                   icon: const Icon(Icons.public_outlined),
                   selectedIcon: const Icon(Icons.public_rounded),
-                  label: const Text('浏览器'),
+                  label: Text(l10n.tabBrowser),
                 ),
                 NavigationRailDestination(
                   icon: const Icon(Icons.settings_outlined),
@@ -302,12 +302,12 @@ class _AdaptiveShellState extends ConsumerState<_AdaptiveShell>
                     NavigationDestination(
                       icon: Icon(Icons.video_library_outlined, size: iconSize),
                       selectedIcon: Icon(Icons.video_library_rounded, size: iconSize),
-                      label: '资源库',
+                      label: l10n.tabLibrary,
                     ),
                     NavigationDestination(
                       icon: Icon(Icons.public_outlined, size: iconSize),
                       selectedIcon: Icon(Icons.public_rounded, size: iconSize),
-                      label: '浏览器',
+                      label: l10n.tabBrowser,
                     ),
                     NavigationDestination(
                       icon: Icon(Icons.settings_outlined, size: iconSize),

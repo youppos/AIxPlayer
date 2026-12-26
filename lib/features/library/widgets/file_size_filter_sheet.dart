@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/l10n/app_localizations.dart';
 import '../../../core/theme/app_themes.dart';
 
 const int _kBytesPerMb = 1024 * 1024;
@@ -53,8 +54,8 @@ class FileSizeFilter {
     return true;
   }
 
-  String formatShortLabel() {
-    if (!isActive) return '大小';
+  String formatShortLabel([AppLocalizations? l10n]) {
+    if (!isActive) return l10n?.s.libSizeFilterLabel ?? '大小';
     if (minBytes != null && maxBytes != null) {
       return '${_compactBytes(minBytes!)}–${_compactBytes(maxBytes!)}';
     }
@@ -138,10 +139,21 @@ String _compactBytes(int bytes) {
       : '${mb.toStringAsFixed(1)}M';
 }
 
-String _formatStopLabel(int? bytes, {required bool isEnd}) {
-  if (bytes == null) return '不限';
-  if (bytes == 0) return isEnd ? '0' : '不限';
+String _formatStopLabel(
+  int? bytes, {
+  required bool isEnd,
+  required AppLocalizations l10n,
+}) {
+  if (bytes == null) return l10n.s.libSizeUnlimited;
+  if (bytes == 0) return isEnd ? '0' : l10n.s.libSizeUnlimited;
   return _compactBytes(bytes);
+}
+
+String _presetDisplayLabel(FileSizePreset preset, AppLocalizations l10n) {
+  if (preset.minBytes == null && preset.maxBytes == null) {
+    return l10n.s.libSizeUnlimited;
+  }
+  return preset.label;
 }
 
 /// Shows a modal bottom sheet for configuring a [FileSizeFilter].
@@ -334,6 +346,7 @@ class _FileSizeFilterSheetState extends State<FileSizeFilterSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final tokens = AppThemeTokens.of(context);
     final accent = Theme.of(context).colorScheme.primary;
     final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
@@ -358,10 +371,10 @@ class _FileSizeFilterSheetState extends State<FileSizeFilterSheet> {
               children: [
                 Row(
                   children: [
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        '筛选文件大小',
-                        style: TextStyle(
+                        l10n.s.libSizeFilterTitle,
+                        style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w600,
                         ),
@@ -380,7 +393,9 @@ class _FileSizeFilterSheetState extends State<FileSizeFilterSheet> {
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Text(
-                        invalid ? '范围无效' : '命中 $matched / $total',
+                        invalid
+                            ? l10n.s.libSizeRangeInvalid
+                            : l10n.s.libSizeMatchedCount('$matched', '$total'),
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -392,7 +407,7 @@ class _FileSizeFilterSheetState extends State<FileSizeFilterSheet> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  '快捷范围',
+                  l10n.s.libSizeQuickRanges,
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
@@ -408,7 +423,7 @@ class _FileSizeFilterSheetState extends State<FileSizeFilterSheet> {
                       ChoiceChip(
                         key: Key('size_preset_${preset.label}'),
                         label: Text(
-                          preset.label,
+                          _presetDisplayLabel(preset, l10n),
                           style: const TextStyle(fontSize: 12),
                         ),
                         selected: preset.matches(currentDraft),
@@ -422,7 +437,7 @@ class _FileSizeFilterSheetState extends State<FileSizeFilterSheet> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      '拖动调整范围',
+                      l10n.s.libSizeDragToAdjust,
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
@@ -431,8 +446,8 @@ class _FileSizeFilterSheetState extends State<FileSizeFilterSheet> {
                     ),
                     Text(
                       currentDraft.isActive
-                          ? currentDraft.formatShortLabel()
-                          : '不限大小',
+                          ? currentDraft.formatShortLabel(l10n)
+                          : l10n.s.libSizeNoLimit,
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
@@ -451,10 +466,12 @@ class _FileSizeFilterSheetState extends State<FileSizeFilterSheet> {
                     _formatStopLabel(
                       kFileSizeSliderStops[sliderRange.start.round()],
                       isEnd: false,
+                      l10n: l10n,
                     ),
                     _formatStopLabel(
                       kFileSizeSliderStops[sliderRange.end.round()],
                       isEnd: true,
+                      l10n: l10n,
                     ),
                   ),
                   onChanged: _onSliderChanged,
@@ -464,17 +481,17 @@ class _FileSizeFilterSheetState extends State<FileSizeFilterSheet> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text('不限', style: TextStyle(fontSize: 11, color: tokens.mutedText)),
+                      Text(l10n.s.libSizeUnlimited, style: TextStyle(fontSize: 11, color: tokens.mutedText)),
                       Text('50M', style: TextStyle(fontSize: 11, color: tokens.mutedText)),
                       Text('500M', style: TextStyle(fontSize: 11, color: tokens.mutedText)),
                       Text('2G', style: TextStyle(fontSize: 11, color: tokens.mutedText)),
-                      Text('不限', style: TextStyle(fontSize: 11, color: tokens.mutedText)),
+                      Text(l10n.s.libSizeUnlimited, style: TextStyle(fontSize: 11, color: tokens.mutedText)),
                     ],
                   ),
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  '精确输入（留空表示不限）',
+                  l10n.s.libSizeExactInputHint,
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
@@ -487,7 +504,7 @@ class _FileSizeFilterSheetState extends State<FileSizeFilterSheet> {
                     Expanded(
                       child: _SizeInputField(
                         fieldKey: const Key('size_filter_min_input'),
-                        label: '最小',
+                        label: l10n.s.libSizeMin,
                         controller: _minCtrl,
                         unit: _minUnit,
                         onChanged: (_) => _onInputChanged(),
@@ -513,7 +530,7 @@ class _FileSizeFilterSheetState extends State<FileSizeFilterSheet> {
                     Expanded(
                       child: _SizeInputField(
                         fieldKey: const Key('size_filter_max_input'),
-                        label: '最大',
+                        label: l10n.s.libSizeMax,
                         controller: _maxCtrl,
                         unit: _maxUnit,
                         onChanged: (_) => _onInputChanged(),
@@ -529,10 +546,10 @@ class _FileSizeFilterSheetState extends State<FileSizeFilterSheet> {
                 ),
                 if (invalid) ...[
                   const SizedBox(height: 8),
-                  const Text(
-                    '最小值不能大于最大值',
-                    key: Key('size_filter_error_text'),
-                    style: TextStyle(
+                  Text(
+                    l10n.s.libSizeMinGreaterThanMax,
+                    key: const Key('size_filter_error_text'),
+                    style: const TextStyle(
                       fontSize: 12,
                       color: Colors.redAccent,
                     ),
@@ -543,12 +560,12 @@ class _FileSizeFilterSheetState extends State<FileSizeFilterSheet> {
                   key: const Key('size_filter_include_unknown_switch'),
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  title: const Text(
-                    '包含大小未知的视频',
-                    style: TextStyle(fontSize: 13.5),
+                  title: Text(
+                    l10n.s.libSizeIncludeUnknown,
+                    style: const TextStyle(fontSize: 13.5),
                   ),
                   subtitle: Text(
-                    '启用大小范围时，是否保留体积信息为 0 的条目',
+                    l10n.s.libSizeIncludeUnknownSub,
                     style: TextStyle(fontSize: 11.5, color: tokens.mutedText),
                   ),
                   value: _includeUnknown,
@@ -560,7 +577,7 @@ class _FileSizeFilterSheetState extends State<FileSizeFilterSheet> {
                     OutlinedButton(
                       key: const Key('size_filter_reset_button'),
                       onPressed: _reset,
-                      child: const Text('重置'),
+                      child: Text(l10n.s.commonReset),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -570,7 +587,9 @@ class _FileSizeFilterSheetState extends State<FileSizeFilterSheet> {
                             ? null
                             : () => Navigator.of(context).pop(currentDraft),
                         child: Text(
-                          currentDraft.isActive ? '应用（命中 $matched）' : '应用（不限）',
+                          currentDraft.isActive
+                              ? l10n.s.libSizeApplyMatched('$matched')
+                              : l10n.s.libSizeApplyUnlimited,
                         ),
                       ),
                     ),
@@ -611,7 +630,7 @@ class _SizeInputField extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: tokens.hairlineSeparator, width: 0.8),
       ),
-      padding: const EdgeInsets.only(left: 10, right: 4),
+      padding: const EdgeInsetsDirectional.only(start: 10, end: 4),
       child: Row(
         children: [
           Expanded(

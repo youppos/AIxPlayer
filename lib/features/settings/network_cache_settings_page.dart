@@ -53,7 +53,7 @@ class _NetworkCacheSettingsPageState
     if (!mounted) return;
     showQuickFeedbackSnackBar(
       ScaffoldMessenger.of(context),
-      message: '已清空视频封面缓存',
+      message: AppLocalizations.of(context).s.setNetCacheThumbClearedSnack,
     );
   }
 
@@ -63,7 +63,7 @@ class _NetworkCacheSettingsPageState
     if (!mounted) return;
     showQuickFeedbackSnackBar(
       ScaffoldMessenger.of(context),
-      message: '已清空网络视频缓存',
+      message: AppLocalizations.of(context).s.setNetCacheClearedSnack,
     );
   }
 
@@ -87,46 +87,49 @@ class _NetworkCacheSettingsPageState
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (sheetCtx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const SizedBox(height: 10),
-          Container(
-            width: 38,
-            height: 4,
-            decoration: BoxDecoration(
-              color: tokens.hairlineSeparator,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 14, 16, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                '网络视频缓存策略',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      builder: (sheetCtx) {
+        final l10n = AppLocalizations.of(sheetCtx);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: tokens.hairlineSeparator,
+                borderRadius: BorderRadius.circular(2),
               ),
             ),
-          ),
-          for (final strategy in NetworkCacheStrategy.values)
-            ListTile(
-              title: Text(strategy.title),
-              subtitle: Text(
-                strategy.subtitle,
-                style: TextStyle(fontSize: 12, color: tokens.mutedText),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  l10n.s.setNetCacheStrategySheetTitle,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
               ),
-              trailing: prefs.networkCacheStrategy == strategy
-                  ? Icon(Icons.check_circle_rounded, color: accent)
-                  : null,
-              onTap: () {
-                notifier.setNetworkCacheStrategy(strategy);
-                Navigator.of(sheetCtx).pop();
-              },
             ),
-          const SizedBox(height: 10),
-        ],
-      ),
+            for (final strategy in NetworkCacheStrategy.values)
+              ListTile(
+                title: Text(strategy.localizedTitle(l10n)),
+                subtitle: Text(
+                  strategy.localizedSubtitle(l10n),
+                  style: TextStyle(fontSize: 12, color: tokens.mutedText),
+                ),
+                trailing: prefs.networkCacheStrategy == strategy
+                    ? Icon(Icons.check_circle_rounded, color: accent)
+                    : null,
+                onTap: () {
+                  notifier.setNetworkCacheStrategy(strategy);
+                  Navigator.of(sheetCtx).pop();
+                },
+              ),
+            const SizedBox(height: 10),
+          ],
+        );
+      },
     );
   }
 
@@ -143,49 +146,52 @@ class _NetworkCacheSettingsPageState
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (sheetCtx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const SizedBox(height: 10),
-          Container(
-            width: 38,
-            height: 4,
-            decoration: BoxDecoration(
-              color: tokens.hairlineSeparator,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 14, 16, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                '网络视频封面抽取策略',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      builder: (sheetCtx) {
+        final l10n = AppLocalizations.of(sheetCtx);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: tokens.hairlineSeparator,
+                borderRadius: BorderRadius.circular(2),
               ),
             ),
-          ),
-          for (final policy in NetworkThumbnailPolicy.values)
-            ListTile(
-              title: Text(policy.label),
-              subtitle: Text(
-                policy.description,
-                style: TextStyle(fontSize: 12, color: tokens.mutedText),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  l10n.s.setNetCacheThumbPolicySheetTitle,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
               ),
-              trailing: prefs.networkThumbnailPolicy == policy
-                  ? Icon(Icons.check_circle_rounded, color: accent)
-                  : null,
-              onTap: () {
-                notifier.setNetworkThumbnailPolicy(policy);
-                if (policy != NetworkThumbnailPolicy.disabled) {
-                  ref.read(thumbnailServiceProvider).clearFailureCache();
-                }
-                Navigator.of(sheetCtx).pop();
-              },
             ),
-          const SizedBox(height: 10),
-        ],
-      ),
+            for (final policy in NetworkThumbnailPolicy.values)
+              ListTile(
+                title: Text(policy.localizedLabel(l10n)),
+                subtitle: Text(
+                  policy.localizedDescription(l10n),
+                  style: TextStyle(fontSize: 12, color: tokens.mutedText),
+                ),
+                trailing: prefs.networkThumbnailPolicy == policy
+                    ? Icon(Icons.check_circle_rounded, color: accent)
+                    : null,
+                onTap: () {
+                  notifier.setNetworkThumbnailPolicy(policy);
+                  if (policy != NetworkThumbnailPolicy.disabled) {
+                    ref.read(thumbnailServiceProvider).clearFailureCache();
+                  }
+                  Navigator.of(sheetCtx).pop();
+                },
+              ),
+            const SizedBox(height: 10),
+          ],
+        );
+      },
     );
   }
 
@@ -202,46 +208,49 @@ class _NetworkCacheSettingsPageState
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (sheetCtx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const SizedBox(height: 10),
-          Container(
-            width: 38,
-            height: 4,
-            decoration: BoxDecoration(
-              color: tokens.hairlineSeparator,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 14, 16, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                '网络缓存保留时间',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      builder: (sheetCtx) {
+        final l10n = AppLocalizations.of(sheetCtx);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: tokens.hairlineSeparator,
+                borderRadius: BorderRadius.circular(2),
               ),
             ),
-          ),
-          for (final retention in NetworkCacheRetention.values)
-            ListTile(
-              title: Text(retention.label),
-              trailing: prefs.networkCacheRetention == retention
-                  ? Icon(Icons.check_circle_rounded, color: accent)
-                  : null,
-              onTap: () async {
-                notifier.setNetworkCacheRetention(retention);
-                Navigator.of(sheetCtx).pop();
-                await ref
-                    .read(networkVideoCacheProvider)
-                    .prune(maxAge: retention.maxAge);
-                await _refreshStats();
-              },
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  l10n.s.setNetCacheRetentionSheetTitle,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
             ),
-          const SizedBox(height: 10),
-        ],
-      ),
+            for (final retention in NetworkCacheRetention.values)
+              ListTile(
+                title: Text(retention.localizedLabel(l10n)),
+                trailing: prefs.networkCacheRetention == retention
+                    ? Icon(Icons.check_circle_rounded, color: accent)
+                    : null,
+                onTap: () async {
+                  notifier.setNetworkCacheRetention(retention);
+                  Navigator.of(sheetCtx).pop();
+                  await ref
+                      .read(networkVideoCacheProvider)
+                      .prune(maxAge: retention.maxAge);
+                  await _refreshStats();
+                },
+              ),
+            const SizedBox(height: 10),
+          ],
+        );
+      },
     );
   }
 
@@ -258,42 +267,45 @@ class _NetworkCacheSettingsPageState
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (sheetCtx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const SizedBox(height: 10),
-          Container(
-            width: 38,
-            height: 4,
-            decoration: BoxDecoration(
-              color: tokens.hairlineSeparator,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 14, 16, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                '封面缓存上限',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      builder: (sheetCtx) {
+        final l10n = AppLocalizations.of(sheetCtx);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: tokens.hairlineSeparator,
+                borderRadius: BorderRadius.circular(2),
               ),
             ),
-          ),
-          for (final size in ThumbnailCacheMaxSize.values)
-            ListTile(
-              title: Text(size.label),
-              trailing: prefs.thumbnailCacheMaxSize == size
-                  ? Icon(Icons.check_circle_rounded, color: accent)
-                  : null,
-              onTap: () {
-                notifier.setThumbnailCacheMaxSize(size);
-                Navigator.of(sheetCtx).pop();
-              },
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  l10n.s.setNetCacheThumbCapSheetTitle,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
             ),
-          const SizedBox(height: 10),
-        ],
-      ),
+            for (final size in ThumbnailCacheMaxSize.values)
+              ListTile(
+                title: Text(size.localizedLabel(l10n)),
+                trailing: prefs.thumbnailCacheMaxSize == size
+                    ? Icon(Icons.check_circle_rounded, color: accent)
+                    : null,
+                onTap: () {
+                  notifier.setThumbnailCacheMaxSize(size);
+                  Navigator.of(sheetCtx).pop();
+                },
+              ),
+            const SizedBox(height: 10),
+          ],
+        );
+      },
     );
   }
 
@@ -312,7 +324,7 @@ class _NetworkCacheSettingsPageState
     ref.read(thumbnailServiceProvider).clearFailureCache();
     showQuickFeedbackSnackBar(
       ScaffoldMessenger.of(context),
-      message: '已更新预览图子目录，重新扫描网络库后生效',
+      message: AppLocalizations.of(context).s.setNetCacheRemoteFolderUpdatedSnack,
     );
   }
 
@@ -329,46 +341,49 @@ class _NetworkCacheSettingsPageState
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (sheetCtx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const SizedBox(height: 10),
-          Container(
-            width: 38,
-            height: 4,
-            decoration: BoxDecoration(
-              color: tokens.hairlineSeparator,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 14, 16, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                '网络缓存容量上限',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      builder: (sheetCtx) {
+        final l10n = AppLocalizations.of(sheetCtx);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: tokens.hairlineSeparator,
+                borderRadius: BorderRadius.circular(2),
               ),
             ),
-          ),
-          for (final cap in NetworkCacheMaxSize.values)
-            ListTile(
-              title: Text(cap.label),
-              trailing: prefs.networkCacheMaxSize == cap
-                  ? Icon(Icons.check_circle_rounded, color: accent)
-                  : null,
-              onTap: () async {
-                notifier.setNetworkCacheMaxSize(cap);
-                Navigator.of(sheetCtx).pop();
-                await ref
-                    .read(networkVideoCacheProvider)
-                    .prune(maxBytes: cap.maxBytes);
-                await _refreshStats();
-              },
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  l10n.s.setNetCacheMaxSizeSheetTitle,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
             ),
-          const SizedBox(height: 10),
-        ],
-      ),
+            for (final cap in NetworkCacheMaxSize.values)
+              ListTile(
+                title: Text(cap.localizedLabel(l10n)),
+                trailing: prefs.networkCacheMaxSize == cap
+                    ? Icon(Icons.check_circle_rounded, color: accent)
+                    : null,
+                onTap: () async {
+                  notifier.setNetworkCacheMaxSize(cap);
+                  Navigator.of(sheetCtx).pop();
+                  await ref
+                      .read(networkVideoCacheProvider)
+                      .prune(maxBytes: cap.maxBytes);
+                  await _refreshStats();
+                },
+              ),
+            const SizedBox(height: 10),
+          ],
+        );
+      },
     );
   }
 
@@ -385,46 +400,49 @@ class _NetworkCacheSettingsPageState
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (sheetCtx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const SizedBox(height: 10),
-          Container(
-            width: 38,
-            height: 4,
-            decoration: BoxDecoration(
-              color: tokens.hairlineSeparator,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 14, 16, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'iOS 下载保存位置',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      builder: (sheetCtx) {
+        final l10n = AppLocalizations.of(sheetCtx);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: tokens.hairlineSeparator,
+                borderRadius: BorderRadius.circular(2),
               ),
             ),
-          ),
-          for (final loc in IosDownloadSaveLocation.values)
-            ListTile(
-              title: Text(loc.label),
-              subtitle: Text(
-                loc.subtitle,
-                style: TextStyle(fontSize: 12, color: tokens.mutedText),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  l10n.s.setNetCacheIosLocTitle,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
               ),
-              trailing: prefs.iosDownloadSaveLocation == loc
-                  ? Icon(Icons.check_circle_rounded, color: accent)
-                  : null,
-              onTap: () {
-                notifier.setIosDownloadSaveLocation(loc);
-                Navigator.of(sheetCtx).pop();
-              },
             ),
-          const SizedBox(height: 10),
-        ],
-      ),
+            for (final loc in IosDownloadSaveLocation.values)
+              ListTile(
+                title: Text(loc.localizedLabel(l10n)),
+                subtitle: Text(
+                  loc.localizedSubtitle(l10n),
+                  style: TextStyle(fontSize: 12, color: tokens.mutedText),
+                ),
+                trailing: prefs.iosDownloadSaveLocation == loc
+                    ? Icon(Icons.check_circle_rounded, color: accent)
+                    : null,
+                onTap: () {
+                  notifier.setIosDownloadSaveLocation(loc);
+                  Navigator.of(sheetCtx).pop();
+                },
+              ),
+            const SizedBox(height: 10),
+          ],
+        );
+      },
     );
   }
 
@@ -436,14 +454,14 @@ class _NetworkCacheSettingsPageState
     final tokens = AppThemeTokens.of(context);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('网络缓存设置')),
+      appBar: AppBar(title: Text(l10n.s.setNetCacheTitle)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
             child: Text(
-              '存储占用与清理',
+              l10n.s.setNetCacheStorageSection,
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
@@ -472,16 +490,20 @@ class _NetworkCacheSettingsPageState
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              '网络视频缓存占用',
-                              style: TextStyle(
+                            Text(
+                              l10n.s.setNetCacheUsageTitle,
+                              style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '已占用 ${_formatSize(_networkCacheBytes)}（$_networkCacheFiles 个视频）· 上限 ${prefs.networkCacheMaxSize.label}',
+                              l10n.s.setNetCacheUsageSub(
+                                _formatSize(_networkCacheBytes),
+                                '$_networkCacheFiles',
+                                prefs.networkCacheMaxSize.localizedLabel(l10n),
+                              ),
                               style: TextStyle(
                                 fontSize: 12,
                                 color: tokens.mutedText,
@@ -522,9 +544,9 @@ class _NetworkCacheSettingsPageState
                         size: 20,
                         color: tokens.mutedText,
                       ),
-                      title: const Text(
-                        '缓存任务与进度',
-                        style: TextStyle(
+                      title: Text(
+                        l10n.s.setNetCacheTasksTitle,
+                        style: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w500,
                         ),
@@ -533,7 +555,9 @@ class _NetworkCacheSettingsPageState
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            activeCount > 0 ? '$activeCount 个进行中' : '查看列表',
+                            activeCount > 0
+                                ? l10n.s.setNetCacheTasksActive('$activeCount')
+                                : l10n.s.setNetCacheTasksViewList,
                             style: TextStyle(
                               fontSize: 13,
                               color: tokens.mutedText,
@@ -561,7 +585,7 @@ class _NetworkCacheSettingsPageState
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 18, 12, 8),
             child: Text(
-              '自动缓存策略与保留规则',
+              l10n.s.setNetCachePolicySection,
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
@@ -583,12 +607,12 @@ class _NetworkCacheSettingsPageState
                     size: 20,
                     color: tokens.mutedText,
                   ),
-                  title: const Text(
-                    '缓存触发策略',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                  title: Text(
+                    l10n.s.setNetCacheStrategyTitle,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
                   ),
                   subtitle: Text(
-                    prefs.networkCacheStrategy.subtitle,
+                    prefs.networkCacheStrategy.localizedSubtitle(l10n),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 12, color: tokens.mutedText),
@@ -597,7 +621,7 @@ class _NetworkCacheSettingsPageState
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        prefs.networkCacheStrategy.title,
+                        prefs.networkCacheStrategy.localizedTitle(l10n),
                         style: TextStyle(fontSize: 13, color: tokens.mutedText),
                       ),
                       const SizedBox(width: 4),
@@ -618,15 +642,15 @@ class _NetworkCacheSettingsPageState
                     size: 20,
                     color: tokens.mutedText,
                   ),
-                  title: const Text(
-                    '缓存保留时间',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                  title: Text(
+                    l10n.s.setNetCacheRetentionTitle,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
                   ),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        prefs.networkCacheRetention.label,
+                        prefs.networkCacheRetention.localizedLabel(l10n),
                         style: TextStyle(fontSize: 13, color: tokens.mutedText),
                       ),
                       const SizedBox(width: 4),
@@ -647,15 +671,15 @@ class _NetworkCacheSettingsPageState
                     size: 20,
                     color: tokens.mutedText,
                   ),
-                  title: const Text(
-                    '缓存容量上限',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                  title: Text(
+                    l10n.s.setNetCacheMaxSizeTitle,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
                   ),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        prefs.networkCacheMaxSize.label,
+                        prefs.networkCacheMaxSize.localizedLabel(l10n),
                         style: TextStyle(fontSize: 13, color: tokens.mutedText),
                       ),
                       const SizedBox(width: 4),
@@ -676,19 +700,19 @@ class _NetworkCacheSettingsPageState
                     size: 20,
                     color: tokens.mutedText,
                   ),
-                  title: const Text(
-                    '网络视频封面抽取',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                  title: Text(
+                    l10n.s.setNetCacheThumbPolicyTitle,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
                   ),
                   subtitle: Text(
-                    prefs.networkThumbnailPolicy.description,
+                    prefs.networkThumbnailPolicy.localizedDescription(l10n),
                     style: TextStyle(fontSize: 12, color: tokens.mutedText),
                   ),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        prefs.networkThumbnailPolicy.label,
+                        prefs.networkThumbnailPolicy.localizedLabel(l10n),
                         style: TextStyle(fontSize: 13, color: tokens.mutedText),
                       ),
                       const SizedBox(width: 4),
@@ -709,12 +733,12 @@ class _NetworkCacheSettingsPageState
                     size: 20,
                     color: tokens.mutedText,
                   ),
-                  title: const Text(
-                    '优先读取 NAS 现成预览图',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                  title: Text(
+                    l10n.s.setNetCacheSidecarTitle,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
                   ),
                   subtitle: Text(
-                    '扫描时自动匹配同目录及预览子目录的同名图片，未命中时按上方策略处理',
+                    l10n.s.setNetCacheSidecarSub,
                     style: TextStyle(fontSize: 12, color: tokens.mutedText),
                   ),
                   value: prefs.preferRemoteSidecarThumbnails,
@@ -732,10 +756,10 @@ class _NetworkCacheSettingsPageState
                       size: 20,
                       color: tokens.mutedText,
                     ),
-                    title: const Text(
-                      '预览图子目录名',
+                    title: Text(
+                      l10n.s.setNetCacheRemoteFolderTitle,
                       style:
-                          TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                          const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
                     ),
                     subtitle: Text(
                       prefs.remoteThumbnailFolderNames,
@@ -759,12 +783,14 @@ class _NetworkCacheSettingsPageState
                     size: 20,
                     color: tokens.mutedText,
                   ),
-                  title: const Text(
-                    '封面缓存上限',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                  title: Text(
+                    l10n.s.setNetCacheThumbCapSheetTitle,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
                   ),
                   subtitle: Text(
-                    '当前已占 ${_formatSize(_thumbnailCacheBytes)}',
+                    l10n.s.setNetCacheThumbCurrentSize(
+                      _formatSize(_thumbnailCacheBytes),
+                    ),
                     style: TextStyle(fontSize: 12, color: tokens.mutedText),
                   ),
                   trailing: Row(
@@ -778,12 +804,15 @@ class _NetworkCacheSettingsPageState
                             padding: const EdgeInsets.symmetric(horizontal: 8),
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
-                          child: const Text('清理', style: TextStyle(fontSize: 12)),
+                          child: Text(
+                            l10n.s.clearCacheButton,
+                            style: const TextStyle(fontSize: 12),
+                          ),
                         ),
                         const SizedBox(width: 4),
                       ],
                       Text(
-                        prefs.thumbnailCacheMaxSize.label,
+                        prefs.thumbnailCacheMaxSize.localizedLabel(l10n),
                         style: TextStyle(fontSize: 13, color: tokens.mutedText),
                       ),
                       const SizedBox(width: 4),
@@ -805,16 +834,16 @@ class _NetworkCacheSettingsPageState
                       size: 20,
                       color: tokens.mutedText,
                     ),
-                    title: const Text(
-                      'iOS 下载保存位置',
+                    title: Text(
+                      l10n.s.setNetCacheIosLocTitle,
                       style:
-                          TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                          const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
                     ),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          prefs.iosDownloadSaveLocation.label,
+                          prefs.iosDownloadSaveLocation.localizedLabel(l10n),
                           style:
                               TextStyle(fontSize: 13, color: tokens.mutedText),
                         ),
@@ -865,15 +894,16 @@ class _RemoteThumbFolderDialogState extends State<_RemoteThumbFolderDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return AlertDialog(
-      title: const Text('预览图子目录名'),
+      title: Text(l10n.s.setNetCacheRemoteFolderTitle),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            '多个目录名用逗号分隔。扫描视频目录时，会优先匹配同目录及这些子目录中的同名 JPG/PNG/WebP 预览图。',
-            style: TextStyle(fontSize: 12),
+          Text(
+            l10n.s.setNetCacheRemoteFolderDesc,
+            style: const TextStyle(fontSize: 12),
           ),
           const SizedBox(height: 12),
           TextField(
@@ -891,15 +921,15 @@ class _RemoteThumbFolderDialogState extends State<_RemoteThumbFolderDialog> {
           onPressed: () {
             _controller.text = kDefaultRemoteThumbnailFolders;
           },
-          child: const Text('恢复默认'),
+          child: Text(l10n.s.setNetCacheRestoreDefault),
         ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+          child: Text(l10n.s.commonCancel),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
-          child: const Text('保存'),
+          child: Text(l10n.s.commonSave),
         ),
       ],
     );

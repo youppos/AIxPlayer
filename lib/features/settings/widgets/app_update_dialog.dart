@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../../core/config/app_update_downloader.dart';
 import '../../../core/config/app_update_service.dart';
+import '../../../core/l10n/app_localizations.dart';
 import '../../../core/ui/quick_snackbar.dart';
 
 /// Opens [url] in the system browser, or copies it to clipboard if the platform
@@ -14,7 +15,7 @@ Future<void> launchUpdateUrlOrCopy(BuildContext context, String url) async {
   if (!context.mounted) return;
   showQuickFeedbackSnackBar(
     ScaffoldMessenger.of(context),
-    message: '已复制下载链接，请在浏览器中打开',
+    message: AppLocalizations.of(context).s.setUpdateCopiedUrlSnack,
   );
 }
 
@@ -35,8 +36,9 @@ Future<void> showAppUpdateAvailableDialog({
   await showDialog<void>(
     context: context,
     builder: (dialogCtx) {
+      final l10n = AppLocalizations.of(dialogCtx);
       return AlertDialog(
-        title: Text('发现新版本 ${info.tagName}'),
+        title: Text(l10n.s.setUpdateAvailableTitle(info.tagName)),
         content: ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 280),
           child: SingleChildScrollView(
@@ -45,14 +47,15 @@ Future<void> showAppUpdateAvailableDialog({
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '当前版本：$currentVersionDisplay$sizeSuffix',
+                  l10n.s.setUpdateCurrentVersion(
+                    currentVersionDisplay,
+                    sizeSuffix,
+                  ),
                   style: Theme.of(dialogCtx).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  notes.isNotEmpty
-                      ? notes
-                      : '新版本已发布，直接覆盖安装即可保留现有媒体库、标签与书签数据。',
+                  notes.isNotEmpty ? notes : l10n.s.setUpdateDefaultNotes,
                   style: Theme.of(dialogCtx).textTheme.bodyMedium,
                 ),
               ],
@@ -65,11 +68,11 @@ Future<void> showAppUpdateAvailableDialog({
               onIgnoreVersion();
               Navigator.of(dialogCtx).pop();
             },
-            child: const Text('忽略此版本'),
+            child: Text(l10n.s.setUpdateIgnoreBtn),
           ),
           TextButton(
             onPressed: () => Navigator.of(dialogCtx).pop(),
-            child: const Text('稍后'),
+            child: Text(l10n.s.setUpdateLaterBtn),
           ),
           FilledButton(
             onPressed: () {
@@ -84,7 +87,7 @@ Future<void> showAppUpdateAvailableDialog({
                 launchUpdateUrlOrCopy(context, info.preferredDownloadUrl);
               }
             },
-            child: const Text('立即更新'),
+            child: Text(l10n.s.setUpdateNowBtn),
           ),
         ],
       );
@@ -101,36 +104,35 @@ Future<void> showAppUpdateFailedDialog({
   await showDialog<void>(
     context: context,
     builder: (dialogCtx) {
+      final l10n = AppLocalizations.of(dialogCtx);
       return AlertDialog(
-        title: const Text('检查更新失败'),
-        content: Text(
-          '$message\n\n你可以稍后重试，或直接打开国内下载页（蒲公英）/ GitHub Releases 下载安装包，也可以在 QQ 群文件获取。',
-        ),
+        title: Text(l10n.s.setUpdateCheckFailedTitle),
+        content: Text(l10n.s.setUpdateCheckFailedBody(message)),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogCtx).pop(),
-            child: const Text('关闭'),
+            child: Text(l10n.s.commonClose),
           ),
           TextButton(
             onPressed: () {
               Navigator.of(dialogCtx).pop();
               launchUpdateUrlOrCopy(context, kGithubReleasesPageUrl);
             },
-            child: const Text('GitHub 下载'),
+            child: Text(l10n.s.setUpdateGithubDlBtn),
           ),
           TextButton(
             onPressed: () {
               Navigator.of(dialogCtx).pop();
               launchUpdateUrlOrCopy(context, kPgyerDownloadPageUrl);
             },
-            child: const Text('国内下载页'),
+            child: Text(l10n.s.setUpdateMirrorDlBtn),
           ),
           FilledButton(
             onPressed: () {
               Navigator.of(dialogCtx).pop();
               onRetry();
             },
-            child: const Text('重试'),
+            child: Text(l10n.s.commonRetry),
           ),
         ],
       );
@@ -211,19 +213,21 @@ class _AppUpdateDownloadDialogState extends State<_AppUpdateDownloadDialog> {
       case ApkInstallResult.failed:
         setState(() {
           _phase = _DownloadPhase.failed;
-          _errorMessage = '未能自动拉起系统安装器，请改用浏览器下载安装。';
+          _errorMessage =
+              AppLocalizations.of(context).s.setUpdateInstallLaunchFailed;
         });
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final progress = _totalBytes > 0
         ? (_receivedBytes / _totalBytes).clamp(0.0, 1.0)
         : null;
     final pctText = progress != null
         ? '${(progress * 100).round()}%'
-        : '下载中…';
+        : l10n.s.setUpdateDownloadingPct;
     final sizeText = _totalBytes > 0
         ? '${_formatMb(_receivedBytes)} / ${_formatMb(_totalBytes)} MB'
         : '${_formatMb(_receivedBytes)} MB';
@@ -231,9 +235,10 @@ class _AppUpdateDownloadDialogState extends State<_AppUpdateDownloadDialog> {
     return AlertDialog(
       title: Text(
         switch (_phase) {
-          _DownloadPhase.downloading => '正在下载 ${widget.info.tagName}',
-          _DownloadPhase.needsPermission => '需要安装权限',
-          _DownloadPhase.failed => '更新下载失败',
+          _DownloadPhase.downloading =>
+            l10n.s.setUpdateDownloadingTitle(widget.info.tagName),
+          _DownloadPhase.needsPermission => l10n.s.setUpdateNeedsPermTitle,
+          _DownloadPhase.failed => l10n.s.setUpdateDlFailedTitle,
         },
       ),
       content: switch (_phase) {
@@ -252,11 +257,11 @@ class _AppUpdateDownloadDialogState extends State<_AppUpdateDownloadDialog> {
               ),
             ],
           ),
-        _DownloadPhase.needsPermission => const Text(
-            '安装包已下载完成。\n\n请在系统设置中开启「允许 AIxPlayer 安装未知应用」，返回后点击「重试安装」即可直接覆盖升级。',
-          ),
+        _DownloadPhase.needsPermission => Text(l10n.s.setUpdateNeedsPermBody),
         _DownloadPhase.failed => Text(
-            '${_errorMessage ?? '网络异常'}\n\n你也可以改用浏览器打开下载页。',
+            l10n.s.setUpdateDlFailedBody(
+              _errorMessage ?? l10n.s.setUpdateNetworkErrorFallback,
+            ),
           ),
       },
       actions: switch (_phase) {
@@ -266,13 +271,13 @@ class _AppUpdateDownloadDialogState extends State<_AppUpdateDownloadDialog> {
                 _cancelToken.cancel();
                 Navigator.of(context).pop();
               },
-              child: const Text('取消'),
+              child: Text(l10n.s.commonCancel),
             ),
           ],
         _DownloadPhase.needsPermission => [
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('稍后'),
+              child: Text(l10n.s.setUpdateLaterBtn),
             ),
             FilledButton(
               onPressed: () {
@@ -283,24 +288,24 @@ class _AppUpdateDownloadDialogState extends State<_AppUpdateDownloadDialog> {
                   _startDownload();
                 }
               },
-              child: const Text('重试安装'),
+              child: Text(l10n.s.setUpdateRetryInstallBtn),
             ),
           ],
         _DownloadPhase.failed => [
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('关闭'),
+              child: Text(l10n.s.commonClose),
             ),
             TextButton(
               onPressed: () {
                 Navigator.of(context).pop();
                 launchUpdateUrlOrCopy(context, kPgyerDownloadPageUrl);
               },
-              child: const Text('国内下载页'),
+              child: Text(l10n.s.setUpdateMirrorDlBtn),
             ),
             FilledButton(
               onPressed: _startDownload,
-              child: const Text('重试'),
+              child: Text(l10n.s.commonRetry),
             ),
           ],
       },

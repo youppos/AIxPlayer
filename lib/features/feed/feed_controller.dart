@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/ai/hybrid_recommend_service.dart';
+import '../../core/l10n/app_localizations.dart';
 import '../../core/models/media_item.dart';
 import '../../core/models/source_config.dart';
 import '../../core/providers/app_providers.dart';
@@ -23,6 +24,15 @@ enum FeedPlaybackMode {
 
   const FeedPlaybackMode(this.label);
   final String label;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+        FeedPlaybackMode.sequential => l10n.s.feedModeSequential,
+        FeedPlaybackMode.listLoop => l10n.s.feedModeListLoop,
+        FeedPlaybackMode.singleLoop => l10n.s.feedModeSingleLoop,
+        FeedPlaybackMode.shuffleNoRepeat => l10n.s.feedModeShuffleNoRepeat,
+        FeedPlaybackMode.smartRecommend => l10n.s.feedModeSmartRecommend,
+        FeedPlaybackMode.unwatchedRecommend => l10n.s.feedModeUnwatchedRecommend,
+      };
 }
 
 /// Immutable state for the vertical swipe feed.
@@ -183,7 +193,9 @@ class FeedController extends Notifier<FeedState> {
     final defaultConfig = existingDefault ??
         SourceConfig(
           id: kDefaultDeviceMediaSourceId,
-          name: '本机媒体库 (默认)',
+          name: AppLocalizations.fromLocaleCode(
+            ref.read(appPreferencesProvider).localeCode,
+          ).s.feedDefaultLocalSourceName,
           type: MediaSourceType.local,
           rootPath: kDefaultDeviceMediaRoot,
           createdAt: DateTime.now(),
@@ -248,7 +260,9 @@ class FeedController extends Notifier<FeedState> {
       if (localSources.isEmpty) {
         final defaultConfig = SourceConfig(
           id: kDefaultDeviceMediaSourceId,
-          name: '本机媒体库 (默认)',
+          name: AppLocalizations.fromLocaleCode(
+            ref.read(appPreferencesProvider).localeCode,
+          ).s.feedDefaultLocalSourceName,
           type: MediaSourceType.local,
           rootPath: kDefaultDeviceMediaRoot,
           createdAt: now,

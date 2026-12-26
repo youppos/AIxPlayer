@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n/app_localizations.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_themes.dart';
 
@@ -11,26 +12,35 @@ class GestureSettingsPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
     final prefs = ref.watch(appPreferencesProvider);
     final notifier = ref.read(appPreferencesProvider.notifier);
     final tokens = AppThemeTokens.of(context);
     final accent = Theme.of(context).colorScheme.primary;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('手势设置')),
+      appBar: AppBar(title: Text(l10n.s.setGestureTitle)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
         children: [
-          _SectionLabel(label: '竖屏刷片模式', color: tokens.mutedText),
+          _SectionLabel(
+            label: l10n.s.setGesturePortraitSection,
+            color: tokens.mutedText,
+          ),
           _PresetCard(
+            l10n: l10n,
             tokens: tokens,
             accent: accent,
             selected: prefs.portraitGesturePreset,
             onSelect: notifier.setPortraitGesturePreset,
           ),
           const SizedBox(height: 20),
-          _SectionLabel(label: '全屏横屏模式', color: tokens.mutedText),
+          _SectionLabel(
+            label: l10n.s.setGestureLandscapeSection,
+            color: tokens.mutedText,
+          ),
           _PresetCard(
+            l10n: l10n,
             tokens: tokens,
             accent: accent,
             selected: prefs.landscapeGesturePreset,
@@ -38,7 +48,7 @@ class GestureSettingsPage extends ConsumerWidget {
           ),
           const SizedBox(height: 20),
           _SectionLabel(
-            label: '垂直滑动调节（左 1/4 · 右 1/4）',
+            label: l10n.s.setGestureVerticalSection,
             color: tokens.mutedText,
           ),
           Container(
@@ -55,15 +65,15 @@ class GestureSettingsPage extends ConsumerWidget {
                   SwitchListTile(
                     key: const Key('gesture_left_swipe_brightness_switch'),
                     dense: true,
-                    title: const Text(
-                      '左边垂直滑动调节亮度',
-                      style: TextStyle(
+                    title: Text(
+                      l10n.s.setGestureLeftBrightnessTitle,
+                      style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
                     subtitle: Text(
-                      '屏幕左侧 1/4 上下滑调节亮度（5%~100%）',
+                      l10n.s.setGestureLeftBrightnessSub,
                       style: TextStyle(fontSize: 12, color: tokens.mutedText),
                     ),
                     value: prefs.leftVerticalSwipeBrightness,
@@ -78,15 +88,15 @@ class GestureSettingsPage extends ConsumerWidget {
                   SwitchListTile(
                     key: const Key('gesture_right_swipe_volume_switch'),
                     dense: true,
-                    title: const Text(
-                      '右边垂直滑动调节音量',
-                      style: TextStyle(
+                    title: Text(
+                      l10n.s.setGestureRightVolumeTitle,
+                      style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
                     subtitle: Text(
-                      '屏幕右侧 1/4 上下滑调节音量（0%~200%）',
+                      l10n.s.setGestureRightVolumeSub,
                       style: TextStyle(fontSize: 12, color: tokens.mutedText),
                     ),
                     value: prefs.rightVerticalSwipeVolume,
@@ -98,7 +108,7 @@ class GestureSettingsPage extends ConsumerWidget {
           ),
           const SizedBox(height: 20),
           _SectionLabel(
-            label: '长按侧边功能（经典模式 · 左 1/4 / 右 1/4）',
+            label: l10n.s.setGestureEdgeSection,
             color: tokens.mutedText,
           ),
           Container(
@@ -117,21 +127,21 @@ class GestureSettingsPage extends ConsumerWidget {
                     key: const Key('gesture_left_edge_action_tile'),
                     dense: true,
                     leading: Icon(Icons.west_rounded, size: 18, color: accent),
-                    title: const Text(
-                      '左侧边缘长按',
-                      style: TextStyle(
+                    title: Text(
+                      l10n.s.setGestureLeftEdgeTitle,
+                      style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
                     subtitle: Text(
-                      prefs.leftEdgeLongPressAction.label,
+                      prefs.leftEdgeLongPressAction.localizedLabel(l10n),
                       style: TextStyle(fontSize: 12, color: tokens.mutedText),
                     ),
                     trailing: const Icon(Icons.chevron_right_rounded, size: 20),
                     onTap: () => _pickEdgeAction(
                       context,
-                      title: '左侧边缘长按功能',
+                      title: l10n.s.setGestureLeftEdgeSheetTitle,
                       current: prefs.leftEdgeLongPressAction,
                       onSelected: notifier.setLeftEdgeLongPressAction,
                     ),
@@ -146,21 +156,21 @@ class GestureSettingsPage extends ConsumerWidget {
                     key: const Key('gesture_right_edge_action_tile'),
                     dense: true,
                     leading: Icon(Icons.east_rounded, size: 18, color: accent),
-                    title: const Text(
-                      '右侧边缘长按',
-                      style: TextStyle(
+                    title: Text(
+                      l10n.s.setGestureRightEdgeTitle,
+                      style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
                     subtitle: Text(
-                      prefs.rightEdgeLongPressAction.label,
+                      prefs.rightEdgeLongPressAction.localizedLabel(l10n),
                       style: TextStyle(fontSize: 12, color: tokens.mutedText),
                     ),
                     trailing: const Icon(Icons.chevron_right_rounded, size: 20),
                     onTap: () => _pickEdgeAction(
                       context,
-                      title: '右侧边缘长按功能',
+                      title: l10n.s.setGestureRightEdgeSheetTitle,
                       current: prefs.rightEdgeLongPressAction,
                       onSelected: notifier.setRightEdgeLongPressAction,
                     ),
@@ -178,7 +188,7 @@ class GestureSettingsPage extends ConsumerWidget {
                       runSpacing: 8,
                       children: [
                         _QuickComboChip(
-                          label: '两侧多档倍速',
+                          label: l10n.s.setGestureQuickBothVariable,
                           selected: prefs.leftEdgeLongPressAction ==
                                   EdgeLongPressAction.variableSpeed &&
                               prefs.rightEdgeLongPressAction ==
@@ -193,7 +203,7 @@ class GestureSettingsPage extends ConsumerWidget {
                           },
                         ),
                         _QuickComboChip(
-                          label: '两侧固定 2x',
+                          label: l10n.s.setGestureQuickBothFixed2x,
                           selected: prefs.leftEdgeLongPressAction ==
                                   EdgeLongPressAction.fixed2xLock &&
                               prefs.rightEdgeLongPressAction ==
@@ -215,7 +225,10 @@ class GestureSettingsPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 20),
-          _SectionLabel(label: '长按侧边倍速条样式', color: tokens.mutedText),
+          _SectionLabel(
+            label: l10n.s.setGestureSpeedBarSection,
+            color: tokens.mutedText,
+          ),
           Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(14),
@@ -243,14 +256,14 @@ class GestureSettingsPage extends ConsumerWidget {
                           key: Key('gesture_speed_bar_style_${style.name}'),
                           dense: true,
                           title: Text(
-                            style.label,
+                            style.localizedLabel(l10n),
                             style: TextStyle(
                               fontSize: 14,
                               fontWeight: active ? FontWeight.w600 : FontWeight.w500,
                             ),
                           ),
                           subtitle: Text(
-                            style.description,
+                            style.localizedDescription(l10n),
                             style: TextStyle(fontSize: 12, color: tokens.mutedText),
                           ),
                           trailing: Icon(
@@ -282,6 +295,7 @@ class GestureSettingsPage extends ConsumerWidget {
   }) async {
     final accent = Theme.of(context).colorScheme.primary;
     final tokens = AppThemeTokens.of(context);
+    final l10n = AppLocalizations.of(context);
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -315,7 +329,7 @@ class GestureSettingsPage extends ConsumerWidget {
                           key: Key('edge_action_option_${action.name}'),
                           dense: true,
                           title: Text(
-                            action.label,
+                            action.localizedLabel(l10n),
                             style: TextStyle(
                               fontSize: 14,
                               fontWeight: action == current
@@ -324,7 +338,7 @@ class GestureSettingsPage extends ConsumerWidget {
                             ),
                           ),
                           subtitle: Text(
-                            action.description,
+                            action.localizedDescription(l10n),
                             style: TextStyle(
                               fontSize: 12,
                               color: tokens.mutedText,
@@ -401,12 +415,14 @@ class _SectionLabel extends StatelessWidget {
 
 class _PresetCard extends StatelessWidget {
   const _PresetCard({
+    required this.l10n,
     required this.tokens,
     required this.accent,
     required this.selected,
     required this.onSelect,
   });
 
+  final AppLocalizations l10n;
   final AppThemeTokens tokens;
   final Color accent;
   final GesturePreset selected;
@@ -423,8 +439,8 @@ class _PresetCard extends StatelessWidget {
       child: Column(
         children: [
           _PresetOptionRow(
-            title: '经典刷片手势',
-            subtitle: '单击暂停/播放 · 双击收藏 · 长按打开播放菜单',
+            title: l10n.s.setGestureClassicTitle,
+            subtitle: l10n.s.setGestureClassicSub,
             selected: selected == GesturePreset.classicSwipe,
             accent: accent,
             mutedText: tokens.mutedText,
@@ -432,8 +448,8 @@ class _PresetCard extends StatelessWidget {
           ),
           Divider(height: 1, indent: 16, color: tokens.hairlineSeparator),
           _PresetOptionRow(
-            title: '抖音精选模式',
-            subtitle: '单击显隐进度条与标题 · 双击暂停/播放 · 长按倍速播放',
+            title: l10n.s.setGestureDouyinTitle,
+            subtitle: l10n.s.setGestureDouyinSub,
             selected: selected == GesturePreset.douyinSelected,
             accent: accent,
             mutedText: tokens.mutedText,

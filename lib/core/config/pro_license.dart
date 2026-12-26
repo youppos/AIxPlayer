@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 
+import '../l10n/app_localizations.dart';
+
 /// Embedded Ed25519 public key (base64) used to verify offline Pro license keys.
 ///
 /// The matching private key lives ONLY on the developer's machine inside the
@@ -41,6 +43,15 @@ class VerifiedProLicense {
         'early300' => '早鸟永久会员',
         'early500' => '抢先永久会员',
         _ => 'Pro 永久会员',
+      };
+
+  String localizedTierDisplayName(AppLocalizations l10n) =>
+      switch (tier.toLowerCase()) {
+        'founder50' => l10n.s.proTierFounder50,
+        'early100' => l10n.s.proTierEarly100,
+        'early300' => l10n.s.proTierEarly300,
+        'early500' => l10n.s.proTierEarly500,
+        _ => l10n.s.proTierDefault,
       };
 }
 

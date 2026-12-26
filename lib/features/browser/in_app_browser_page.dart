@@ -15,6 +15,7 @@ import '../../core/browser/userscript_manager.dart';
 import '../../core/browser/video_sniffer.dart';
 import '../../core/cache/network_cache_policy.dart';
 import '../../core/config/pro_features.dart';
+import '../../core/l10n/app_localizations.dart';
 import '../../core/models/media_item.dart';
 import '../../core/models/source_config.dart';
 import '../../core/providers/app_providers.dart';
@@ -43,12 +44,31 @@ class _InAppBrowserPageState extends ConsumerState<InAppBrowserPage> {
   static const String _prefScriptsKey = 'browser_userscripts_v1';
   static const String _prefLastUrlKey = 'browser_last_url_v1';
 
-  static const List<({String title, String url, IconData icon})> _defaultSites = [
-    (title: 'Bing 搜索', url: 'https://www.bing.com', icon: Icons.search_rounded),
-    (title: 'Google', url: 'https://www.google.com', icon: Icons.public_rounded),
-    (title: '哔哩哔哩', url: 'https://m.bilibili.com', icon: Icons.live_tv_rounded),
-    (title: 'YouTube', url: 'https://m.youtube.com', icon: Icons.play_circle_outline_rounded),
-  ];
+  List<({String title, String url, IconData icon})> _defaultSites(
+    AppLocalizations l10n,
+  ) =>
+      [
+        (
+          title: l10n.s.brwSiteBingSearch,
+          url: 'https://www.bing.com',
+          icon: Icons.search_rounded,
+        ),
+        (
+          title: 'Google',
+          url: 'https://www.google.com',
+          icon: Icons.public_rounded,
+        ),
+        (
+          title: l10n.s.brwSiteBilibili,
+          url: 'https://m.bilibili.com',
+          icon: Icons.live_tv_rounded,
+        ),
+        (
+          title: 'YouTube',
+          url: 'https://m.youtube.com',
+          icon: Icons.play_circle_outline_rounded,
+        ),
+      ];
 
   late final TextEditingController _urlCtrl;
   late final TextEditingController _homeSearchCtrl;
@@ -462,6 +482,7 @@ try {
 
   Future<void> _toggleCurrentBookmark() async {
     if (_showHome || _currentUrl.isEmpty) return;
+    final l10n = AppLocalizations.of(context);
     if (_isCurrentBookmarked) {
       setState(() {
         _bookmarks.removeWhere((b) => b.url == _currentUrl);
@@ -470,7 +491,7 @@ try {
       if (!mounted) return;
       showQuickFeedbackSnackBar(
         ScaffoldMessenger.of(context),
-        message: '已取消书签收藏',
+        message: l10n.s.brwBookmarkRemoved,
       );
       return;
     }
@@ -501,8 +522,8 @@ try {
     showQuickFeedbackSnackBar(
       ScaffoldMessenger.of(context),
       message: saved.folder.isEmpty
-          ? '已添加到书签'
-          : '已添加到「${saved.folder}」分组',
+          ? l10n.s.brwBookmarkAdded
+          : l10n.s.brwBookmarkAddedToFolder(saved.folder),
     );
   }
 
@@ -611,7 +632,7 @@ try {
     }
   }
 
-  MediaItem _toMediaItem(SniffedVideo video) {
+  MediaItem _toMediaItem(SniffedVideo video, AppLocalizations l10n) {
     final streamUrl = video.effectiveUrl;
     return MediaItem(
       id: computeMediaId(_browserSourceId, streamUrl),
@@ -625,14 +646,14 @@ try {
           ? (video.durationSeconds! * 1000).round()
           : 0,
       headersJson: video.headersJson,
-      tags: [video.displayFormat, '浏览器嗅探'],
+      tags: [video.displayFormat, l10n.s.brwSniffedTag],
       updatedAt: DateTime.now(),
     );
   }
 
   Future<void> _playVideo(SniffedVideo video) async {
     if (!mounted) return;
-    final item = _toMediaItem(video);
+    final item = _toMediaItem(video, AppLocalizations.of(context));
     await StandaloneVideoPlayerPage.open(
       context,
       items: [item],
@@ -645,20 +666,21 @@ try {
     SniffedVideo video, {
     bool showSnack = true,
   }) async {
+    final l10n = AppLocalizations.of(context);
     final repo = ref.read(mediaStatsRepositoryProvider);
     await repo.upsertSource(
-      const SourceConfig(
+      SourceConfig(
         id: _browserSourceId,
-        name: '浏览器嗅探资源',
+        name: l10n.s.brwSniffedSourceName,
         type: MediaSourceType.remoteFeed,
         rootPath: 'browser://sniffed',
       ),
     );
-    await repo.upsertDiscoveredItems([_toMediaItem(video)]);
+    await repo.upsertDiscoveredItems([_toMediaItem(video, l10n)]);
     if (!mounted || !showSnack) return;
     showQuickFeedbackSnackBar(
       ScaffoldMessenger.of(context),
-      message: '已保存到「资源库 → 网络库」',
+      message: l10n.s.brwSavedToNetworkLib,
     );
   }
 
@@ -672,6 +694,7 @@ try {
   }
 
   Future<void> _downloadToLocalMovies(SniffedVideo video) async {
+    final l10n = AppLocalizations.of(context);
     final entitlement = ref.read(proEntitlementProvider);
     final prefs = ref.read(appPreferencesProvider);
     final usedToday = prefs.downloadsUsedOn();
@@ -681,28 +704,27 @@ try {
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.workspace_premium_rounded, color: Colors.amber),
-              SizedBox(width: 8),
-              Expanded(child: Text('今日下载次数已用完')),
+              const Icon(Icons.workspace_premium_rounded, color: Colors.amber),
+              const SizedBox(width: 8),
+              Expanded(child: Text(l10n.s.brwDailyLimitTitle)),
             ],
           ),
           content: Text(
-            '免费版每日可下载 $limit 次（今日已用 $usedToday/$limit 次），明日 0:00 自动重置。'
-            '嗅探在线播放与收藏到网络库不受次数限制，升级 Pro 即可解锁无限次下载。',
+            l10n.s.brwDailyLimitBody('$limit', '$usedToday'),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('知道了'),
+              child: Text(l10n.s.commonGotIt),
             ),
             TextButton(
               onPressed: () {
                 Navigator.of(ctx).pop();
                 showProActivationDialog(context);
               },
-              child: const Text('输入激活码'),
+              child: Text(l10n.s.proEnterCodeBtn),
             ),
             FilledButton.icon(
               onPressed: () {
@@ -714,7 +736,7 @@ try {
                 );
               },
               icon: const Icon(Icons.workspace_premium_rounded, size: 16),
-              label: const Text('查看 Pro 权益'),
+              label: Text(l10n.s.brwViewProBenefits),
             ),
           ],
         ),
@@ -734,9 +756,9 @@ try {
     final targetLabel = formatPendingDownloadTargetLabel(destination);
     showQuickFeedbackSnackBar(
       messenger,
-      message: '开始下载到 $targetLabel…',
+      message: l10n.s.brwDownloadStartedTo(targetLabel),
       action: SnackBarAction(
-        label: '查看进度',
+        label: l10n.s.brwViewProgress,
         onPressed: _openDownloadTasksPage,
       ),
     );
@@ -754,9 +776,9 @@ try {
       final actualLabel = formatDownloadDestinationLabel(res.uri);
       showQuickFeedbackSnackBar(
         ScaffoldMessenger.of(context),
-        message: '已下载到 $actualLabel',
+        message: l10n.s.brwDownloadedTo(actualLabel),
         action: SnackBarAction(
-          label: '立即播放',
+          label: l10n.s.brwPlayNow,
           onPressed: () {
             if (!mounted) return;
             final relPath = downloadRelativePath(res.uri, res.fileName);
@@ -768,7 +790,7 @@ try {
               title: video.title,
               uri: res.uri,
               sizeBytes: res.sizeBytes,
-              tags: const ['浏览器下载'],
+              tags: [l10n.s.defaultBrowserDownloadTag],
               updatedAt: DateTime.now(),
             );
             unawaited(
@@ -786,16 +808,17 @@ try {
       if (!mounted) return;
       showQuickFeedbackSnackBar(
         ScaffoldMessenger.of(context),
-        message: '下载中断（可前往任务页断点续传）：$e',
+        message: l10n.s.brwDownloadInterrupted('$e'),
       );
     }
   }
 
   Future<void> _exportBookmarksHtml() async {
+    final l10n = AppLocalizations.of(context);
     final html = BrowserDataCodec.exportBookmarksToNetscapeHtml(_bookmarks);
     if (!kIsWeb) {
       final savedUri = await FilePicker.saveFile(
-        dialogTitle: '导出 Chrome 通用书签文件',
+        dialogTitle: l10n.s.brwExportBookmarksDialogTitle,
         fileName: 'swipe_bookmarks.html',
         bytes: Uint8List.fromList(utf8.encode(html)),
       );
@@ -803,7 +826,7 @@ try {
       if (savedUri != null) {
         showQuickFeedbackSnackBar(
           ScaffoldMessenger.of(context),
-          message: '书签已导出（可直接导入 Chrome/Edge）',
+          message: l10n.s.brwBookmarksExported,
         );
         return;
       }
@@ -812,13 +835,14 @@ try {
     if (!mounted) return;
     showQuickFeedbackSnackBar(
       ScaffoldMessenger.of(context),
-      message: '已复制 Chrome 书签 HTML 到剪贴板',
+      message: l10n.s.brwBookmarksCopiedHtml,
     );
   }
 
   Future<void> _importBookmarksHtml() async {
+    final l10n = AppLocalizations.of(context);
     final files = await FilePicker.pickFiles(
-      dialogTitle: '导入 Chrome / Edge 书签 HTML 文件',
+      dialogTitle: l10n.s.brwImportBookmarksDialogTitle,
       type: FileType.custom,
       allowedExtensions: const ['html', 'htm'],
     );
@@ -830,7 +854,7 @@ try {
       if (!mounted) return;
       showQuickFeedbackSnackBar(
         ScaffoldMessenger.of(context),
-        message: '未在文件中解析到有效书签',
+        message: l10n.s.brwImportNoValidBookmarks,
       );
       return;
     }
@@ -841,7 +865,7 @@ try {
     if (!mounted) return;
     showQuickFeedbackSnackBar(
       ScaffoldMessenger.of(context),
-      message: '成功导入 ${added.length} 条新书签',
+      message: l10n.s.brwBookmarksImportedCount('${added.length}'),
     );
   }
 
@@ -883,6 +907,7 @@ try {
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
+          final l10n = AppLocalizations.of(ctx);
           final folders = _bookmarkFolders;
           final hasUngrouped = _bookmarks.any((b) => b.folder.trim().isEmpty);
           if (selectedFolder != '__all__' &&
@@ -905,7 +930,7 @@ try {
                   Row(
                     children: [
                       Text(
-                        '书签收藏 (${_bookmarks.length})',
+                        l10n.s.brwBookmarksSheetTitle('${_bookmarks.length}'),
                         style: Theme.of(ctx).textTheme.titleMedium,
                       ),
                       const Spacer(),
@@ -915,7 +940,7 @@ try {
                           await _importBookmarksHtml();
                         },
                         icon: const Icon(Icons.file_upload_outlined, size: 18),
-                        label: const Text('导入'),
+                        label: Text(l10n.s.brwImportBtn),
                       ),
                       TextButton.icon(
                         onPressed: _bookmarks.isEmpty
@@ -925,7 +950,7 @@ try {
                                 await _exportBookmarksHtml();
                               },
                         icon: const Icon(Icons.file_download_outlined, size: 18),
-                        label: const Text('导出 Chrome'),
+                        label: Text(l10n.s.brwExportChromeBtn),
                       ),
                     ],
                   ),
@@ -937,9 +962,11 @@ try {
                       child: Row(
                         children: [
                           Padding(
-                            padding: const EdgeInsets.only(right: 6),
+                            padding: const EdgeInsetsDirectional.only(end: 6),
                             child: ChoiceChip(
-                              label: Text('全部 (${_bookmarks.length})'),
+                              label: Text(
+                                l10n.s.brwAllCount('${_bookmarks.length}'),
+                              ),
                               selected: selectedFolder == '__all__',
                               onSelected: (_) =>
                                   setSheetState(() => selectedFolder = '__all__'),
@@ -947,7 +974,7 @@ try {
                           ),
                           for (final folder in folders)
                             Padding(
-                              padding: const EdgeInsets.only(right: 6),
+                              padding: const EdgeInsetsDirectional.only(end: 6),
                               child: ChoiceChip(
                                 label: Text(folder),
                                 selected: selectedFolder == folder,
@@ -957,7 +984,7 @@ try {
                             ),
                           if (hasUngrouped && folders.isNotEmpty)
                             ChoiceChip(
-                              label: const Text('未分组'),
+                              label: Text(l10n.s.brwUngrouped),
                               selected: selectedFolder == '',
                               onSelected: (_) =>
                                   setSheetState(() => selectedFolder = ''),
@@ -968,14 +995,14 @@ try {
                   ],
                   const SizedBox(height: 8),
                   if (_bookmarks.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 24),
-                      child: Center(child: Text('暂无书签，浏览网页时点击地址栏星标即可收藏')),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 24),
+                      child: Center(child: Text(l10n.s.brwBookmarksEmpty)),
                     )
                   else if (visible.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 24),
-                      child: Center(child: Text('当前分组暂无书签')),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 24),
+                      child: Center(child: Text(l10n.s.brwBookmarkFolderEmpty)),
                     )
                   else
                     ConstrainedBox(
@@ -1006,7 +1033,7 @@ try {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 IconButton(
-                                  tooltip: '移动分组',
+                                  tooltip: l10n.s.brwMoveFolderTooltip,
                                   icon: const Icon(
                                     Icons.drive_file_move_outlined,
                                     size: 18,
@@ -1038,7 +1065,7 @@ try {
                                   },
                                 ),
                                 IconButton(
-                                  tooltip: '删除',
+                                  tooltip: l10n.s.commonDelete,
                                   icon: const Icon(Icons.delete_outline, size: 18),
                                   onPressed: () {
                                     setState(() {
@@ -1072,72 +1099,75 @@ try {
       context: context,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      '浏览历史 (${_history.length})',
-                      style: Theme.of(ctx).textTheme.titleMedium,
-                    ),
-                    const Spacer(),
-                    TextButton.icon(
-                      onPressed: _history.isEmpty
-                          ? null
-                          : () {
-                              setState(() => _history.clear());
-                              setSheetState(() {});
-                              _persistHistory();
-                            },
-                      icon: const Icon(Icons.delete_sweep_outlined, size: 18),
-                      label: const Text('一键清空'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                if (_history.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 24),
-                    child: Center(child: Text('暂无浏览历史')),
-                  )
-                else
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 360),
-                    child: ListView.builder(
-                      shrinkWrap: true,
-                      itemCount: _history.length,
-                      itemBuilder: (_, idx) {
-                        final entry = _history[idx];
-                        return ListTile(
-                          dense: true,
-                          leading: const Icon(Icons.history_rounded),
-                          title: Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                          subtitle: Text(entry.url, maxLines: 1, overflow: TextOverflow.ellipsis),
-                          trailing: IconButton(
-                            icon: const Icon(Icons.close, size: 18),
-                            onPressed: () {
-                              setState(() => _history.removeAt(idx));
-                              setSheetState(() {});
-                              _persistHistory();
-                            },
-                          ),
-                          onTap: () {
-                            Navigator.pop(ctx);
-                            _navigateToInput(entry.url);
-                          },
-                        );
-                      },
-                    ),
+        builder: (ctx, setSheetState) {
+          final l10n = AppLocalizations.of(ctx);
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        l10n.s.brwHistorySheetTitle('${_history.length}'),
+                        style: Theme.of(ctx).textTheme.titleMedium,
+                      ),
+                      const Spacer(),
+                      TextButton.icon(
+                        onPressed: _history.isEmpty
+                            ? null
+                            : () {
+                                setState(() => _history.clear());
+                                setSheetState(() {});
+                                _persistHistory();
+                              },
+                        icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                        label: Text(l10n.s.brwClearAll),
+                      ),
+                    ],
                   ),
-              ],
+                  const SizedBox(height: 8),
+                  if (_history.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 24),
+                      child: Center(child: Text(l10n.s.brwHistoryEmpty)),
+                    )
+                  else
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 360),
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: _history.length,
+                        itemBuilder: (_, idx) {
+                          final entry = _history[idx];
+                          return ListTile(
+                            dense: true,
+                            leading: const Icon(Icons.history_rounded),
+                            title: Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            subtitle: Text(entry.url, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            trailing: IconButton(
+                              icon: const Icon(Icons.close, size: 18),
+                              onPressed: () {
+                                setState(() => _history.removeAt(idx));
+                                setSheetState(() {});
+                                _persistHistory();
+                              },
+                            ),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              _navigateToInput(entry.url);
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -1168,6 +1198,7 @@ try {
   }
 
   Future<void> _setErudaEnabled(bool enabled) async {
+    final l10n = AppLocalizations.of(context);
     setState(() => _erudaEnabled = enabled);
     final ctrl = _webCtrl;
     if (ctrl == null || _showHome) return;
@@ -1178,7 +1209,7 @@ try {
     } catch (e) {
       _recordConsoleMessage(
         ConsoleMessage(
-          message: '[AIxPlayer] Eruda 执行失败: $e',
+          message: l10n.s.brwErudaExecFailed('$e'),
           messageLevel: ConsoleMessageLevel.ERROR,
         ),
       );
@@ -1186,12 +1217,13 @@ try {
   }
 
   Future<void> _runUserscriptNow(BrowserUserscript script) async {
+    final l10n = AppLocalizations.of(context);
     final ctrl = _webCtrl;
     if (ctrl == null || _showHome) {
       if (!mounted) return;
       showQuickFeedbackSnackBar(
         ScaffoldMessenger.of(context),
-        message: '请先打开一个网页再运行脚本',
+        message: l10n.s.brwOpenPageFirstForScript,
       );
       return;
     }
@@ -1200,7 +1232,7 @@ try {
       if (!mounted) return;
       showQuickFeedbackSnackBar(
         ScaffoldMessenger.of(context),
-        message: '已在当前页运行「${script.name}」',
+        message: l10n.s.brwScriptRanOnPage(script.name),
       );
     } catch (e) {
       _recordConsoleMessage(
@@ -1236,7 +1268,9 @@ try {
   }
 
   Widget _buildHomeView() {
+    final l10n = AppLocalizations.of(context);
     final colorScheme = Theme.of(context).colorScheme;
+    final defaultSites = _defaultSites(l10n);
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 32, 20, 24),
       children: [
@@ -1259,7 +1293,7 @@ try {
               ),
               const SizedBox(height: 10),
               Text(
-                '主页',
+                l10n.s.brwHome,
                 style: Theme.of(context).textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
@@ -1276,7 +1310,7 @@ try {
             _homeSearchCtrl.clear();
           },
           decoration: InputDecoration(
-            hintText: '搜索或输入网址',
+            hintText: l10n.s.brwHomeSearchHint,
             filled: true,
             fillColor:
                 colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
@@ -1298,7 +1332,7 @@ try {
             ),
             prefixIcon: const Icon(Icons.search_rounded, size: 20),
             suffixIcon: IconButton(
-              tooltip: '前往',
+              tooltip: l10n.s.brwGoTooltip,
               icon: const Icon(Icons.arrow_forward_rounded, size: 20),
               onPressed: () {
                 FocusScope.of(context).unfocus();
@@ -1310,7 +1344,7 @@ try {
         ),
         const SizedBox(height: 28),
         Text(
-          '常用站点',
+          l10n.s.brwFrequentSites,
           style: Theme.of(context).textTheme.titleMedium,
         ),
         const SizedBox(height: 12),
@@ -1321,7 +1355,7 @@ try {
           mainAxisSpacing: 12,
           crossAxisSpacing: 12,
           children: [
-            for (final site in _defaultSites)
+            for (final site in defaultSites)
               InkWell(
                 borderRadius: BorderRadius.circular(14),
                 onTap: () => _navigateToInput(site.url),
@@ -1349,13 +1383,13 @@ try {
           Row(
             children: [
               Text(
-                '我的书签',
+                l10n.s.brwMyBookmarks,
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const Spacer(),
               TextButton(
                 onPressed: _openBookmarksSheet,
-                child: const Text('管理 / 导出'),
+                child: Text(l10n.s.brwManageExport),
               ),
             ],
           ),
@@ -1396,6 +1430,7 @@ try {
   }
 
   Widget _buildBrowserBottomBar() {
+    final l10n = AppLocalizations.of(context);
     final colorScheme = Theme.of(context).colorScheme;
     final isLoading = !_showHome && _progress < 0.99;
     final disabledColor = colorScheme.onSurface.withValues(alpha: 0.3);
@@ -1416,7 +1451,7 @@ try {
         mainAxisAlignment: MainAxisAlignment.spaceAround,
         children: [
           IconButton(
-            tooltip: '后退',
+            tooltip: l10n.s.brwNavBack,
             icon: Icon(
               Icons.chevron_left_rounded,
               size: 26,
@@ -1434,7 +1469,7 @@ try {
                   },
           ),
           IconButton(
-            tooltip: '前进',
+            tooltip: l10n.s.brwNavForward,
             icon: Icon(
               Icons.chevron_right_rounded,
               size: 26,
@@ -1448,7 +1483,7 @@ try {
                 : null,
           ),
           IconButton(
-            tooltip: isLoading ? '停止加载' : '刷新',
+            tooltip: isLoading ? l10n.s.brwStopLoading : l10n.s.commonRefresh,
             icon: Icon(
               isLoading ? Icons.close_rounded : Icons.refresh_rounded,
               size: 22,
@@ -1466,7 +1501,7 @@ try {
                   },
           ),
           IconButton(
-            tooltip: '主页',
+            tooltip: l10n.s.brwHome,
             icon: Icon(
               _showHome ? Icons.home_rounded : Icons.home_outlined,
               size: 23,
@@ -1480,7 +1515,7 @@ try {
             builder: (ctx, tasks, _) {
               final activeCount = tasks.where((t) => t.isActive).length;
               return IconButton(
-                tooltip: '浏览器菜单',
+                tooltip: l10n.s.brwMenuTooltip,
                 onPressed: _openBrowserMenuSheet,
                 icon: Badge(
                   isLabelVisible: activeCount > 0,
@@ -1507,6 +1542,7 @@ try {
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
+          final l10n = AppLocalizations.of(ctx);
           final colorScheme = Theme.of(ctx).colorScheme;
           return SafeArea(
             child: Padding(
@@ -1533,7 +1569,7 @@ try {
                     children: [
                       _BrowserMenuTile(
                         icon: Icons.bookmarks_outlined,
-                        label: '书签',
+                        label: l10n.s.brwMenuBookmarks,
                         onTap: () {
                           Navigator.pop(ctx);
                           _openBookmarksSheet();
@@ -1541,7 +1577,7 @@ try {
                       ),
                       _BrowserMenuTile(
                         icon: Icons.history_rounded,
-                        label: '历史记录',
+                        label: l10n.s.brwMenuHistory,
                         onTap: () {
                           Navigator.pop(ctx);
                           _openHistorySheet();
@@ -1555,7 +1591,7 @@ try {
                               tasks.where((t) => t.isActive).length;
                           return _BrowserMenuTile(
                             icon: Icons.download_for_offline_outlined,
-                            label: '下载任务',
+                            label: l10n.s.brwMenuDownloads,
                             badgeCount: activeCount,
                             onTap: () {
                               Navigator.pop(ctx);
@@ -1566,7 +1602,7 @@ try {
                       ),
                       _BrowserMenuTile(
                         icon: Icons.code_rounded,
-                        label: 'Via 脚本',
+                        label: l10n.s.brwMenuUserscripts,
                         onTap: () {
                           Navigator.pop(ctx);
                           _openUserscriptSheet();
@@ -1576,7 +1612,9 @@ try {
                         icon: _adblockEnabled
                             ? Icons.shield_rounded
                             : Icons.shield_outlined,
-                        label: _adblockEnabled ? '去广告: 开' : '去广告: 关',
+                        label: _adblockEnabled
+                            ? l10n.s.brwAdblockOn
+                            : l10n.s.brwAdblockOff,
                         isActive: _adblockEnabled,
                         onTap: () {
                           setState(() => _adblockEnabled = !_adblockEnabled);
@@ -1590,7 +1628,9 @@ try {
                         icon: _isCurrentBookmarked
                             ? Icons.star_rounded
                             : Icons.star_border_rounded,
-                        label: _isCurrentBookmarked ? '已收藏' : '添加书签',
+                        label: _isCurrentBookmarked
+                            ? l10n.s.favorited
+                            : l10n.s.brwAddBookmark,
                         enabled: !_showHome,
                         isActive: _isCurrentBookmarked,
                         onTap: () {
@@ -1600,7 +1640,7 @@ try {
                       ),
                       _BrowserMenuTile(
                         icon: Icons.refresh_rounded,
-                        label: '刷新页面',
+                        label: l10n.s.brwReloadPage,
                         enabled: !_showHome,
                         onTap: () {
                           Navigator.pop(ctx);
@@ -1610,7 +1650,7 @@ try {
                       ),
                       _BrowserMenuTile(
                         icon: Icons.home_outlined,
-                        label: '回到主页',
+                        label: l10n.s.brwBackToHome,
                         onTap: () {
                           Navigator.pop(ctx);
                           _goHome();
@@ -1629,6 +1669,7 @@ try {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final colorScheme = Theme.of(context).colorScheme;
     final isBrowserTabActive = ref.watch(navigationTabProvider) == 2;
     return PopScope(
@@ -1656,7 +1697,7 @@ try {
           onSubmitted: _navigateToInput,
           style: const TextStyle(fontSize: 14),
           decoration: InputDecoration(
-            hintText: '输入网址或搜索关键词',
+            hintText: l10n.s.brwAddressBarHint,
             isDense: true,
             filled: true,
             fillColor:
@@ -1676,7 +1717,7 @@ try {
               builder: (_, value, _) {
                 if (value.text.isEmpty) return const SizedBox.shrink();
                 return IconButton(
-                  tooltip: '清空',
+                  tooltip: l10n.s.commonClear,
                   icon: const Icon(Icons.close_rounded, size: 18),
                   onPressed: () => _urlCtrl.clear(),
                 );
@@ -1687,7 +1728,9 @@ try {
         actions: [
           if (!_showHome)
             IconButton(
-              tooltip: _isCurrentBookmarked ? '取消收藏' : '收藏书签',
+              tooltip: _isCurrentBookmarked
+                  ? l10n.s.brwUnbookmarkTooltip
+                  : l10n.s.brwBookmarkTooltip,
               icon: Icon(
                 _isCurrentBookmarked
                     ? Icons.star_rounded
@@ -1723,8 +1766,16 @@ try {
                       ? formatDownloadSpeed(current.speedBytesPerSec)
                       : '';
                   final label = pct != null
-                      ? '正在下载 (${active.length})：${current.title} · ${(pct * 100).toStringAsFixed(0)}%'
-                      : '正在下载 (${active.length})：${current.title} · $sizePart';
+                      ? l10n.s.brwDownloadingBannerPct(
+                          '${active.length}',
+                          current.title,
+                          (pct * 100).toStringAsFixed(0),
+                        )
+                      : l10n.s.brwDownloadingBannerSize(
+                          '${active.length}',
+                          current.title,
+                          sizePart,
+                        );
                   return InkWell(
                     onTap: _openDownloadTasksPage,
                     child: Container(
@@ -1784,9 +1835,9 @@ try {
                                 ),
                               ),
                               const SizedBox(width: 6),
-                              const Text(
-                                '查看',
-                                style: TextStyle(
+                              Text(
+                                l10n.s.brwView,
+                                style: const TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -1899,8 +1950,10 @@ try {
                                 );
                                 if (!mounted) return;
                                 setState(() {
-                                  _loadError =
-                                      '页面加载失败：${error.description} (${error.type})';
+                                  _loadError = l10n.s.brwPageLoadFailed(
+                                    error.description,
+                                    '${error.type}',
+                                  );
                                 });
                               }
                             },
@@ -1972,11 +2025,11 @@ try {
                                             icon: const Icon(
                                               Icons.refresh_rounded,
                                             ),
-                                            label: const Text('重试'),
+                                            label: Text(l10n.s.commonRetry),
                                           ),
                                           OutlinedButton(
                                             onPressed: _goHome,
-                                            child: const Text('返回主页'),
+                                            child: Text(l10n.s.brwReturnHome),
                                           ),
                                         ],
                                       ),
@@ -1991,13 +2044,13 @@ try {
             ],
           ),
           if (!_showHome && !_isFullscreen && _sniffer.count > 0)
-            Positioned(
-              right: 16,
+            PositionedDirectional(
+              end: 16,
               bottom: 16,
               child: FloatingActionButton.extended(
                 onPressed: _openSniffedSheet,
                 icon: const Icon(Icons.video_library_rounded),
-                label: Text('发现 ${_sniffer.count} 个视频'),
+                label: Text(l10n.s.brwFoundVideosCount('${_sniffer.count}')),
               ),
             ),
         ],
@@ -2046,6 +2099,7 @@ class SniffedVideosSheet extends StatelessWidget {
     return ValueListenableBuilder<int>(
       valueListenable: revision,
       builder: (ctx, _, _) {
+        final l10n = AppLocalizations.of(ctx);
         final items = sniffer.items;
         final anyProbing = items.any((v) => v.isProbing);
         return SafeArea(
@@ -2073,7 +2127,7 @@ class SniffedVideosSheet extends StatelessWidget {
                   Row(
                     children: [
                       Text(
-                        '嗅探到 ${items.length} 个视频',
+                        l10n.s.brwSniffedVideosCount('${items.length}'),
                         style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.w600,
                             ),
@@ -2087,7 +2141,7 @@ class SniffedVideosSheet extends StatelessWidget {
                         ),
                         const SizedBox(width: 6),
                         Text(
-                          '探测时长与大小…',
+                          l10n.s.brwProbingDurationSize,
                           style: TextStyle(
                             fontSize: 12,
                             color: colorScheme.onSurfaceVariant,
@@ -2098,9 +2152,9 @@ class SniffedVideosSheet extends StatelessWidget {
                   ),
                   const SizedBox(height: 10),
                   if (items.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 28),
-                      child: Center(child: Text('暂未嗅探到可下载的视频资源')),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 28),
+                      child: Center(child: Text(l10n.s.brwNoSniffedVideos)),
                     )
                   else
                     Flexible(
@@ -2139,7 +2193,7 @@ class SniffedVideosSheet extends StatelessWidget {
                                       ),
                                       IconButton(
                                         key: Key('sniffed_rename_btn_$idx'),
-                                        tooltip: '修改文件名',
+                                        tooltip: l10n.s.brwRenameFileTooltip,
                                         visualDensity: VisualDensity.compact,
                                         icon: const Icon(
                                           Icons.edit_outlined,
@@ -2174,8 +2228,8 @@ class SniffedVideosSheet extends StatelessWidget {
                                           label: video.formattedSize,
                                         ),
                                       if (video.isProbing)
-                                        const _SniffedMetaChip(
-                                          label: '探测中…',
+                                        _SniffedMetaChip(
+                                          label: l10n.s.brwProbing,
                                         ),
                                     ],
                                   ),
@@ -2189,15 +2243,19 @@ class SniffedVideosSheet extends StatelessWidget {
                                               vIdx < video.variants.length;
                                               vIdx++)
                                             Padding(
-                                              padding: const EdgeInsets.only(
-                                                right: 6,
+                                              padding:
+                                                  const EdgeInsetsDirectional.only(
+                                                end: 6,
                                               ),
                                               child: ChoiceChip(
                                                 visualDensity:
                                                     VisualDensity.compact,
                                                 label: Text(
                                                   vIdx == 0
-                                                      ? '${video.variants[vIdx].label} (最高清)'
+                                                      ? l10n.s.brwVariantHighest(
+                                                          video.variants[vIdx]
+                                                              .label,
+                                                        )
                                                       : video.variants[vIdx].label,
                                                   style: const TextStyle(
                                                     fontSize: 11.5,
@@ -2244,7 +2302,7 @@ class SniffedVideosSheet extends StatelessWidget {
                                           Icons.play_arrow_rounded,
                                           size: 18,
                                         ),
-                                        label: const Text('播放'),
+                                        label: Text(l10n.s.brwPlay),
                                         onPressed: () => onPlay(video),
                                       ),
                                       const SizedBox(width: 8),
@@ -2260,7 +2318,7 @@ class SniffedVideosSheet extends StatelessWidget {
                                           Icons.library_add_outlined,
                                           size: 16,
                                         ),
-                                        label: const Text('网络库'),
+                                        label: Text(l10n.s.tabNetworkLibrary),
                                         onPressed: () => onSaveToLibrary(video),
                                       ),
                                       const Spacer(),
@@ -2277,7 +2335,7 @@ class SniffedVideosSheet extends StatelessWidget {
                                           Icons.download_rounded,
                                           size: 17,
                                         ),
-                                        label: const Text('下载'),
+                                        label: Text(l10n.s.brwDownload),
                                         onPressed: () => onDownload(video),
                                       ),
                                     ],
@@ -2371,27 +2429,28 @@ class _RenameSniffedVideoDialogState extends State<_RenameSniffedVideoDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return AlertDialog(
-      title: const Text('自定义文件名'),
+      title: Text(l10n.s.brwCustomFileNameTitle),
       content: TextField(
         controller: _ctrl,
         autofocus: true,
         textInputAction: TextInputAction.done,
         onSubmitted: (v) => Navigator.pop(context, v.trim()),
-        decoration: const InputDecoration(
-          labelText: '下载文件名（不含扩展名）',
-          border: OutlineInputBorder(),
+        decoration: InputDecoration(
+          labelText: l10n.s.brwDownloadFileNameLabel,
+          border: const OutlineInputBorder(),
           isDense: true,
         ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(l10n.s.commonCancel),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, _ctrl.text.trim()),
-          child: const Text('确定'),
+          child: Text(l10n.s.commonConfirm),
         ),
       ],
     );
@@ -2466,6 +2525,7 @@ class _UserscriptSheetState extends State<_UserscriptSheet> {
   }
 
   Future<void> _importFromFile() async {
+    final l10n = AppLocalizations.of(context);
     try {
       final files = await FilePicker.pickFiles(type: FileType.any);
       if (files.isEmpty) return;
@@ -2476,7 +2536,7 @@ class _UserscriptSheetState extends State<_UserscriptSheet> {
         if (!mounted) return;
         showQuickFeedbackSnackBar(
           ScaffoldMessenger.of(context),
-          message: '所选文件内容为空',
+          message: l10n.s.brwSelectedFileEmpty,
         );
         return;
       }
@@ -2490,13 +2550,13 @@ class _UserscriptSheetState extends State<_UserscriptSheet> {
       if (!mounted) return;
       showQuickFeedbackSnackBar(
         ScaffoldMessenger.of(context),
-        message: '已导入脚本：${picked.name}',
+        message: l10n.s.brwScriptImported(picked.name),
       );
     } catch (e) {
       if (!mounted) return;
       showQuickFeedbackSnackBar(
         ScaffoldMessenger.of(context),
-        message: '导入失败：$e',
+        message: l10n.s.brwImportFailed('$e'),
       );
     }
   }
@@ -2515,6 +2575,7 @@ class _UserscriptSheetState extends State<_UserscriptSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final colorScheme = Theme.of(context).colorScheme;
     return SafeArea(
       child: ConstrainedBox(
@@ -2522,9 +2583,9 @@ class _UserscriptSheetState extends State<_UserscriptSheet> {
           maxHeight: MediaQuery.sizeOf(context).height * 0.85,
         ),
         child: Padding(
-          padding: EdgeInsets.only(
-            left: 16,
-            right: 16,
+          padding: EdgeInsetsDirectional.only(
+            start: 16,
+            end: 16,
             top: 16,
             bottom: MediaQuery.viewInsetsOf(context).bottom + 16,
           ),
@@ -2534,15 +2595,15 @@ class _UserscriptSheetState extends State<_UserscriptSheet> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Via / 用户脚本管理 (${widget.scripts.length})',
+                  l10n.s.brwUserscriptSheetTitle('${widget.scripts.length}'),
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 8),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   secondary: const Icon(Icons.bug_report_outlined),
-                  title: const Text('页面调试器（Eruda）'),
-                  subtitle: const Text('CDN 按需加载（0 体积增量），开启后显示悬浮调试球'),
+                  title: Text(l10n.s.brwErudaTitle),
+                  subtitle: Text(l10n.s.brwErudaSubtitle),
                   value: _erudaEnabled,
                   onChanged: (v) async {
                     setState(() => _erudaEnabled = v);
@@ -2576,12 +2637,12 @@ class _UserscriptSheetState extends State<_UserscriptSheet> {
                           TextButton.icon(
                             onPressed: () => widget.onRunNow(widget.scripts[i]),
                             icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                            label: const Text('运行'),
+                            label: Text(l10n.s.brwRun),
                           ),
                           TextButton.icon(
                             onPressed: () => _editScript(i),
                             icon: const Icon(Icons.edit_outlined, size: 16),
-                            label: const Text('编辑'),
+                            label: Text(l10n.s.commonEdit),
                           ),
                           TextButton.icon(
                             style: TextButton.styleFrom(
@@ -2596,7 +2657,7 @@ class _UserscriptSheetState extends State<_UserscriptSheet> {
                               Icons.delete_outline_rounded,
                               size: 16,
                             ),
-                            label: const Text('删除'),
+                            label: Text(l10n.s.commonDelete),
                           ),
                         ],
                       ),
@@ -2606,9 +2667,9 @@ class _UserscriptSheetState extends State<_UserscriptSheet> {
                 TextField(
                   controller: _codeCtrl,
                   maxLines: 4,
-                  decoration: const InputDecoration(
-                    labelText: '粘贴 JS 用户脚本（支持 // ==UserScript==）',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    labelText: l10n.s.brwPasteUserscriptLabel,
+                    border: const OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -2617,13 +2678,13 @@ class _UserscriptSheetState extends State<_UserscriptSheet> {
                     OutlinedButton.icon(
                       onPressed: _importFromFile,
                       icon: const Icon(Icons.upload_file_rounded, size: 18),
-                      label: const Text('导入文件'),
+                      label: Text(l10n.s.brwImportFile),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: FilledButton(
                         onPressed: _addScript,
-                        child: const Text('添加脚本'),
+                        child: Text(l10n.s.brwAddScript),
                       ),
                     ),
                   ],
@@ -2637,20 +2698,20 @@ class _UserscriptSheetState extends State<_UserscriptSheet> {
                       tilePadding: EdgeInsets.zero,
                       childrenPadding: const EdgeInsets.only(bottom: 8),
                       leading: const Icon(Icons.terminal_rounded, size: 20),
-                      title: Text('控制台日志 (${logs.length})'),
+                      title: Text(l10n.s.brwConsoleLogsTitle('${logs.length}')),
                       trailing: logs.isEmpty
                           ? null
                           : TextButton(
                               onPressed: widget.onClearLogs,
-                              child: const Text('清空'),
+                              child: Text(l10n.s.commonClear),
                             ),
                       children: [
                         if (logs.isEmpty)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 12),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
                             child: Text(
-                              '暂无日志（网页 console 输出和脚本报错会显示在这里）',
-                              style: TextStyle(fontSize: 12),
+                              l10n.s.brwConsoleLogsEmpty,
+                              style: const TextStyle(fontSize: 12),
                             ),
                           )
                         else
@@ -2735,25 +2796,26 @@ class _UserscriptEditDialogState extends State<_UserscriptEditDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return AlertDialog(
-      title: const Text('编辑脚本'),
+      title: Text(l10n.s.brwEditScriptTitle),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: _nameCtrl,
-              decoration: const InputDecoration(
-                labelText: '脚本名称',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: l10n.s.brwScriptNameLabel,
+                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: _matchesCtrl,
-              decoration: const InputDecoration(
-                labelText: '匹配规则（逗号分隔，如 *://*/*）',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: l10n.s.brwScriptMatchesLabel,
+                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 10),
@@ -2761,9 +2823,9 @@ class _UserscriptEditDialogState extends State<_UserscriptEditDialog> {
               controller: _codeCtrl,
               maxLines: 8,
               style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-              decoration: const InputDecoration(
-                labelText: 'JS 代码',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: l10n.s.brwScriptCodeLabel,
+                border: const OutlineInputBorder(),
               ),
             ),
           ],
@@ -2772,7 +2834,7 @@ class _UserscriptEditDialogState extends State<_UserscriptEditDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+          child: Text(l10n.s.commonCancel),
         ),
         FilledButton(
           onPressed: () {
@@ -2793,7 +2855,7 @@ class _UserscriptEditDialogState extends State<_UserscriptEditDialog> {
               ),
             );
           },
-          child: const Text('保存'),
+          child: Text(l10n.s.commonSave),
         ),
       ],
     );
@@ -2833,8 +2895,9 @@ class _BookmarkSaveDialogState extends State<_BookmarkSaveDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return AlertDialog(
-      title: const Text('添加书签'),
+      title: Text(l10n.s.brwAddBookmark),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -2842,18 +2905,18 @@ class _BookmarkSaveDialogState extends State<_BookmarkSaveDialog> {
           children: [
             TextField(
               controller: _titleCtrl,
-              decoration: const InputDecoration(
-                labelText: '名称',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: l10n.s.brwNameLabel,
+                border: const OutlineInputBorder(),
                 isDense: true,
               ),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _folderCtrl,
-              decoration: const InputDecoration(
-                labelText: '分组（留空为未分组，或输入新分组名）',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: l10n.s.brwFolderInputLabel,
+                border: const OutlineInputBorder(),
                 isDense: true,
               ),
             ),
@@ -2864,7 +2927,7 @@ class _BookmarkSaveDialogState extends State<_BookmarkSaveDialog> {
                 runSpacing: 4,
                 children: [
                   ActionChip(
-                    label: const Text('未分组'),
+                    label: Text(l10n.s.brwUngrouped),
                     onPressed: () => _folderCtrl.clear(),
                   ),
                   for (final folder in widget.existingFolders)
@@ -2881,14 +2944,14 @@ class _BookmarkSaveDialogState extends State<_BookmarkSaveDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(l10n.s.commonCancel),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(
             context,
             (title: _titleCtrl.text.trim(), folder: _folderCtrl.text.trim()),
           ),
-          child: const Text('保存'),
+          child: Text(l10n.s.commonSave),
         ),
       ],
     );
@@ -2927,8 +2990,9 @@ class _BookmarkFolderPickerDialogState
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return AlertDialog(
-      title: const Text('移动书签分组'),
+      title: Text(l10n.s.brwMoveBookmarkFolderTitle),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -2936,9 +3000,9 @@ class _BookmarkFolderPickerDialogState
           children: [
             TextField(
               controller: _folderCtrl,
-              decoration: const InputDecoration(
-                labelText: '分组名称（留空为未分组）',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: l10n.s.brwFolderNameInputLabel,
+                border: const OutlineInputBorder(),
                 isDense: true,
               ),
             ),
@@ -2949,7 +3013,7 @@ class _BookmarkFolderPickerDialogState
                 runSpacing: 4,
                 children: [
                   ActionChip(
-                    label: const Text('未分组'),
+                    label: Text(l10n.s.brwUngrouped),
                     onPressed: () => _folderCtrl.clear(),
                   ),
                   for (final folder in widget.existingFolders)
@@ -2966,11 +3030,11 @@ class _BookmarkFolderPickerDialogState
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(l10n.s.commonCancel),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, _folderCtrl.text.trim()),
-          child: const Text('确定'),
+          child: Text(l10n.s.commonConfirm),
         ),
       ],
     );
@@ -3057,7 +3121,7 @@ class _BrowserPopupDialog extends StatefulWidget {
 }
 
 class _BrowserPopupDialogState extends State<_BrowserPopupDialog> {
-  String _title = '打开窗口';
+  String? _title;
   double _progress = 0.0;
   String? _error;
   InAppWebViewController? _ctrl;
@@ -3073,18 +3137,19 @@ class _BrowserPopupDialogState extends State<_BrowserPopupDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final colorScheme = Theme.of(context).colorScheme;
     return Dialog.fullscreen(
       child: Scaffold(
         appBar: AppBar(
           toolbarHeight: 48,
           leading: IconButton(
-            tooltip: '关闭窗口',
+            tooltip: l10n.s.brwCloseWindowTooltip,
             icon: const Icon(Icons.close_rounded),
             onPressed: () => Navigator.of(context).maybePop(),
           ),
           title: Text(
-            _title,
+            _title ?? l10n.s.brwOpenWindowTitle,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 15),
@@ -3127,7 +3192,10 @@ class _BrowserPopupDialogState extends State<_BrowserPopupDialog> {
                   );
                   if (!mounted) return;
                   setState(() {
-                    _error = '页面加载失败：${error.description} (${error.type})';
+                    _error = l10n.s.brwPageLoadFailed(
+                      error.description,
+                      '${error.type}',
+                    );
                   });
                 }
               },
@@ -3157,11 +3225,11 @@ class _BrowserPopupDialogState extends State<_BrowserPopupDialog> {
                                 _ctrl?.reload();
                               },
                               icon: const Icon(Icons.refresh_rounded),
-                              label: const Text('重试'),
+                              label: Text(l10n.s.commonRetry),
                             ),
                             OutlinedButton(
                               onPressed: () => Navigator.of(context).pop(),
-                              child: const Text('关闭'),
+                              child: Text(l10n.s.commonClose),
                             ),
                           ],
                         ),

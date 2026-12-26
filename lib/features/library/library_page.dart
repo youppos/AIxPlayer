@@ -142,6 +142,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   int _loadGeneration = 0;
 
   Future<void> _loadData({bool silent = false}) async {
+    final l10n = AppLocalizations.of(context);
     final generation = ++_loadGeneration;
     if (!silent) {
       setState(() => _loading = true);
@@ -153,7 +154,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       if (kIsWeb && allSources.isEmpty) {
         final demoConfig = SourceConfig(
           id: 'web_demo_source',
-          name: 'Web 演示媒体库',
+          name: l10n.s.libWebDemoLibrary,
           type: MediaSourceType.local,
           rootPath: '/demo',
           createdAt: DateTime.now(),
@@ -300,9 +301,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     if (nextUnreachable.isNotEmpty &&
         (showSnackOnFailure || !_notifiedOfflineThisSession)) {
       _notifiedOfflineThisSession = true;
+      final l10n = AppLocalizations.of(context);
       final firstMsg = nextUnreachable.values.first;
       final suffix = nextUnreachable.length > 1
-          ? '（共 ${nextUnreachable.length} 个网络源暂时离线）'
+          ? l10n.s.libOfflineSourcesSuffix('${nextUnreachable.length}')
           : '';
       _showSnack('$firstMsg$suffix', duration: const Duration(seconds: 4));
     }
@@ -387,9 +389,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       }
       await ref.read(feedControllerProvider.notifier).reloadFromRepository();
       await _loadData();
-      _showSnack('已完成 $enriched 个视频的 AI 识片/刮削');
+      if (mounted) {
+        _showSnack(AppLocalizations.of(context).s.libBatchEnrichDone('$enriched'));
+      }
     } catch (e) {
-      _showSnack('识片/刮削失败：$e');
+      if (mounted) {
+        _showSnack(AppLocalizations.of(context).s.libBatchEnrichFailed('$e'));
+      }
     } finally {
       if (mounted) setState(() => _batchBusy = false);
     }
@@ -429,9 +435,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         });
       }
       await _loadData();
-      _showSnack('已缓存 $cachedCount 个网络视频到本地');
+      if (mounted) {
+        _showSnack(
+          AppLocalizations.of(context).s.libBatchCacheDone('$cachedCount'),
+        );
+      }
     } catch (e) {
-      _showSnack('缓存失败：$e');
+      if (mounted) {
+        _showSnack(AppLocalizations.of(context).s.libBatchCacheFailed('$e'));
+      }
     } finally {
       if (mounted) setState(() => _batchBusy = false);
     }
@@ -456,7 +468,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         });
       }
       await _loadData();
-      _showSnack('已清除 $removed 个本地缓存');
+      if (mounted) {
+        _showSnack(
+          AppLocalizations.of(context).s.libBatchClearCacheDone('$removed'),
+        );
+      }
     } finally {
       if (mounted) setState(() => _batchBusy = false);
     }
@@ -479,7 +495,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       }
       await ref.read(feedControllerProvider.notifier).reloadFromRepository();
       await _loadData();
-      _showSnack('已恢复 ${targets.length} 个视频');
+      if (mounted) {
+        _showSnack(
+          AppLocalizations.of(context)
+              .s
+              .libBatchRestoreInterestedDone('${targets.length}'),
+        );
+      }
     } finally {
       if (mounted) setState(() => _batchBusy = false);
     }
@@ -543,13 +565,22 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       await ref.read(feedControllerProvider.notifier).reloadFromRepository();
       await _loadData();
       final failed = targets.length - restoredCount;
-      _showSnack(failed == 0
-          ? '已从待清理箱恢复 $restoredCount 个视频'
-          : '已恢复 $restoredCount 个，$failed 个未恢复，请检查原目录或同名文件');
+      if (mounted) {
+        final l10n = AppLocalizations.of(context);
+        _showSnack(
+          failed == 0
+              ? l10n.s.libBatchRestoreTrashDone('$restoredCount')
+              : l10n.s.libBatchRestoreTrashPartial('$restoredCount', '$failed'),
+        );
+      }
     } on MediaTrashCancelledException {
-      _showSnack('已取消恢复');
+      if (mounted) {
+        _showSnack(AppLocalizations.of(context).s.libRestoreCancelled);
+      }
     } catch (e) {
-      _showSnack('恢复失败：$e');
+      if (mounted) {
+        _showSnack(AppLocalizations.of(context).s.libRestoreFailed('$e'));
+      }
     } finally {
       if (mounted) setState(() => _batchBusy = false);
     }
@@ -568,26 +599,32 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           targets.fold<int>(0, (sum, item) => sum + item.sizeBytes);
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('确认永久删除'),
-          content: Text(
-            '确定要永久删除选中的 ${targets.length} 个视频（共 ${_formatSize(totalBytes)}）吗？此操作无法撤销。',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(ctx).colorScheme.error,
-                foregroundColor: Theme.of(ctx).colorScheme.onError,
+        builder: (ctx) {
+          final dL10n = AppLocalizations.of(ctx);
+          return AlertDialog(
+            title: Text(dL10n.s.libBatchDeletePermTitle),
+            content: Text(
+              dL10n.s.libBatchDeletePermBody(
+                '${targets.length}',
+                _formatSize(totalBytes),
               ),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('永久删除'),
             ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text(dL10n.s.commonCancel),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(ctx).colorScheme.error,
+                  foregroundColor: Theme.of(ctx).colorScheme.onError,
+                ),
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text(dL10n.s.libPermDeleteBtn),
+              ),
+            ],
+          );
+        },
       );
       if (confirmed != true || !mounted) return;
     }
@@ -646,13 +683,24 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       }
       await ref.read(feedControllerProvider.notifier).reloadFromRepository();
       await _loadData();
-      _showSnack(
-        permanent ? '已永久删除 $processed 个视频' : '已移入待清理箱：$processed 个视频',
-      );
+      if (mounted) {
+        final l10n = AppLocalizations.of(context);
+        _showSnack(
+          permanent
+              ? l10n.s.libBatchDeletedPermSnack('$processed')
+              : l10n.s.libBatchMovedTrashSnack('$processed'),
+        );
+      }
     } on MediaTrashCancelledException {
-      _showSnack('已取消清理');
+      if (mounted) {
+        _showSnack(AppLocalizations.of(context).s.libCleanupCancelled);
+      }
     } catch (e) {
-      _showSnack('操作失败：$e');
+      if (mounted) {
+        _showSnack(
+          AppLocalizations.of(context).s.errGenericFailed('$e'),
+        );
+      }
     } finally {
       if (mounted) setState(() => _batchBusy = false);
     }
@@ -765,27 +813,27 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   Future<void> _deleteSource(SourceConfig config) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除数据源'),
-        content: Text(
-          '确定要移除数据源「${config.name}」吗？\n'
-          '这将清除该源在媒体库中的索引记录，不会删除设备或 NAS 上的原始视频文件。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
-              foregroundColor: Theme.of(ctx).colorScheme.onError,
+      builder: (ctx) {
+        final dL10n = AppLocalizations.of(ctx);
+        return AlertDialog(
+          title: Text(dL10n.s.libDeleteSourceTitle),
+          content: Text(dL10n.s.libDeleteSourceBody(config.name)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(dL10n.s.commonCancel),
             ),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(ctx).colorScheme.error,
+                foregroundColor: Theme.of(ctx).colorScheme.onError,
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(dL10n.s.commonDelete),
+            ),
+          ],
+        );
+      },
     );
     if (confirmed != true) return;
 
@@ -800,7 +848,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     _setFolderPath('');
     await ref.read(feedControllerProvider.notifier).reloadFromRepository();
     await _loadData();
-    _showSnack('已移除数据源「${config.name}」');
+    if (mounted) {
+      _showSnack(
+        AppLocalizations.of(context).s.libSourceRemovedSnack(config.name),
+      );
+    }
   }
 
   Future<void> _showSourceActions(SourceConfig config) async {
@@ -813,79 +865,85 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (sheetCtx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const SizedBox(height: 10),
-          Container(
-            width: 38,
-            height: 4,
-            decoration: BoxDecoration(
-              color: tokens.hairlineSeparator,
-              borderRadius: BorderRadius.circular(2),
+      builder: (sheetCtx) {
+        final sL10n = AppLocalizations.of(sheetCtx);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: tokens.hairlineSeparator,
+                borderRadius: BorderRadius.circular(2),
+              ),
             ),
-          ),
-          ListTile(
-            leading: Icon(
-              config.type == MediaSourceType.smb
-                  ? Icons.dns_outlined
-                  : Icons.folder_outlined,
-              color: scheme.primary,
-            ),
-            title: Text(
-              config.name,
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            subtitle: Text(
-              config.type == MediaSourceType.smb
-                  ? '${config.host}:${config.port}/${config.shareName}'
-                  : config.rootPath,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const Divider(height: 1),
-          ListTile(
-            leading: const Icon(Icons.edit_outlined),
-            title: const Text('修改配置'),
-            onTap: () {
-              Navigator.of(sheetCtx).pop();
-              _editSource(config);
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.refresh_rounded),
-            title: const Text('重新扫描'),
-            onTap: () {
-              Navigator.of(sheetCtx).pop();
-              _scanSource(config);
-            },
-          ),
-          if (config.type == MediaSourceType.smb ||
-              config.type == MediaSourceType.webdav ||
-              (config.type == MediaSourceType.remoteFeed &&
-                  (config.rootPath.startsWith('http://') ||
-                      config.rootPath.startsWith('https://'))))
             ListTile(
-              key: const Key('source_sheet_speed_test'),
-              leading: const Icon(Icons.speed_rounded),
-              title: const Text('网络测速'),
+              leading: Icon(
+                config.type == MediaSourceType.smb
+                    ? Icons.dns_outlined
+                    : Icons.folder_outlined,
+                color: scheme.primary,
+              ),
+              title: Text(
+                config.name,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: Text(
+                config.type == MediaSourceType.smb
+                    ? '${config.host}:${config.port}/${config.shareName}'
+                    : config.rootPath,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: Text(sL10n.s.libSourceEditConfig),
               onTap: () {
                 Navigator.of(sheetCtx).pop();
-                _showSourceSpeedTestDialog(config);
+                _editSource(config);
               },
             ),
-          ListTile(
-            leading: Icon(Icons.delete_outline_rounded, color: scheme.error),
-            title: Text('删除数据源', style: TextStyle(color: scheme.error)),
-            onTap: () {
-              Navigator.of(sheetCtx).pop();
-              _deleteSource(config);
-            },
-          ),
-          const SizedBox(height: 8),
-        ],
-      ),
+            ListTile(
+              leading: const Icon(Icons.refresh_rounded),
+              title: Text(sL10n.s.libSourceRescan),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                _scanSource(config);
+              },
+            ),
+            if (config.type == MediaSourceType.smb ||
+                config.type == MediaSourceType.webdav ||
+                (config.type == MediaSourceType.remoteFeed &&
+                    (config.rootPath.startsWith('http://') ||
+                        config.rootPath.startsWith('https://'))))
+              ListTile(
+                key: const Key('source_sheet_speed_test'),
+                leading: const Icon(Icons.speed_rounded),
+                title: Text(sL10n.s.libSourceSpeedTest),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  _showSourceSpeedTestDialog(config);
+                },
+              ),
+            ListTile(
+              leading: Icon(Icons.delete_outline_rounded, color: scheme.error),
+              title: Text(
+                sL10n.s.libDeleteSourceTitle,
+                style: TextStyle(color: scheme.error),
+              ),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                _deleteSource(config);
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        );
+      },
     );
   }
 
@@ -973,15 +1031,26 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               );
         }
         await ref.read(feedControllerProvider.notifier).reloadFromRepository();
+        if (!mounted) return;
+        final l10n = AppLocalizations.of(context);
         final skipped = source.lastScanErrors.length;
-        final cancelledNote = _cancelNetworkScan ? '（已手动停止，保留已扫描内容）' : '';
-        final limitNote = source.lastScanReachedLimit
-            ? '（已达单次扫描上限，建议指定子目录精准扫描）'
-            : '';
-        final skipNote = skipped > 0 ? '，跳过 $skipped 个异常目录' : '';
-        final removedNote = removedCount > 0 ? '，已清理 $removedCount 个失效记录' : '';
+        final cancelledNote =
+            _cancelNetworkScan ? l10n.s.libScanCancelledNote : '';
+        final limitNote =
+            source.lastScanReachedLimit ? l10n.s.libScanLimitNote : '';
+        final skipNote =
+            skipped > 0 ? l10n.s.libScanSkippedNote('$skipped') : '';
+        final removedNote =
+            removedCount > 0 ? l10n.s.libScanRemovedNote('$removedCount') : '';
         _showSnack(
-          '扫描完成：在「${config.name}」发现 ${discovered.length} 个视频$removedNote$skipNote$limitNote$cancelledNote',
+          l10n.s.libScanDoneRemote(
+            config.name,
+            '${discovered.length}',
+            removedNote,
+            skipNote,
+            limitNote,
+            cancelledNote,
+          ),
         );
         return;
       }
@@ -1015,15 +1084,26 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               );
         }
         await ref.read(feedControllerProvider.notifier).reloadFromRepository();
+        if (!mounted) return;
+        final l10n = AppLocalizations.of(context);
         final skipped = progressive.lastScanErrors.length;
-        final cancelledNote = _cancelNetworkScan ? '（已手动停止，保留已扫描内容）' : '';
-        final limitNote = progressive.lastScanReachedLimit
-            ? '（已达单次扫描上限，建议指定子目录精准扫描）'
-            : '';
-        final skipNote = skipped > 0 ? '，跳过 $skipped 个异常目录' : '';
-        final removedNote = removedCount > 0 ? '，已清理 $removedCount 个失效记录' : '';
+        final cancelledNote =
+            _cancelNetworkScan ? l10n.s.libScanCancelledNote : '';
+        final limitNote =
+            progressive.lastScanReachedLimit ? l10n.s.libScanLimitNote : '';
+        final skipNote =
+            skipped > 0 ? l10n.s.libScanSkippedNote('$skipped') : '';
+        final removedNote =
+            removedCount > 0 ? l10n.s.libScanRemovedNote('$removedCount') : '';
         _showSnack(
-          '扫描完成：在「${config.name}」发现 ${discovered.length} 个视频$removedNote$skipNote$limitNote$cancelledNote',
+          l10n.s.libScanDoneRemote(
+            config.name,
+            '${discovered.length}',
+            removedNote,
+            skipNote,
+            limitNote,
+            cancelledNote,
+          ),
         );
         return;
       }
@@ -1057,20 +1137,28 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             );
       }
       await ref.read(feedControllerProvider.notifier).reloadFromRepository();
+      if (!mounted) return;
+      final l10n = AppLocalizations.of(context);
       if (removedCount > 0) {
         _showSnack(
-          '扫描完成：在「${config.name}」发现 ${discovered.length} 个视频，已清理 $removedCount 个失效记录',
+          l10n.s.libScanDoneLocalRemoved(
+            config.name,
+            '${discovered.length}',
+            '$removedCount',
+          ),
         );
       } else {
-        _showSnack('扫描完成：在「${config.name}」发现 ${discovered.length} 个视频');
+        _showSnack(
+          l10n.s.libScanDoneLocal(config.name, '${discovered.length}'),
+        );
       }
     } catch (e) {
-      final msg = switch (config.type) {
-        MediaSourceType.smb => formatSmbErrorMessage(e),
-        MediaSourceType.nfs => formatNfsErrorMessage(e),
-        _ => '$e',
-      };
-      _showSnack('扫描失败：$msg');
+      if (mounted) {
+        final l10n = AppLocalizations.of(context);
+        _showSnack(
+          l10n.s.libScanFailed(localizeNetworkSourceError(e, l10n)),
+        );
+      }
     } finally {
       if (mounted && _networkScanProgress != null) {
         setState(() {
@@ -1087,28 +1175,29 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   ) async {
     final goGrant = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('开启「所有文件访问权限」'),
-        content: const Text(
-          '首次隐藏文件夹需要开启「所有文件访问权限」，仅需开启一次，之后即可一键自动隐藏/恢复任意文件夹。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('去开启'),
-          ),
-        ],
-      ),
+      builder: (ctx) {
+        final dL10n = AppLocalizations.of(ctx);
+        return AlertDialog(
+          title: Text(dL10n.s.libAllFilesAccessTitle),
+          content: Text(dL10n.s.libAllFilesAccessBody),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(dL10n.s.commonCancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(dL10n.s.libAllFilesAccessGrantBtn),
+            ),
+          ],
+        );
+      },
     );
     if (goGrant != true || !mounted) return false;
     final granted = await service.requestAllFilesAccess();
     if (!mounted) return false;
     if (!granted) {
-      _showSnack('未开启「所有文件访问权限」，已取消隐藏');
+      _showSnack(AppLocalizations.of(context).s.libAllFilesAccessDeniedSnack);
     }
     return granted;
   }
@@ -1122,8 +1211,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   }
 
   Future<void> _importLegacyVideos() async {
-    final ok = await _confirmMove('迁移旧版私密视频？',
-      '迁移后可从资源库和刷片中直接播放，仅受现有应用锁保护，不再单独验证身份。');
+    final l10n = AppLocalizations.of(context);
+    final ok = await _confirmMove(
+      l10n.s.libMigrateLegacyTitle,
+      l10n.s.libMigrateLegacyBody,
+    );
     if (!ok || !mounted) return;
     try {
       final count = await const PrivateVaultService().migrateToPrivateDownloads();
@@ -1131,9 +1223,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       await _checkLegacyVideos();
       if (!mounted) return;
       await _handlePullToRefresh();
-      if (mounted) _showSnack('已迁移 $count 个视频到私密下载');
+      if (mounted) {
+        _showSnack(AppLocalizations.of(context).s.libMigrateLegacyDone('$count'));
+      }
     } catch (e) {
-      if (mounted) _showSnack('迁移未完成：$e');
+      if (mounted) {
+        _showSnack(AppLocalizations.of(context).s.libMigrateLegacyFailed('$e'));
+      }
     }
   }
 
@@ -1141,29 +1237,50 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   Future<bool> _confirmMove(String title, String body) async =>
       await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(title),
-          content: Text(body),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('继续')),
-          ],
-        ),
+        builder: (ctx) {
+          final dL10n = AppLocalizations.of(ctx);
+          return AlertDialog(
+            title: Text(title),
+            content: Text(body),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(dL10n.s.commonCancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(dL10n.s.libContinueBtn),
+              ),
+            ],
+          );
+        },
       ) ?? false;
 
   Future<void> _moveIosVideos(List<MediaItem> items, {required bool restore}) async {
     if (_movingVideos || items.isEmpty) return;
+    final l10n = AppLocalizations.of(context);
     if (!restore && !ref.read(proEntitlementProvider).canUseFolderLock) {
-      await showProFeatureDialog(context, featureName: '锁定隐藏', description: '将相册视频移入应用私有目录。');
+      await showProFeatureDialog(
+        context,
+        featureName: l10n.s.libLockHideShort,
+        description: l10n.s.libIosMoveProDesc,
+      );
       return;
     }
     final downloads = items.first.uri.contains('/PrivateMedia/私密下载/');
-    final destination = downloads ? '「文件」App' : '系统相册';
+    final destination =
+        downloads ? l10n.s.libIosFilesAppName : l10n.s.iosDestPhotos;
     final confirmed = await _confirmMove(
-      restore ? '恢复 ${items.length} 个视频到$destination？' : '锁定隐藏 ${items.length} 个视频？',
       restore
-        ? '恢复后视频会在$destination 中可见。${downloads ? "" : "相册将创建新的视频项目。"}'
-        : '将导入约 ${_formatSize(items.fold<int>(0, (sum, e) => sum + e.sizeBytes))} 的视频，校验成功后由系统确认删除原片。这也会影响 iCloud 和其他同步设备。卸载 AIxPlayer 会删除私密视频，请先备份。可取消后多选部分视频。',
+          ? l10n.s.libIosRestoreTitle('${items.length}', destination)
+          : l10n.s.libIosLockTitle('${items.length}'),
+      restore
+          ? (downloads
+              ? l10n.s.libIosRestoreFilesBody(destination)
+              : l10n.s.libIosRestorePhotosBody(destination))
+          : l10n.s.libIosLockBody(
+              _formatSize(items.fold<int>(0, (sum, e) => sum + e.sizeBytes)),
+            ),
     );
     if (!mounted || !confirmed || _movingVideos) return;
     final cache = ref.read(networkVideoCacheProvider);
@@ -1189,9 +1306,18 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       await ref.read(feedControllerProvider.notifier).reloadFromRepository();
       if (!mounted) return;
       await _loadData(silent: true);
-      if (mounted) _showSnack(restore ? '已恢复到$destination' : '已移入私密相册，仅 AIxPlayer 可见');
+      if (mounted) {
+        final curL10n = AppLocalizations.of(context);
+        _showSnack(
+          restore
+              ? curL10n.s.libIosRestoredSnack(destination)
+              : curL10n.s.libIosMovedPrivateSnack,
+        );
+      }
     } catch (e) {
-      if (mounted) _showSnack('操作未完成，请刷新资源库核对：$e');
+      if (mounted) {
+        _showSnack(AppLocalizations.of(context).s.libIosMoveFailedSnack('$e'));
+      }
     } finally {
       if (mounted) setState(() => _movingVideos = false);
     }
@@ -1202,6 +1328,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     String folderAbsPath,
     bool currentlyHidden,
   ) async {
+    final l10n = AppLocalizations.of(context);
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
       if (folderAbsPath.startsWith('phasset-album://') ||
           folderAbsPath.endsWith('/PrivateMedia/私密相册') ||
@@ -1209,8 +1336,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         await _moveIosVideos(folder.recursiveItems, restore: !folderAbsPath.startsWith('phasset-album://'));
         return;
       }
-      if (!currentlyHidden && !await _confirmMove('锁定隐藏整个文件夹？',
-          '文件夹中的所有文件都会从「文件」App 移入 AIxPlayer，卸载应用会删除这些文件。请先备份。')) { return; }
+      if (!currentlyHidden &&
+          !await _confirmMove(
+            l10n.s.libIosLockFolderTitle,
+            l10n.s.libIosLockFolderBody,
+          )) {
+        return;
+      }
       if (!mounted) return;
     }
 
@@ -1240,7 +1372,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     }
 
     if (!res.ok) {
-      _showSnack(res.message.isNotEmpty ? res.message : '切换文件夹可见性失败');
+      _showSnack(
+        res.message.isNotEmpty
+            ? res.message
+            : AppLocalizations.of(context).s.libToggleFolderVisFailed,
+      );
       return;
     }
 
@@ -1264,11 +1400,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             .read(mediaStatsRepositoryProvider)
             .upsertDiscoveredItems(hiddenItems);
       }
-      _showSnack(
-        res.message.isNotEmpty
-            ? res.message
-            : '已锁定隐藏「${folder.name}」（仅本 App 可见）',
-      );
+      if (mounted) {
+        _showSnack(
+          res.message.isNotEmpty
+              ? res.message
+              : AppLocalizations.of(context).s.libFolderHiddenSnack(folder.name),
+        );
+      }
     } else {
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
         final cfg = _sources.where((s) => s.id == sourceId).firstOrNull;
@@ -1276,11 +1414,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           await _scanSource(cfg);
         }
       }
-      _showSnack(
-        res.message.isNotEmpty
-            ? res.message
-            : '已取消隐藏「${folder.name}」（已通知系统相册重新扫描）',
-      );
+      if (mounted) {
+        _showSnack(
+          res.message.isNotEmpty
+              ? res.message
+              : AppLocalizations.of(context)
+                  .s
+                  .libFolderUnhiddenSnack(folder.name),
+        );
+      }
     }
     await _loadData(silent: true);
   }
@@ -1301,10 +1443,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           .syncLocalMediaIncremental(force: true);
       await _loadData(silent: true);
       if (!mounted) return;
+      final l10n = AppLocalizations.of(context);
       if (result.addedCount > 0) {
-        _showSnack('已刷新，新发现 ${result.addedCount} 个本地视频');
+        _showSnack(l10n.s.libLocalRefreshedNew('${result.addedCount}'));
       } else {
-        _showSnack('本地媒体库已是最新（共 ${result.discoveredCount} 个视频）');
+        _showSnack(
+          l10n.s.libLocalRefreshedUpToDate('${result.discoveredCount}'),
+        );
       }
       return;
     }
@@ -1367,23 +1512,29 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     await feedCtrl.reloadFromRepository();
     await _loadData(silent: true);
     if (mounted) {
+      final l10n = AppLocalizations.of(context);
       if (failedSources == targets.length) {
-        _showSnack('网络库刷新失败，请检查网络连接后重试');
+        _showSnack(l10n.s.libNetRefreshFailed);
       } else {
-        final removedNote = totalRemoved > 0 ? '，已清理 $totalRemoved 个失效记录' : '';
-        final failNote = failedSources > 0 ? '，$failedSources 个源刷新失败' : '';
-        _showSnack('网络库已刷新（共 $totalDiscovered 个视频$removedNote$failNote）');
+        final removedNote =
+            totalRemoved > 0 ? l10n.s.libScanRemovedNote('$totalRemoved') : '';
+        final failNote = failedSources > 0
+            ? l10n.s.libNetRefreshFailNote('$failedSources')
+            : '';
+        _showSnack(
+          l10n.s.libNetRefreshed('$totalDiscovered', removedNote, failNote),
+        );
       }
     }
   }
 
   Future<void> _openColdCleanupAssistant() async {
+    final l10n = AppLocalizations.of(context);
     if (!ref.read(proEntitlementProvider).canUseCleanupAndDuplicates) {
       await showProFeatureDialog(
         context,
-        featureName: '重复视频检测与硬盘瘦身助手',
-        description:
-            '冷门大文件分析与重复视频指纹查重清理将在 Pro 版本中开放。日常删除与待清理箱回收站保持免费使用。',
+        featureName: l10n.s.libCleanupProName,
+        description: l10n.s.libCleanupProDesc,
       );
       return;
     }
@@ -1426,9 +1577,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 .reloadFromRepository();
             await _loadData();
           } on MediaTrashCancelledException {
-            _showSnack('已取消清理');
+            if (mounted) {
+              _showSnack(AppLocalizations.of(context).s.libCleanupCancelled);
+            }
           } catch (e) {
-            _showSnack('清理失败：$e');
+            if (mounted) {
+              _showSnack(AppLocalizations.of(context).s.libCleanupFailed('$e'));
+            }
           }
         },
         confirmInParent: _iosLocal,
@@ -1440,15 +1595,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   Future<void> _purgeIosVideos(List<MediaItem> items) async {
     // All local sources share PhotoKit. Submit their photo IDs together so
     // cancelling the system sheet also protects files from other sources.
+    final l10n = AppLocalizations.of(context);
     if (items.isEmpty || items.any((item) => item.sourceType != MediaSourceType.local)) {
-      throw StateError('无法确认本地视频来源');
+      throw StateError(l10n.s.libIosUnknownLocalSource);
     }
     final feed = ref.read(feedControllerProvider.notifier);
     final revision = ref.read(localLibraryRevisionProvider.notifier);
     final local = await ref.read(mediaSourceRegistryProvider).getOrCreate(
-      const SourceConfig(
+      SourceConfig(
         id: kDefaultDeviceMediaSourceId,
-        name: '本机媒体库（默认）',
+        name: l10n.s.defaultLocalSourceName,
         type: MediaSourceType.local,
         rootPath: kDefaultDeviceMediaRoot,
       ),
@@ -1468,9 +1624,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final count = items.where((item) => removed.contains(item.id))
         .map((item) => item.uri).toSet().length;
     final failed = items.map((item) => item.uri).toSet().length - count;
-    _showSnack(failed == 0
-        ? '已删除 $count 个视频'
-        : '已删除 $count 个，$failed 个未删除，已保留记录');
+    final curL10n = AppLocalizations.of(context);
+    _showSnack(
+      failed == 0
+          ? curL10n.s.libIosDeletedCount('$count')
+          : curL10n.s.libIosDeletedPartial('$count', '$failed'),
+    );
   }
 
   Future<void> _emptyIosTrash() async {
@@ -1482,7 +1641,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       );
       if (!mounted) return;
       if (items.isEmpty) {
-        _showSnack('本地待清理箱为空');
+        _showSnack(AppLocalizations.of(context).s.libLocalTrashEmpty);
         return;
       }
       final unique = deduplicateLocalMediaItems(items);
@@ -1490,28 +1649,47 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       final hasPhotos = items.any((item) => item.uri.startsWith('phasset://'));
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('清空本地待清理箱？'),
-          content: Text(
-            '将删除全部本地待清理视频（共 ${unique.length} 个，${_formatSize(bytes)}），包括当前筛选未显示的项目。App 内文件删除后无法恢复。'
-            '${hasPhotos ? "系统会先确认相册删除，取消将停止本次全部清空。" : ""}',
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: Theme.of(ctx).colorScheme.error),
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('确认清空'),
+        builder: (ctx) {
+          final dL10n = AppLocalizations.of(ctx);
+          return AlertDialog(
+            title: Text(dL10n.s.libEmptyLocalTrashTitle),
+            content: Text(
+              hasPhotos
+                  ? dL10n.s.libEmptyLocalTrashPhotosBody(
+                      '${unique.length}',
+                      _formatSize(bytes),
+                    )
+                  : dL10n.s.libEmptyLocalTrashBody(
+                      '${unique.length}',
+                      _formatSize(bytes),
+                    ),
             ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(dL10n.s.commonCancel),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(ctx).colorScheme.error,
+                ),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(dL10n.s.libConfirmEmptyBtn),
+              ),
+            ],
+          );
+        },
       );
       if (!mounted || confirmed != true) return;
       await _purgeIosVideos(items);
     } on MediaTrashCancelledException {
-      if (mounted) _showSnack('已取消本次清空，所有视频均已保留');
+      if (mounted) {
+        _showSnack(AppLocalizations.of(context).s.libEmptyTrashCancelled);
+      }
     } catch (e) {
-      if (mounted) _showSnack('清空未完成：$e');
+      if (mounted) {
+        _showSnack(AppLocalizations.of(context).s.libEmptyTrashFailed('$e'));
+      }
     } finally {
       if (mounted) setState(() => _batchBusy = false);
     }
@@ -1543,7 +1721,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       ref.read(localLibraryRevisionProvider.notifier).bump();
     }
     await _loadData();
-    _showSnack('已清空 .swipe_trash，共释放 $totalRemoved 个文件');
+    if (mounted) {
+      _showSnack(
+        AppLocalizations.of(context).s.libEmptiedSwipeTrash('$totalRemoved'),
+      );
+    }
   }
 
   Future<void> _restoreTrashedItem(MediaItem item) async {
@@ -1562,11 +1744,19 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       );
       await ref.read(feedControllerProvider.notifier).reloadFromRepository();
       await _loadData();
-      _showSnack('已恢复：${item.title}');
+      if (mounted) {
+        _showSnack(
+          AppLocalizations.of(context).s.libRestoredItemSnack(item.title),
+        );
+      }
     } on MediaTrashCancelledException {
-      _showSnack('已取消恢复');
+      if (mounted) {
+        _showSnack(AppLocalizations.of(context).s.libRestoreCancelled);
+      }
     } catch (e) {
-      _showSnack('恢复失败：$e');
+      if (mounted) {
+        _showSnack(AppLocalizations.of(context).s.libRestoreFailed('$e'));
+      }
     }
   }
 
@@ -1611,12 +1801,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   }
 
   Future<void> _openAiSearchSheet() async {
+    final l10n = AppLocalizations.of(context);
     if (!ref.read(proEntitlementProvider).canUseAiSuite) {
       await showProFeatureDialog(
         context,
-        featureName: 'AI 自然语言语义搜片',
-        description:
-            '跨库 AI 语义搜片与重排将在 Pro 版本中开放。标题关键词搜索与分类/标签筛选均保持免费使用。',
+        featureName: l10n.s.libAiSearchProName,
+        description: l10n.s.libAiSearchProDesc,
       );
       return;
     }
@@ -1655,39 +1845,46 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     const modes = LibraryBrowseMode.values;
     final next = modes[(current.index + 1) % modes.length];
     _setBrowseMode(next);
-    _showSnack('视图已切换：${next.label}');
+    final l10n = AppLocalizations.of(context);
+    _showSnack(l10n.s.libViewSwitchedSnack(next.localizedLabel(l10n)));
   }
 
   Future<void> _openBrowseModePicker(LibraryBrowseMode current) async {
     final chosen = await showModalBottomSheet<LibraryBrowseMode>(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text(
-                '选择视频视图布局',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      builder: (ctx) {
+        final sL10n = AppLocalizations.of(ctx);
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  sL10n.s.libPickBrowseModeTitle,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
-            ),
-            for (final mode in LibraryBrowseMode.values)
-              ListTile(
-                leading: Icon(_iconForBrowseMode(mode)),
-                title: Text(mode.label),
-                trailing: current == mode
-                    ? Icon(
-                        Icons.check_rounded,
-                        color: Theme.of(ctx).colorScheme.primary,
-                      )
-                    : null,
-                onTap: () => Navigator.of(ctx).pop(mode),
-              ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
+              for (final mode in LibraryBrowseMode.values)
+                ListTile(
+                  leading: Icon(_iconForBrowseMode(mode)),
+                  title: Text(mode.localizedLabel(sL10n)),
+                  trailing: current == mode
+                      ? Icon(
+                          Icons.check_rounded,
+                          color: Theme.of(ctx).colorScheme.primary,
+                        )
+                      : null,
+                  onTap: () => Navigator.of(ctx).pop(mode),
+                ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
     );
     if (chosen != null) {
       _setBrowseMode(chosen);
@@ -1768,32 +1965,32 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
-  String _sortLabel(LibrarySort sort) {
+  String _sortLabel(LibrarySort sort, AppLocalizations l10n) {
     switch (sort) {
       case LibrarySort.newestAdded:
-        return '最近更新';
+        return l10n.s.libSortNewestShort;
       case LibrarySort.oldestAdded:
-        return '最早更新';
+        return l10n.s.libSortOldestShort;
       case LibrarySort.nameAsc:
-        return '名称 A-Z';
+        return l10n.s.libSortNameAscShort;
       case LibrarySort.nameDesc:
-        return '名称 Z-A';
+        return l10n.s.libSortNameDescShort;
       case LibrarySort.sizeDesc:
-        return '体积最大';
+        return l10n.s.libSortSizeDescShort;
       case LibrarySort.sizeAsc:
-        return '体积最小';
+        return l10n.s.libSortSizeAscShort;
       case LibrarySort.durationDesc:
-        return '时长最长';
+        return l10n.s.libSortDurationDescShort;
       case LibrarySort.durationAsc:
-        return '时长最短';
+        return l10n.s.libSortDurationAscShort;
       case LibrarySort.lastPlayedDesc:
-        return '最近观看';
+        return l10n.s.libSortLastPlayed;
       case LibrarySort.playCountDesc:
-        return '浏览最多';
+        return l10n.s.libSortPlayCountDescShort;
       case LibrarySort.playCountAsc:
-        return '浏览最少';
+        return l10n.s.libSortPlayCountAscShort;
       case LibrarySort.coldLargeFirst:
-        return '冷门大文件';
+        return l10n.s.libSortColdLargeShort;
     }
   }
 
@@ -1804,29 +2001,31 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     return 2;
   }
 
-  String _emptyMessage() {
+  String _emptyMessage(AppLocalizations l10n) {
     if (_filter == _LibraryFilter.trashed) {
-      return _iosLocal ? '待清理箱为空' : '待清理箱（.swipe_trash）为空';
+      return _iosLocal
+          ? l10n.s.libEmptyTrashIos
+          : l10n.s.libEmptyTrashSwipe;
     }
     if (_filter == _LibraryFilter.unwatched) {
-      return '暂无未看过的视频';
+      return l10n.s.libEmptyUnwatched;
     }
     if (_filter == _LibraryFilter.disliked) {
-      return '暂无「不感兴趣」的视频';
+      return l10n.s.libEmptyDisliked;
     }
     if (_filter == _LibraryFilter.cached) {
-      return '暂无已缓存的网络视频';
+      return l10n.s.libEmptyCached;
     }
     if (_sizeFilter.isActive) {
-      return '没有匹配当前文件大小范围（${_sizeFilter.formatShortLabel()}）的视频';
+      return l10n.s.libEmptySizeFilter(_sizeFilter.formatShortLabel(l10n));
     }
     if (_selectedTags.isNotEmpty || _selectedCategoryIds.isNotEmpty) {
-      return '没有匹配当前分类/标签筛选的视频';
+      return l10n.s.libEmptyTagFilter;
     }
     if (widget.scope == LibraryScope.network) {
-      return '暂无网络视频，支持 SMB / NFS / WebDAV（含网盘挂载）';
+      return l10n.s.libEmptyNetwork;
     }
-    return '暂无本地视频，点击右上角扫描或添加本地文件夹';
+    return l10n.s.libEmptyLocal;
   }
 
   Future<void> _openTagFilterDropdown(
@@ -1878,10 +2077,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           color: scheme.primary,
                         ),
                         const SizedBox(width: 8),
-                        const Expanded(
+                        Expanded(
                           child: Text(
-                            '分类与标签筛选',
-                            style: TextStyle(
+                            l10n.s.libTagFilterSheetTitle,
+                            style: const TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w700,
                             ),
@@ -1898,7 +2097,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                             if (mounted) _loadData();
                           },
                           icon: const Icon(Icons.tune_rounded, size: 16),
-                          label: const Text('管理分类'),
+                          label: Text(l10n.s.libManageCatsBtn),
                         ),
                         if (_selectedTags.length >= 2 &&
                             _selectedCategoryIds.isEmpty)
@@ -1943,7 +2142,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       child: TextField(
                         onChanged: (v) => setModalState(() => searchQuery = v),
                         decoration: InputDecoration(
-                          hintText: '搜索分类或标签…',
+                          hintText: l10n.s.libSearchCatOrTagHint,
                           prefixIcon: const Icon(Icons.search_rounded, size: 18),
                         ),
                       ),
@@ -1992,7 +2191,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                         if (cat.tags.isNotEmpty)
                                           FilterChip(
                                             label: Text(
-                                              catSelected ? '已选整组' : '按整组筛选',
+                                              catSelected
+                                                  ? l10n.s.libCatGroupSelected
+                                                  : l10n.s.libFilterWholeCat,
                                               style:
                                                   const TextStyle(fontSize: 11),
                                             ),
@@ -2071,7 +2272,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                       const SizedBox(width: 6),
                                       Expanded(
                                         child: Text(
-                                          '${TagTaxonomy.ungroupedName} (${ungrouped.length})',
+                                          '${l10n.s.libTagUngrouped} (${ungrouped.length})',
                                           style: const TextStyle(
                                             fontSize: 13.5,
                                             fontWeight: FontWeight.w700,
@@ -2081,8 +2282,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                       FilterChip(
                                         label: Text(
                                           ungroupedSelected
-                                              ? '已选整组'
-                                              : '按整组筛选',
+                                              ? l10n.s.libCatGroupSelected
+                                              : l10n.s.libFilterWholeCat,
                                           style: const TextStyle(fontSize: 11),
                                         ),
                                         selected: ungroupedSelected,
@@ -2178,7 +2379,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             ),
             const SizedBox(width: 3),
             Text(
-              !hasAnyFilter ? '分类/标签' : '分类/标签($filterCount)',
+              !hasAnyFilter
+                  ? l10n.s.libCatTagFilterChip
+                  : l10n.s.libCatTagFilterChipCount('$filterCount'),
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: hasAnyFilter ? FontWeight.w600 : FontWeight.w400,
@@ -2196,25 +2399,30 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     );
   }
 
-  static const List<({LibrarySort value, String label})> _sortOptions = [
-    (value: LibrarySort.newestAdded, label: '最近更新（日期倒序）'),
-    (value: LibrarySort.oldestAdded, label: '最早更新（日期顺序）'),
-    (value: LibrarySort.lastPlayedDesc, label: '最近观看'),
-    (value: LibrarySort.sizeDesc, label: '体积从大到小'),
-    (value: LibrarySort.sizeAsc, label: '体积从小到大'),
-    (value: LibrarySort.nameAsc, label: '按名称 A-Z'),
-    (value: LibrarySort.nameDesc, label: '按名称 Z-A'),
-    (value: LibrarySort.durationDesc, label: '时长从长到短'),
-    (value: LibrarySort.durationAsc, label: '时长从短到长'),
-    (value: LibrarySort.playCountDesc, label: '最常看优先'),
-    (value: LibrarySort.playCountAsc, label: '播放次数从少到多'),
-    (value: LibrarySort.coldLargeFirst, label: '冷门大文件优先'),
-  ];
+  List<({LibrarySort value, String label})> _sortOptions(
+    AppLocalizations l10n,
+  ) =>
+      [
+        (value: LibrarySort.newestAdded, label: l10n.s.libSortNewestOpt),
+        (value: LibrarySort.oldestAdded, label: l10n.s.libSortOldestOpt),
+        (value: LibrarySort.lastPlayedDesc, label: l10n.s.libSortLastPlayed),
+        (value: LibrarySort.sizeDesc, label: l10n.s.libSortSizeDescOpt),
+        (value: LibrarySort.sizeAsc, label: l10n.s.libSortSizeAscOpt),
+        (value: LibrarySort.nameAsc, label: l10n.s.libSortNameAscOpt),
+        (value: LibrarySort.nameDesc, label: l10n.s.libSortNameDescOpt),
+        (value: LibrarySort.durationDesc, label: l10n.s.libSortDurationDescOpt),
+        (value: LibrarySort.durationAsc, label: l10n.s.libSortDurationAscOpt),
+        (value: LibrarySort.playCountDesc, label: l10n.s.libSortPlayCountDescOpt),
+        (value: LibrarySort.playCountAsc, label: l10n.s.libSortPlayCountAscOpt),
+        (value: LibrarySort.coldLargeFirst, label: l10n.s.libSortColdLargeOpt),
+      ];
 
   Future<void> _openSortPopover(
     BuildContext buttonContext,
     AppThemeTokens tokens,
   ) async {
+    final l10n = AppLocalizations.of(context);
+    final sortOptions = _sortOptions(l10n);
     final box = buttonContext.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
     final overlayBox =
@@ -2238,7 +2446,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final selected = await showGeneralDialog<LibrarySort>(
       context: context,
       barrierDismissible: true,
-      barrierLabel: '关闭排序菜单',
+      barrierLabel: l10n.s.libCloseSortMenu,
       barrierColor: Colors.black.withValues(alpha: isDark ? 0.24 : 0.12),
       transitionDuration: const Duration(milliseconds: 180),
       pageBuilder: (dialogCtx, _, _) {
@@ -2282,9 +2490,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                             padding: const EdgeInsets.symmetric(vertical: 6),
                             shrinkWrap: true,
                             physics: const BouncingScrollPhysics(),
-                            itemCount: _sortOptions.length,
+                            itemCount: sortOptions.length,
                             itemBuilder: (_, idx) {
-                              final option = _sortOptions[idx];
+                              final option = sortOptions[idx];
                               final isSelected = _sort == option.value;
                               return InkWell(
                                 onTap: () =>
@@ -2363,13 +2571,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 
   Widget _buildNetworkOfflineBanner(
     BuildContext context,
+    AppLocalizations l10n,
     AppThemeTokens tokens,
   ) {
     final scheme = Theme.of(context).colorScheme;
     final offlineCount = _unreachableSources.length;
     final firstMsg = _unreachableSources.values.first;
     final summary = offlineCount > 1
-        ? '$firstMsg（共 $offlineCount 个网络源离线）'
+        ? l10n.s.libOfflineBannerSummaryMulti(firstMsg, '$offlineCount')
         : firstMsg;
     return Container(
       key: const Key('library_network_offline_banner'),
@@ -2393,7 +2602,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              '$summary\n当前显示本地缓存记录，已缓存视频仍可播放。',
+              l10n.s.libOfflineBannerBody(summary),
               style: TextStyle(
                 fontSize: 12,
                 height: 1.35,
@@ -2412,7 +2621,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               visualDensity: VisualDensity.compact,
               padding: const EdgeInsets.symmetric(horizontal: 8),
             ),
-            child: Text(_checkingNetworkSources ? '检测中' : '重试'),
+            child: Text(
+              _checkingNetworkSources
+                  ? l10n.s.libCheckingSourcesBtn
+                  : l10n.s.commonRetry,
+            ),
           ),
           InkWell(
             borderRadius: BorderRadius.circular(12),
@@ -2433,6 +2646,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 
   Widget _buildSizeFilterButton(
     BuildContext context,
+    AppLocalizations l10n,
     AppThemeTokens tokens,
   ) {
     final accent = Theme.of(context).colorScheme.primary;
@@ -2471,7 +2685,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             ),
             const SizedBox(width: 3),
             Text(
-              _sizeFilter.formatShortLabel(),
+              _sizeFilter.formatShortLabel(l10n),
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: active ? FontWeight.w600 : FontWeight.w400,
@@ -2506,14 +2720,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
         child: Align(
-          alignment: Alignment.centerLeft,
+          alignment: AlignmentDirectional.centerStart,
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
               Builder(
                 builder: (btnCtx) => Tooltip(
-                  message: '排序方式',
+                  message: l10n.s.libSortModeTooltip,
                   child: InkWell(
                     key: const Key('library_sort_menu_button'),
                     borderRadius: BorderRadius.circular(14),
@@ -2537,7 +2751,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            _sortLabel(_sort),
+                            _sortLabel(_sort, l10n),
                             style: Theme.of(context)
                                 .textTheme
                                 .labelMedium
@@ -2561,7 +2775,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 _buildTagFilterRow(context, l10n, tokens),
               ],
               const SizedBox(width: 8),
-              _buildSizeFilterButton(context, tokens),
+              _buildSizeFilterButton(context, l10n, tokens),
               if (hasAnyFilter) ...[
                 const SizedBox(width: 8),
                 Tooltip(
@@ -2594,7 +2808,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           ),
                           const SizedBox(width: 2),
                           Text(
-                            '清除筛选',
+                            l10n.s.libClearFiltersBtn,
                             style: TextStyle(
                               fontSize: 11.5,
                               color: tokens.mutedText,
@@ -2649,7 +2863,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     TextButton(
                       onPressed: _movingVideos || _batchBusy ? null :
                           () => _moveIosVideos(selected, restore: toPhotos),
-                      child: Text(toPhotos ? '恢复到相册' : '锁定隐藏'),
+                      child: Text(
+                        toPhotos
+                            ? l10n.s.libRestoreToPhotosBtn
+                            : l10n.s.libLockHideShort,
+                      ),
                     ),
                   TextButton.icon(
                     onPressed:
@@ -2707,8 +2925,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       child: OutlinedButton.icon(
                         onPressed: hasSelection ? _batchRestoreTrashed : null,
                         icon: const Icon(Icons.restore_rounded, size: 17),
-                        label: const Text(
-                          '恢复',
+                        label: Text(
+                          l10n.s.libRestoreBtn,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -2726,8 +2944,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           Icons.cleaning_services_outlined,
                           size: 17,
                         ),
-                        label: const Text(
-                          '清除缓存',
+                        label: Text(
+                          l10n.s.libBatchClearCacheBtn,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -2743,8 +2961,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           Icons.cloud_download_outlined,
                           size: 17,
                         ),
-                        label: const Text(
-                          '缓存选中',
+                        label: Text(
+                          l10n.s.libBatchCacheSelectedBtn,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -2761,8 +2979,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           Icons.auto_awesome_outlined,
                           size: 17,
                         ),
-                        label: const Text(
-                          'AI 刮削',
+                        label: Text(
+                          l10n.s.libBatchAiEnrichBtn,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -2853,10 +3071,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             }
           : null,
       child: Scaffold(
-      bottomNavigationBar:
-          _movingVideos ? const SafeArea(child: ListTile(
-            leading: CircularProgressIndicator(), title: Text('正在迁移并校验视频，请保持应用在前台'),
-          )) : _selectionMode ? _buildBatchActionBar(context, l10n, tokens) : null,
+      bottomNavigationBar: _movingVideos
+          ? SafeArea(
+              child: ListTile(
+                leading: const CircularProgressIndicator(),
+                title: Text(l10n.s.libIosMovingBanner),
+              ),
+            )
+          : _selectionMode
+              ? _buildBatchActionBar(context, l10n, tokens)
+              : null,
       body: LayoutBuilder(
         builder: (context, constraints) {
           final cols = _columnsForWidth(constraints.maxWidth);
@@ -2881,7 +3105,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                         onLongPress: () => _openBrowseModePicker(browseMode),
                         child: IconButton(
                           key: const Key('library_browse_mode_toggle'),
-                          tooltip: '${browseMode.label}（点击切换 · 长按选布局）',
+                          tooltip: l10n.s.libBrowseModeTooltip(
+                            browseMode.localizedLabel(l10n),
+                          ),
                           onPressed: () => _cycleBrowseMode(browseMode),
                           icon: Icon(_iconForBrowseMode(browseMode)),
                         ),
@@ -2915,7 +3141,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                               textInputAction: TextInputAction.search,
                               decoration: InputDecoration(
                                 isDense: true,
-                                hintText: '搜索视频…',
+                                hintText: l10n.s.libSearchVideosHint,
                                 hintStyle: TextStyle(
                                   fontSize: 13,
                                   color: tokens.mutedText,
@@ -2933,7 +3159,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           if (_searchQuery.isNotEmpty)
                             IconButton(
                               key: const Key('library_search_clear_button'),
-                              tooltip: '清空搜索',
+                              tooltip: l10n.s.libClearSearchTooltip,
                               padding: EdgeInsets.zero,
                               constraints: const BoxConstraints(
                                 minWidth: 30,
@@ -2960,9 +3186,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
                               onPressed: () => _searchFocusNode.unfocus(),
-                              child: const Text(
-                                '取消',
-                                style: TextStyle(fontSize: 12),
+                              child: Text(
+                                l10n.s.commonCancel,
+                                style: const TextStyle(fontSize: 12),
                               ),
                             ),
                           InkWell(
@@ -2970,7 +3196,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                             borderRadius: BorderRadius.circular(14),
                             onTap: _openAiSearchSheet,
                             child: Container(
-                              margin: const EdgeInsets.only(right: 5),
+                              margin: const EdgeInsetsDirectional.only(end: 5),
                               padding: EdgeInsets.symmetric(
                                 horizontal: showAiLabel ? 8 : 6,
                                 vertical: 4,
@@ -3022,7 +3248,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           ),
                         ),
                         PopupMenuButton<String>(
-                          tooltip: '更多操作',
+                          tooltip: l10n.s.libMoreActionsTooltip,
                           icon: ValueListenableBuilder<
                               List<NetworkCacheTaskInfo>>(
                             valueListenable: ref
@@ -3054,7 +3280,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                     .read(feedControllerProvider.notifier)
                                     .reloadFromRepository();
                                 await _loadData();
-                                _showSnack('本机媒体库扫描完成：发现 $count 个视频');
+                                if (mounted && context.mounted) {
+                                  _showSnack(
+                                    AppLocalizations.of(context)
+                                        .s
+                                        .libScanAllLocalDone('$count'),
+                                  );
+                                }
                                 break;
                               case 'cache_tasks':
                                 await Navigator.of(context).push(
@@ -3081,43 +3313,45 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                 ),
                                 title: Text(
                                   widget.scope == LibraryScope.network
-                                      ? '添加网络资源'
-                                      : '添加本地目录',
+                                      ? l10n.s.libAddNetworkResource
+                                      : l10n.s.libAddLocalDir,
                                 ),
                               ),
                             ),
                             if (_legacyVideos)
-                              const PopupMenuItem(
+                              PopupMenuItem(
                                 value: 'import_legacy',
-                                child: Text('迁移旧版私密视频'),
+                                child: Text(l10n.s.libMigrateLegacyMenu),
                               ),
                             if (widget.scope == LibraryScope.local)
-                              const PopupMenuItem(
+                              PopupMenuItem(
                                 value: 'scan_local',
                                 child: ListTile(
                                   dense: true,
                                   contentPadding: EdgeInsets.zero,
-                                  leading: Icon(Icons.perm_media_outlined),
-                                  title: Text('扫描本机全部视频'),
+                                  leading: const Icon(Icons.perm_media_outlined),
+                                  title: Text(l10n.s.libScanAllLocalMenu),
                                 ),
                               ),
                             if (widget.scope == LibraryScope.network)
-                              const PopupMenuItem(
+                              PopupMenuItem(
                                 value: 'cache_tasks',
                                 child: ListTile(
                                   dense: true,
                                   contentPadding: EdgeInsets.zero,
-                                  leading: Icon(Icons.cloud_download_outlined),
-                                  title: Text('缓存任务与进度'),
+                                  leading:
+                                      const Icon(Icons.cloud_download_outlined),
+                                  title: Text(l10n.s.libCacheTasksMenu),
                                 ),
                               ),
-                            const PopupMenuItem(
+                            PopupMenuItem(
                               value: 'cold_cleanup',
                               child: ListTile(
                                 dense: true,
                                 contentPadding: EdgeInsets.zero,
-                                leading: Icon(Icons.cleaning_services_outlined),
-                                title: Text('硬盘瘦身助手'),
+                                leading:
+                                    const Icon(Icons.cleaning_services_outlined),
+                                title: Text(l10n.s.libCleanupAssistantTitle),
                               ),
                             ),
                           ],
@@ -3136,7 +3370,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                             padding: const EdgeInsets.symmetric(horizontal: 12),
                             children: [
                               Padding(
-                                padding: const EdgeInsets.only(right: 6),
+                                padding: const EdgeInsetsDirectional.only(end: 6),
                                 child: ChoiceChip(
                                   visualDensity: VisualDensity.compact,
                                   side: BorderSide.none,
@@ -3155,7 +3389,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                               ),
                               for (final s in _sources)
                                 Padding(
-                                  padding: const EdgeInsets.only(right: 6),
+                                  padding:
+                                      const EdgeInsetsDirectional.only(end: 6),
                                   child: GestureDetector(
                                     onLongPress: () => _showSourceActions(s),
                                     child: InputChip(
@@ -3184,7 +3419,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                         Icons.settings_outlined,
                                         size: 15,
                                       ),
-                                      deleteButtonTooltipMessage: '管理数据源',
+                                      deleteButtonTooltipMessage:
+                                          l10n.s.libManageSourceTooltip,
                                     ),
                                   ),
                                 ),
@@ -3213,7 +3449,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                       ),
                                       const SizedBox(width: 6),
                                       _FilterPill(
-                                        label: '未看过',
+                                        label: l10n.s.libFilterUnwatched,
                                         selected:
                                             _filter == _LibraryFilter.unwatched,
                                         onTap: () {
@@ -3235,7 +3471,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                           LibraryScope.network) ...[
                                         const SizedBox(width: 6),
                                         _FilterPill(
-                                          label: '已缓存',
+                                          label: l10n.s.libFilterCached,
                                           selected:
                                               _filter == _LibraryFilter.cached,
                                           onTap: () {
@@ -3270,7 +3506,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                               ),
                               if (_iosLocal && _filter == _LibraryFilter.trashed && !_selectionMode)
                                 IconButton(
-                                  tooltip: '清空本地待清理箱',
+                                  tooltip: l10n.s.libEmptyLocalTrashTooltip,
                                   icon: const Icon(Icons.delete_forever_outlined),
                                   onPressed: _batchBusy ? null : _emptyIosTrash,
                                 ),
@@ -3318,12 +3554,21 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                         Expanded(
                           child: Text(
                             _networkScanProgress!.protocolLabel == 'WebDAV'
-                                ? '正在扫描 WebDAV：已扫 ${_networkScanProgress!.scannedDirs} 个目录 · '
-                                    '发现 ${_networkScanProgress!.discoveredVideos} 个视频 · '
-                                    '并发 ${_networkScanProgress!.concurrency}'
-                                : '正在扫描 ${_networkScanProgress!.protocolLabel}：已扫 ${_networkScanProgress!.scannedDirs} 个目录 · '
-                                    '发现 ${_networkScanProgress!.discoveredVideos} 个视频'
-                                    '${_networkScanProgress!.skippedDirs > 0 ? ' · 跳过 ${_networkScanProgress!.skippedDirs}' : ''}',
+                                ? l10n.s.libScanProgressWebDav(
+                                    '${_networkScanProgress!.scannedDirs}',
+                                    '${_networkScanProgress!.discoveredVideos}',
+                                    '${_networkScanProgress!.concurrency}',
+                                  )
+                                : l10n.s.libScanProgressOther(
+                                    _networkScanProgress!.protocolLabel,
+                                    '${_networkScanProgress!.scannedDirs}',
+                                    '${_networkScanProgress!.discoveredVideos}',
+                                    _networkScanProgress!.skippedDirs > 0
+                                        ? l10n.s.libScanProgressSkippedSuffix(
+                                            '${_networkScanProgress!.skippedDirs}',
+                                          )
+                                        : '',
+                                  ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -3341,7 +3586,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           ),
                           onPressed: () =>
                               setState(() => _cancelNetworkScan = true),
-                          child: const Text('停止'),
+                          child: Text(l10n.s.libStopBtn),
                         ),
                       ],
                     ),
@@ -3349,7 +3594,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 ),
               if (showOfflineBanner)
                 SliverToBoxAdapter(
-                  child: _buildNetworkOfflineBanner(context, tokens),
+                  child: _buildNetworkOfflineBanner(context, l10n, tokens),
                 ),
               if (_loading)
                 const SliverFillRemaining(
@@ -3372,7 +3617,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            _emptyMessage(),
+                            _emptyMessage(l10n),
                             textAlign: TextAlign.center,
                           ),
                           if (widget.scope == LibraryScope.network &&
@@ -3381,7 +3626,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                             FilledButton.icon(
                               onPressed: _addSource,
                               icon: const Icon(Icons.add_rounded),
-                              label: const Text('添加网络源'),
+                              label: Text(l10n.s.libAddNetworkSourceBtn),
                             ),
                           ],
                         ],
@@ -3408,13 +3653,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                         children: [
                           const IosFolderIcon(size: 54),
                           const SizedBox(height: 12),
-                          const Text('当前文件夹暂无视频'),
+                          Text(l10n.s.libCurrentFolderEmpty),
                           if (_currentFolderPath.isNotEmpty) ...[
                             const SizedBox(height: 12),
                             OutlinedButton.icon(
                               onPressed: () => _setFolderPath(''),
                               icon: const Icon(Icons.home_outlined, size: 18),
-                              label: const Text('返回根目录'),
+                              label: Text(l10n.s.libBackToRootBtn),
                             ),
                           ],
                         ],
@@ -3466,9 +3711,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                   if (!canUseFolderLock && !isHidden) {
                                     showProFeatureDialog(
                                       context,
-                                      featureName: '锁定隐藏文件夹',
-                                      description:
-                                          '锁定后该文件夹内的视频仅在 AIxPlayer 内可见，不会出现在手机系统相册中。激活 Pro 即可解锁使用。',
+                                      featureName: l10n.s.libFolderLockProName,
+                                      description: l10n.s.libFolderLockProDesc,
                                     );
                                     return;
                                   }
@@ -3651,6 +3895,7 @@ class _SourceSpeedTestDialogState extends State<_SourceSpeedTestDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final res = _result;
     return AlertDialog(
@@ -3660,7 +3905,7 @@ class _SourceSpeedTestDialogState extends State<_SourceSpeedTestDialog> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              '网络测速 · ${widget.config.name}',
+              l10n.s.libSpeedTestTitle(widget.config.name),
               overflow: TextOverflow.ellipsis,
             ),
           ),
@@ -3669,14 +3914,14 @@ class _SourceSpeedTestDialogState extends State<_SourceSpeedTestDialog> {
       content: SizedBox(
         width: 300,
         child: _testing
-            ? const Padding(
-                padding: EdgeInsets.symmetric(vertical: 16),
+            ? Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    CircularProgressIndicator(),
-                    SizedBox(height: 14),
-                    Text('正在测试连接延迟与实际读取速度…'),
+                    const CircularProgressIndicator(),
+                    const SizedBox(height: 14),
+                    Text(l10n.s.libSpeedTestRunning),
                   ],
                 ),
               )
@@ -3688,14 +3933,16 @@ class _SourceSpeedTestDialogState extends State<_SourceSpeedTestDialog> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '连接延迟：${res.latencyMs} ms',
+                            l10n.s.libSpeedTestLatency('${res.latencyMs}'),
                             style: const TextStyle(fontSize: 15),
                           ),
                           const SizedBox(height: 8),
                           if (res.throughputMBps != null) ...[
                             Text(
-                              '读取速度：${res.throughputMBps!.toStringAsFixed(1)} MB/s '
-                              '（${(res.throughputMBps! * 8).toStringAsFixed(0)} Mbps）',
+                              l10n.s.libSpeedTestReadSpeed(
+                                res.throughputMBps!.toStringAsFixed(1),
+                                (res.throughputMBps! * 8).toStringAsFixed(0),
+                              ),
                               style: TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w600,
@@ -3704,8 +3951,11 @@ class _SourceSpeedTestDialogState extends State<_SourceSpeedTestDialog> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              '采样：${(res.sampledBytes / (1024 * 1024)).toStringAsFixed(1)} MB / '
-                              '${(res.elapsedMs / 1000).toStringAsFixed(2)} 秒',
+                              l10n.s.libSpeedTestSample(
+                                (res.sampledBytes / (1024 * 1024))
+                                    .toStringAsFixed(1),
+                                (res.elapsedMs / 1000).toStringAsFixed(2),
+                              ),
                               style: TextStyle(
                                 fontSize: 12.5,
                                 color: scheme.onSurfaceVariant,
@@ -3715,8 +3965,8 @@ class _SourceSpeedTestDialogState extends State<_SourceSpeedTestDialog> {
                           ] else ...[
                             Text(
                               widget.sampleItem == null
-                                  ? '当前源暂无视频，未进行吞吐测速'
-                                  : '未能采样到有效吞吐数据',
+                                  ? l10n.s.libSpeedTestNoVideos
+                                  : l10n.s.libSpeedTestNoSample,
                               style: TextStyle(
                                 fontSize: 12.5,
                                 color: scheme.onSurfaceVariant,
@@ -3725,13 +3975,15 @@ class _SourceSpeedTestDialogState extends State<_SourceSpeedTestDialog> {
                             const SizedBox(height: 10),
                           ],
                           Text(
-                            '流畅度评估：${res.qualityLabel}',
+                            l10n.s.libSpeedTestQuality(
+                              res.localizedQualityLabel(l10n),
+                            ),
                             style: const TextStyle(fontSize: 13.5),
                           ),
                         ],
                       )
                     : Text(
-                        res.error ?? '测速失败',
+                        res.error ?? l10n.s.libSpeedTestFailed,
                         style: TextStyle(color: scheme.error),
                       ),
       ),
@@ -3739,11 +3991,11 @@ class _SourceSpeedTestDialogState extends State<_SourceSpeedTestDialog> {
         if (!_testing)
           TextButton(
             onPressed: _execute,
-            child: const Text('重新测速'),
+            child: Text(l10n.s.libSpeedTestRetestBtn),
           ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('关闭'),
+          child: Text(l10n.s.commonClose),
         ),
       ],
     );
@@ -3890,6 +4142,7 @@ class _MediaCardState extends ConsumerState<_MediaCard> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final isCold = widget.item.playCount == 0;
     final visibleTags = widget.item.tags.take(2).toList(growable: false);
@@ -3928,9 +4181,9 @@ class _MediaCardState extends ConsumerState<_MediaCard> {
                     ColoredBox(
                       color: scheme.primary.withValues(alpha: 0.18),
                     ),
-                    Positioned(
+                    PositionedDirectional(
                       top: 6,
-                      left: 6,
+                      start: 6,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
@@ -3943,7 +4196,7 @@ class _MediaCardState extends ConsumerState<_MediaCard> {
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
-                          '👁 ${widget.item.playCount} 次',
+                          l10n.s.libCardViewsBadge('${widget.item.playCount}'),
                           style: const TextStyle(
                             fontSize: 11,
                             color: Colors.white,
@@ -3953,9 +4206,9 @@ class _MediaCardState extends ConsumerState<_MediaCard> {
                       ),
                     ),
                     if (widget.item.isFavorite)
-                      Positioned(
+                      PositionedDirectional(
                         top: 6,
-                        right: widget.selectionMode ? 34 : 6,
+                        end: widget.selectionMode ? 34 : 6,
                         child: const Icon(
                           Icons.favorite,
                           size: 18,
@@ -3963,9 +4216,9 @@ class _MediaCardState extends ConsumerState<_MediaCard> {
                         ),
                       ),
                     if (widget.selectionMode)
-                      Positioned(
+                      PositionedDirectional(
                         top: 6,
-                        right: 6,
+                        end: 6,
                         child: Container(
                           decoration: BoxDecoration(
                             color: widget.selected
@@ -3984,9 +4237,9 @@ class _MediaCardState extends ConsumerState<_MediaCard> {
                           ),
                         ),
                       ),
-                    Positioned(
+                    PositionedDirectional(
                       bottom: 6,
-                      right: 6,
+                      end: 6,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
@@ -4059,7 +4312,7 @@ class _MediaCardState extends ConsumerState<_MediaCard> {
                     TextButton.icon(
                       onPressed: widget.onRestore,
                       icon: const Icon(Icons.restore, size: 16),
-                      label: const Text('恢复'),
+                      label: Text(l10n.s.libRestoreBtn),
                       style: TextButton.styleFrom(
                         padding: EdgeInsets.zero,
                         visualDensity: VisualDensity.compact,
@@ -4183,6 +4436,7 @@ class _MediaListTileState extends ConsumerState<_MediaListTile> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final tokens = AppThemeTokens.of(context);
     final accent = Theme.of(context).colorScheme.primary;
     final dur = _formatDuration(widget.item.durationMs);
@@ -4232,7 +4486,7 @@ class _MediaListTileState extends ConsumerState<_MediaListTile> {
                     [
                       widget.formattedSize,
                       if (dur.isNotEmpty) dur,
-                      '${widget.item.playCount} 次播放',
+                      l10n.s.libListPlaysCount('${widget.item.playCount}'),
                     ].join(' · '),
                     style: TextStyle(fontSize: 11.5, color: tokens.mutedText),
                   ),

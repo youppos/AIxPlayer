@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../../core/l10n/app_localizations.dart';
 import '../../../core/models/media_item.dart';
 import '../../../core/models/source_config.dart';
 import '../../../core/sources/media_source.dart';
@@ -100,14 +101,19 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
     );
   }
 
-  InputDecoration _passwordDecoration({required bool isSmb}) {
+  InputDecoration _passwordDecoration(
+    AppLocalizations l10n, {
+    required bool isSmb,
+  }) {
     final showSavedMask = _isEditing && widget.hasSavedPassword;
     return _fieldDecoration(
       labelText: showSavedMask
-          ? '密码（已保存，留空保留）'
+          ? l10n.s.libSrcPasswordSavedKeep
           : (_isEditing
-              ? (isSmb ? '密码（留空保留原密码）' : '密码（留空保留）')
-              : '密码（可选）'),
+              ? (isSmb
+                  ? l10n.s.libSrcPasswordKeepOrig
+                  : l10n.s.libSrcPasswordKeep)
+              : l10n.s.libSrcPasswordOptional),
       hintText: showSavedMask ? '******' : null,
       floatingLabelBehavior:
           showSavedMask ? FloatingLabelBehavior.always : null,
@@ -115,17 +121,18 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
   }
 
   Future<bool> _browseSmbShares() async {
+    final l10n = AppLocalizations.of(context);
     final host = _hostCtrl.text.trim();
     if (host.isEmpty || widget.onListSmbShares == null) {
       setState(() {
-        _testStatus = '请先填写主机 / IP 地址';
+        _testStatus = l10n.s.libSrcNeedHost;
         _testSuccess = false;
       });
       return false;
     }
     setState(() {
       _browsingShares = true;
-      _testStatus = '正在获取共享文件夹列表…';
+      _testStatus = l10n.s.libSrcFetchingShares;
       _testSuccess = false;
     });
     final cfg = SourceConfig(
@@ -146,14 +153,14 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
         setState(() {
           _browsingShares = false;
           _testSuccess = false;
-          _testStatus = '连接成功，但未发现可见共享文件夹，请手动输入或检查账号权限';
+          _testStatus = l10n.s.libSrcNoSharesFound;
         });
         return false;
       }
       setState(() {
         _browsingShares = false;
         _testSuccess = true;
-        _testStatus = '发现 ${shares.length} 个共享文件夹，请勾选';
+        _testStatus = l10n.s.libSrcSharesFound('${shares.length}');
       });
       final initialSelected = _parsedShares.toSet();
       final picked = await showDialog<List<String>>(
@@ -170,12 +177,15 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
         if (_nameCtrl.text.trim().isEmpty) {
           _nameCtrl.text = picked.length == 1
               ? '$host/${picked.first}'
-              : '$host (${picked.length}个共享)';
+              : l10n.s.libSrcHostMultiSharesName(host, '${picked.length}');
         }
         _testSuccess = true;
         _testStatus = picked.length == 1
-            ? '已选择共享：${picked.first}'
-            : '已选择 ${picked.length} 个共享：${picked.join(', ')}';
+            ? l10n.s.libSrcSelectedOneShare(picked.first)
+            : l10n.s.libSrcSelectedMultiShares(
+                '${picked.length}',
+                picked.join(', '),
+              );
       });
       return true;
     } catch (e) {
@@ -183,24 +193,27 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
       setState(() {
         _browsingShares = false;
         _testSuccess = false;
-        _testStatus = '获取共享列表失败：${formatSmbErrorMessage(e)}';
+        _testStatus = l10n.s.libSrcFetchSharesFailed(
+          localizeNetworkSourceError(e, l10n),
+        );
       });
       return false;
     }
   }
 
   Future<bool> _browseNfsExports() async {
+    final l10n = AppLocalizations.of(context);
     final host = _hostCtrl.text.trim();
     if (host.isEmpty || widget.onListNfsExports == null) {
       setState(() {
-        _testStatus = '请先填写主机 / IP 地址';
+        _testStatus = l10n.s.libSrcNeedHost;
         _testSuccess = false;
       });
       return false;
     }
     setState(() {
       _browsingShares = true;
-      _testStatus = '正在获取 NFS 导出列表…';
+      _testStatus = l10n.s.libSrcFetchingExports;
       _testSuccess = false;
     });
     final cfg = SourceConfig(
@@ -220,19 +233,22 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
         setState(() {
           _browsingShares = false;
           _testSuccess = false;
-          _testStatus = '连接成功，但未发现可见导出路径，请手动输入（如 /volume1/video）';
+          _testStatus = l10n.s.libSrcNoExportsFound;
         });
         return false;
       }
       setState(() {
         _browsingShares = false;
         _testSuccess = true;
-        _testStatus = '发现 ${exports.length} 个导出路径，请选择';
+        _testStatus = l10n.s.libSrcExportsFound('${exports.length}');
       });
       final picked = await showDialog<String>(
         context: context,
         builder: (ctx) => SimpleDialog(
-          title: Text('选择 NFS 导出路径 ($host)', style: const TextStyle(fontSize: 18)),
+          title: Text(
+            AppLocalizations.of(ctx).s.libSrcPickNfsExportTitle(host),
+            style: const TextStyle(fontSize: 18),
+          ),
           children: [
             for (final exportPath in exports)
               SimpleDialogOption(
@@ -261,7 +277,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
           _nameCtrl.text = '$host:$picked';
         }
         _testSuccess = true;
-        _testStatus = '已选择导出：$picked';
+        _testStatus = l10n.s.libSrcSelectedExport(picked);
       });
       return true;
     } catch (e) {
@@ -269,17 +285,20 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
       setState(() {
         _browsingShares = false;
         _testSuccess = false;
-        _testStatus = '获取导出列表失败：${formatNfsErrorMessage(e)}';
+        _testStatus = l10n.s.libSrcFetchExportsFailed(
+          localizeNetworkSourceError(e, l10n),
+        );
       });
       return false;
     }
   }
 
   Future<void> _runNfsConnectionTest() async {
+    final l10n = AppLocalizations.of(context);
     final host = _hostCtrl.text.trim();
     if (host.isEmpty || widget.onTestNfsConnection == null) {
       setState(() {
-        _testStatus = '请先填写主机地址和导出路径';
+        _testStatus = l10n.s.libSrcNeedHostAndExport;
         _testSuccess = false;
       });
       return;
@@ -292,14 +311,14 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
     }
     if (exportPath.isEmpty) {
       setState(() {
-        _testStatus = '请先填写或浏览选择导出路径';
+        _testStatus = l10n.s.libSrcNeedExportPath;
         _testSuccess = false;
       });
       return;
     }
     setState(() {
       _testing = true;
-      _testStatus = '正在测试 NFS 连接…';
+      _testStatus = l10n.s.libSrcTestingNfs;
       _testSuccess = false;
     });
     final cfg = SourceConfig(
@@ -318,31 +337,36 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
       _testing = false;
       if (error == null) {
         _testSuccess = true;
-        _testStatus = '连接成功，NFS 导出目录可访问';
+        _testStatus = l10n.s.libSrcTestNfsOk;
       } else {
         _testSuccess = false;
-        _testStatus = '连接失败：${formatNfsErrorMessage(error)}';
+        _testStatus = l10n.s.libSrcTestFailed(
+          localizeNetworkSourceError(error, l10n),
+        );
       }
     });
   }
 
   Future<void> _runWebDavConnectionTest() async {
+    final l10n = AppLocalizations.of(context);
     final url = _pathCtrl.text.trim();
     if (url.isEmpty || widget.onTestWebDavConnection == null) {
       setState(() {
-        _testStatus = '请先填写 WebDAV 地址';
+        _testStatus = l10n.s.libSrcNeedWebDavUrl;
         _testSuccess = false;
       });
       return;
     }
     setState(() {
       _testing = true;
-      _testStatus = '正在测试 WebDAV 连接…';
+      _testStatus = l10n.s.libSrcTestingWebDav;
       _testSuccess = false;
     });
     final cfg = SourceConfig(
       id: widget.initialConfig?.id ?? 'test_webdav',
-      name: _nameCtrl.text.trim().isEmpty ? 'WebDAV 网盘' : _nameCtrl.text.trim(),
+      name: _nameCtrl.text.trim().isEmpty
+          ? l10n.s.libSrcDefaultWebDavName
+          : _nameCtrl.text.trim(),
       type: MediaSourceType.webdav,
       rootPath: url,
       username: _userCtrl.text.trim(),
@@ -353,10 +377,12 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
       _testing = false;
       if (error == null) {
         _testSuccess = true;
-        _testStatus = '连接成功，WebDAV 目录可访问';
+        _testStatus = l10n.s.libSrcTestWebDavOk;
       } else {
         _testSuccess = false;
-        _testStatus = '连接失败：${formatWebDavErrorMessage(error)}';
+        _testStatus = l10n.s.libSrcTestFailed(
+          localizeNetworkSourceError(error, l10n),
+        );
       }
     });
   }
@@ -364,50 +390,58 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
   Future<void> _showCloudMountGuideDialog() async {
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('115 / 夸克 / 阿里云盘挂载步骤'),
-        content: const SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '1. 在电脑、NAS 或软路由上部署 OpenList（AList）或 CloudDrive2，并登录你的 115 / 夸克 / 阿里云盘 / 百度网盘账号。',
-                style: TextStyle(fontSize: 13.5, height: 1.5),
-              ),
-              SizedBox(height: 10),
-              Text(
-                '2. 开启 WebDAV 服务（OpenList 建议开启「302 重定向」播放，直连网盘 CDN 不占服务器带宽）。',
-                style: TextStyle(fontSize: 13.5, height: 1.5),
-              ),
-              SizedBox(height: 10),
-              Text(
-                '3. 回到本弹窗填入 http://局域网IP:端口/dav 及 WebDAV 账号密码，点击「测试连接」验证后保存即可刷片。',
-                style: TextStyle(fontSize: 13.5, height: 1.5),
-              ),
-              SizedBox(height: 12),
-              Text(
-                '注：115 官方开放平台 API 目前暂停服务，通过 WebDAV 挂载是最稳定、无封号风险的方式。',
-                style: TextStyle(fontSize: 12, color: Colors.grey, height: 1.4),
-              ),
-            ],
+      builder: (ctx) {
+        final dL10n = AppLocalizations.of(ctx);
+        return AlertDialog(
+          title: Text(dL10n.s.libSrcCloudGuideTitle),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  dL10n.s.libSrcCloudGuideStep1,
+                  style: const TextStyle(fontSize: 13.5, height: 1.5),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  dL10n.s.libSrcCloudGuideStep2,
+                  style: const TextStyle(fontSize: 13.5, height: 1.5),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  dL10n.s.libSrcCloudGuideStep3,
+                  style: const TextStyle(fontSize: 13.5, height: 1.5),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  dL10n.s.libSrcCloudGuideNote,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Colors.grey,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('知道了'),
-          ),
-        ],
-      ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(dL10n.s.commonGotIt),
+            ),
+          ],
+        );
+      },
     );
   }
 
   Future<void> _runConnectionTest() async {
+    final l10n = AppLocalizations.of(context);
     final host = _hostCtrl.text.trim();
     if (host.isEmpty || widget.onTestSmbConnection == null) {
       setState(() {
-        _testStatus = '请先填写主机地址并选择共享文件夹';
+        _testStatus = l10n.s.libSrcNeedHostAndShare;
         _testSuccess = false;
       });
       return;
@@ -421,7 +455,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
       }
       if (shares.isEmpty) {
         setState(() {
-          _testStatus = '请先填写主机地址并选择共享文件夹';
+          _testStatus = l10n.s.libSrcNeedHostAndShare;
           _testSuccess = false;
         });
         return;
@@ -429,7 +463,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
     }
     setState(() {
       _testing = true;
-      _testStatus = '正在测试连接…';
+      _testStatus = l10n.s.libSrcTestingConn;
       _testSuccess = false;
     });
     final shareText = shares.join(', ');
@@ -454,10 +488,12 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
       _testing = false;
       if (error == null) {
         _testSuccess = true;
-        _testStatus = '连接成功，共享目录可访问';
+        _testStatus = l10n.s.libSrcTestSmbOk;
       } else {
         _testSuccess = false;
-        _testStatus = '连接失败：${formatSmbErrorMessage(error)}';
+        _testStatus = l10n.s.libSrcTestFailed(
+          localizeNetworkSourceError(error, l10n),
+        );
       }
     });
   }
@@ -505,14 +541,15 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
   }
 
   Future<void> _pickLocalDirectory() async {
+    final l10n = AppLocalizations.of(context);
     if (kIsWeb) {
       _pathCtrl.text = '/demo_videos';
-      if (_nameCtrl.text.isEmpty) _nameCtrl.text = 'Web 演示目录';
+      if (_nameCtrl.text.isEmpty) _nameCtrl.text = l10n.s.libSrcWebDemoDir;
       setState(() {});
       return;
     }
     final picked = await FilePicker.pickDirectory(
-      dialogTitle: '选择本地视频文件夹',
+      dialogTitle: l10n.s.libSrcPickLocalDirTitle,
     );
     if (picked != null) {
       final resolved = _normalizePickedDirectoryUri(picked);
@@ -520,7 +557,8 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
       if (_nameCtrl.text.isEmpty) {
         final parts =
             resolved.split(RegExp(r'[/\\]')).where((e) => e.isNotEmpty);
-        _nameCtrl.text = parts.isNotEmpty ? parts.last : '本地文件夹';
+        _nameCtrl.text =
+            parts.isNotEmpty ? parts.last : l10n.s.libSrcDefaultLocalFolder;
       }
       setState(() {});
     }
@@ -551,13 +589,16 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
   }
 
   Future<void> _submit() async {
+    final l10n = AppLocalizations.of(context);
     final existing = widget.initialConfig;
     final sourceId = existing?.id ?? 'src_${DateTime.now().millisecondsSinceEpoch}';
     final createdAt = existing?.createdAt ?? DateTime.now();
     if (_type == MediaSourceType.local) {
       final path = _pathCtrl.text.trim();
       if (path.isEmpty) return;
-      final name = _nameCtrl.text.trim().isEmpty ? '本地目录' : _nameCtrl.text.trim();
+      final name = _nameCtrl.text.trim().isEmpty
+          ? l10n.s.libSrcDefaultLocalDirName
+          : _nameCtrl.text.trim();
       Navigator.of(context).pop(
         AddSourceResult(
           config: SourceConfig(
@@ -575,7 +616,9 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
     if (_type == MediaSourceType.webdav) {
       final url = _pathCtrl.text.trim();
       if (url.isEmpty) return;
-      final name = _nameCtrl.text.trim().isEmpty ? 'WebDAV 网盘' : _nameCtrl.text.trim();
+      final name = _nameCtrl.text.trim().isEmpty
+          ? l10n.s.libSrcDefaultWebDavName
+          : _nameCtrl.text.trim();
       final enteredPass = _passCtrl.text;
       Navigator.of(context).pop(
         AddSourceResult(
@@ -596,7 +639,9 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
     if (_type == MediaSourceType.remoteFeed) {
       final url = _pathCtrl.text.trim();
       if (url.isEmpty) return;
-      final name = _nameCtrl.text.trim().isEmpty ? '网络订阅源' : _nameCtrl.text.trim();
+      final name = _nameCtrl.text.trim().isEmpty
+          ? l10n.s.libSrcDefaultFeedName
+          : _nameCtrl.text.trim();
       final headers = <String, String>{};
       if (_refererCtrl.text.trim().isNotEmpty) {
         headers['Referer'] = _refererCtrl.text.trim();
@@ -622,7 +667,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
     final host = _hostCtrl.text.trim();
     if (host.isEmpty) {
       setState(() {
-        _testStatus = '请先填写主机 / IP 地址';
+        _testStatus = l10n.s.libSrcNeedHost;
         _testSuccess = false;
       });
       return;
@@ -638,7 +683,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
       final finalExport = _shareCtrl.text.trim();
       if (finalExport.isEmpty) {
         setState(() {
-          _testStatus = '请先填写或浏览选择 NFS 导出路径';
+          _testStatus = l10n.s.libSrcNeedNfsExport;
           _testSuccess = false;
         });
         return;
@@ -672,7 +717,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
       }
       if (shares.isEmpty) {
         setState(() {
-          _testStatus = '请先填写或勾选共享文件夹';
+          _testStatus = l10n.s.libSrcNeedSmbShare;
           _testSuccess = false;
         });
         return;
@@ -681,7 +726,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
     final shareText = shares.join(', ');
     final defaultName = shares.length == 1
         ? '$host/${shares.first}'
-        : '$host (${shares.length}个共享)';
+        : l10n.s.libSrcHostMultiSharesName(host, '${shares.length}');
     final name = _nameCtrl.text.trim().isEmpty ? defaultName : _nameCtrl.text.trim();
     final port = int.tryParse(_portCtrl.text.trim()) ?? 445;
     final enteredPass = _passCtrl.text;
@@ -710,11 +755,16 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final dialogTitle = _isEditing
-        ? (_type == MediaSourceType.local ? '编辑本地目录' : '编辑网络资源')
+        ? (_type == MediaSourceType.local
+            ? l10n.s.libSrcEditLocalTitle
+            : l10n.s.libSrcEditNetworkTitle)
         : (widget.lockType
-            ? (_type == MediaSourceType.local ? '添加本地目录' : '添加网络资源')
-            : '添加数据源');
+            ? (_type == MediaSourceType.local
+                ? l10n.s.libAddLocalDir
+                : l10n.s.libAddNetworkResource)
+            : l10n.s.libSrcAddTitle);
     return AlertDialog(
       title: Text(dialogTitle),
       content: SingleChildScrollView(
@@ -726,13 +776,13 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
             children: [
               if (!widget.lockType && !_isEditing) ...[
                 SegmentedButton<MediaSourceType>(
-                  segments: const [
+                  segments: [
                     ButtonSegment(
                       value: MediaSourceType.local,
-                      icon: Icon(Icons.folder_outlined),
-                      label: Text('本地文件夹'),
+                      icon: const Icon(Icons.folder_outlined),
+                      label: Text(l10n.s.libSrcLocalFolderSeg),
                     ),
-                    ButtonSegment(
+                    const ButtonSegment(
                       value: MediaSourceType.smb,
                       icon: Icon(Icons.dns_outlined),
                       label: Text('SMB'),
@@ -748,23 +798,23 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                   key: ValueKey('add_source_protocol_dropdown_$_type'),
                   initialValue: _type,
                   isExpanded: true,
-                  decoration: _fieldDecoration(labelText: '协议类型'),
-                  items: const [
-                    DropdownMenuItem(
+                  decoration: _fieldDecoration(labelText: l10n.s.libSrcProtocolLabel),
+                  items: [
+                    const DropdownMenuItem(
                       value: MediaSourceType.smb,
                       child: Text('SMB'),
                     ),
                     DropdownMenuItem(
                       value: MediaSourceType.webdav,
-                      child: Text('WebDAV（含网盘挂载）'),
+                      child: Text(l10n.s.libSrcProtoWebDav),
                     ),
-                    DropdownMenuItem(
+                    const DropdownMenuItem(
                       value: MediaSourceType.nfs,
                       child: Text('NFS'),
                     ),
                     DropdownMenuItem(
                       value: MediaSourceType.remoteFeed,
-                      child: Text('M3U / JSON 订阅'),
+                      child: Text(l10n.s.libSrcProtoFeed),
                     ),
                   ],
                   onChanged: (v) {
@@ -788,28 +838,28 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
               ],
               TextField(
                 controller: _nameCtrl,
-                decoration: _fieldDecoration(labelText: '显示名称（可选）'),
+                decoration: _fieldDecoration(labelText: l10n.s.libSrcDisplayNameLabel),
               ),
               const SizedBox(height: 12),
               if (_type == MediaSourceType.webdav) ...[
                 TextField(
                   controller: _pathCtrl,
                   decoration: _fieldDecoration(
-                    labelText: 'WebDAV 地址',
+                    labelText: l10n.s.libSrcWebDavUrlLabel,
                     hintText: 'https://pan.example.com/dav',
                   ),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _userCtrl,
-                  decoration: _fieldDecoration(labelText: '用户名（可选）'),
+                  decoration: _fieldDecoration(labelText: l10n.s.libSrcUserOptionalLabel),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _passCtrl,
                   obscureText: true,
                   obscuringCharacter: '*',
-                  decoration: _passwordDecoration(isSmb: false),
+                  decoration: _passwordDecoration(l10n, isSmb: false),
                 ),
                 const SizedBox(height: 12),
                 Container(
@@ -840,10 +890,10 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                             color: Theme.of(context).colorScheme.primary,
                           ),
                           const SizedBox(width: 6),
-                          const Expanded(
+                          Expanded(
                             child: Text(
-                              '看 115 / 夸克 / 阿里云盘 / 百度网盘？',
-                              style: TextStyle(
+                              l10n.s.libSrcCloudHintTitle,
+                              style: const TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -859,16 +909,16 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
                             onPressed: _showCloudMountGuideDialog,
-                            child: const Text(
-                              '挂载说明',
-                              style: TextStyle(fontSize: 12),
+                            child: Text(
+                              l10n.s.libSrcCloudGuideBtn,
+                              style: const TextStyle(fontSize: 12),
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '通过 OpenList / AList / CloudDrive2 挂载为 WebDAV 后填入上方地址（支持 302 直链播放）。',
+                        l10n.s.libSrcCloudHintSub,
                         style: TextStyle(
                           fontSize: 11.5,
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -890,7 +940,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                               setState(() {
                                 _pathCtrl.text = 'http://192.168.1.100:5244/dav';
                                 if (_nameCtrl.text.trim().isEmpty) {
-                                  _nameCtrl.text = 'OpenList 网盘';
+                                  _nameCtrl.text = l10n.s.libSrcOpenListName;
                                 }
                               });
                             },
@@ -906,7 +956,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                                 _pathCtrl.text =
                                     'http://192.168.1.100:19798/dav';
                                 if (_nameCtrl.text.trim().isEmpty) {
-                                  _nameCtrl.text = 'CloudDrive2 网盘';
+                                  _nameCtrl.text = l10n.s.libSrcCloudDrive2Name;
                                 }
                               });
                             },
@@ -935,7 +985,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                       child: TextField(
                         controller: _hostCtrl,
                         decoration: _fieldDecoration(
-                          labelText: '主机 / IP 地址 *',
+                          labelText: l10n.s.libSrcHostRequiredLabel,
                           hintText: '192.168.1.100',
                         ),
                       ),
@@ -946,7 +996,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                       child: TextField(
                         controller: _portCtrl,
                         keyboardType: TextInputType.number,
-                        decoration: _fieldDecoration(labelText: '端口'),
+                        decoration: _fieldDecoration(labelText: l10n.s.libSrcPortLabel),
                       ),
                     ),
                   ],
@@ -959,9 +1009,9 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                       child: TextField(
                         controller: _shareCtrl,
                         decoration: _fieldDecoration(
-                          labelText: '导出路径 *',
+                          labelText: l10n.s.libSrcExportPathRequiredLabel,
                           hintText: '/volume1/video',
-                          helperText: 'NAS 需开启「非特权端口」(insecure)；删除/回收站需 rw 权限',
+                          helperText: l10n.s.libSrcNfsExportHelper,
                           helperMaxLines: 2,
                         ),
                       ),
@@ -990,7 +1040,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                                   ),
                                 )
                               : const Icon(Icons.folder_shared_outlined, size: 17),
-                          label: const Text('浏览'),
+                          label: Text(l10n.s.libSrcBrowseBtn),
                         ),
                       ),
                     ],
@@ -1000,7 +1050,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                 TextField(
                   controller: _pathCtrl,
                   decoration: _fieldDecoration(
-                    labelText: '子目录（可选）',
+                    labelText: l10n.s.libSrcSubdirOptionalLabel,
                     hintText: '/movies',
                   ),
                 ),
@@ -1020,7 +1070,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                 TextField(
                   controller: _pathCtrl,
                   decoration: _fieldDecoration(
-                    labelText: '订阅 URL',
+                    labelText: l10n.s.libSrcFeedUrlLabel,
                     hintText: 'https://example.com/feed.m3u',
                   ),
                 ),
@@ -1028,11 +1078,20 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                 DropdownButtonFormField<String>(
                   initialValue: _feedFormat,
                   isExpanded: true,
-                  decoration: _fieldDecoration(labelText: '订阅格式'),
-                  items: const [
-                    DropdownMenuItem(value: 'auto', child: Text('自动识别 (M3U/JSON)')),
-                    DropdownMenuItem(value: 'm3u', child: Text('M3U / M3U8 列表')),
-                    DropdownMenuItem(value: 'json', child: Text('标准 JSON / 苹果 CMS')),
+                  decoration: _fieldDecoration(labelText: l10n.s.libSrcFeedFormatLabel),
+                  items: [
+                    DropdownMenuItem(
+                      value: 'auto',
+                      child: Text(l10n.s.libSrcFeedFormatAuto),
+                    ),
+                    DropdownMenuItem(
+                      value: 'm3u',
+                      child: Text(l10n.s.libSrcFeedFormatM3u),
+                    ),
+                    DropdownMenuItem(
+                      value: 'json',
+                      child: Text(l10n.s.libSrcFeedFormatJson),
+                    ),
                   ],
                   onChanged: (v) {
                     if (v != null) setState(() => _feedFormat = v);
@@ -1041,7 +1100,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: _refererCtrl,
-                  decoration: _fieldDecoration(labelText: 'Referer（可选）'),
+                  decoration: _fieldDecoration(labelText: l10n.s.libSrcRefererOptionalLabel),
                 ),
               ] else if (_type == MediaSourceType.local) ...[
                 Wrap(
@@ -1049,12 +1108,12 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                   runSpacing: 6,
                   children: [
                     ActionChip(
-                      label: const Text('本机全部视频'),
+                      label: Text(l10n.s.libSrcAllLocalVideosChip),
                       onPressed: () {
                         setState(() {
                           _pathCtrl.text = kDefaultDeviceMediaRoot;
                           if (_nameCtrl.text.isEmpty) {
-                            _nameCtrl.text = '本机媒体库';
+                            _nameCtrl.text = l10n.s.libSrcLocalLibraryShort;
                           }
                         });
                       },
@@ -1096,9 +1155,9 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                     Expanded(
                       child: TextField(
                         controller: _pathCtrl,
-                        decoration: const InputDecoration(
-                          labelText: '目录路径',
-                          border: OutlineInputBorder(),
+                        decoration: InputDecoration(
+                          labelText: l10n.s.libSrcDirPathLabel,
+                          border: const OutlineInputBorder(),
                         ),
                       ),
                     ),
@@ -1106,7 +1165,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                     FilledButton.tonalIcon(
                       onPressed: _pickLocalDirectory,
                       icon: const Icon(Icons.folder_open),
-                      label: const Text('选择'),
+                      label: Text(l10n.s.libSrcPickBtn),
                     ),
                   ],
                 ),
@@ -1117,7 +1176,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                       child: TextField(
                         controller: _hostCtrl,
                         decoration: _fieldDecoration(
-                          labelText: '主机 / IP 地址 *',
+                          labelText: l10n.s.libSrcHostRequiredLabel,
                           hintText: '192.168.1.100',
                         ),
                       ),
@@ -1128,7 +1187,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                       child: TextField(
                         controller: _portCtrl,
                         keyboardType: TextInputType.number,
-                        decoration: _fieldDecoration(labelText: '端口'),
+                        decoration: _fieldDecoration(labelText: l10n.s.libSrcPortLabel),
                       ),
                     ),
                   ],
@@ -1136,14 +1195,14 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: _userCtrl,
-                  decoration: _fieldDecoration(labelText: '用户名（匿名留空）'),
+                  decoration: _fieldDecoration(labelText: l10n.s.libSrcSmbUserLabel),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _passCtrl,
                   obscureText: true,
                   obscuringCharacter: '*',
-                  decoration: _passwordDecoration(isSmb: true),
+                  decoration: _passwordDecoration(l10n, isSmb: true),
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -1154,9 +1213,9 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                         controller: _shareCtrl,
                         onChanged: (_) => setState(() {}),
                         decoration: _fieldDecoration(
-                          labelText: '共享文件夹 *',
-                          hintText: 'movies 或点右侧多选',
-                          helperText: '点「浏览」可勾选多个共享，勿含 /',
+                          labelText: l10n.s.libSrcShareRequiredLabel,
+                          hintText: l10n.s.libSrcShareHint,
+                          helperText: l10n.s.libSrcShareHelper,
                           helperMaxLines: 2,
                         ),
                       ),
@@ -1185,7 +1244,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                                   ),
                                 )
                               : const Icon(Icons.folder_shared_outlined, size: 17),
-                          label: const Text('浏览'),
+                          label: Text(l10n.s.libSrcBrowseBtn),
                         ),
                       ),
                     ],
@@ -1196,10 +1255,10 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                   controller: _pathCtrl,
                   enabled: _parsedShares.length <= 1,
                   decoration: _fieldDecoration(
-                    labelText: '子目录（可选）',
+                    labelText: l10n.s.libSrcSubdirOptionalLabel,
                     hintText: '/movies',
                     helperText: _parsedShares.length > 1
-                        ? '多共享模式下默认扫描各共享根目录'
+                        ? l10n.s.libSrcMultiShareRootHelper
                         : null,
                     enabled: _parsedShares.length <= 1,
                   ),
@@ -1207,7 +1266,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: _domainCtrl,
-                  decoration: _fieldDecoration(labelText: '工作组 / 域（可选）'),
+                  decoration: _fieldDecoration(labelText: l10n.s.libSrcDomainOptionalLabel),
                 ),
                 if (_testStatus != null) ...[
                   const SizedBox(height: 10),
@@ -1238,7 +1297,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.network_check_rounded, size: 17),
-            label: const Text('测试连接'),
+            label: Text(l10n.s.libSrcTestConnBtn),
           ),
         if (_type == MediaSourceType.nfs && widget.onTestNfsConnection != null)
           TextButton.icon(
@@ -1251,7 +1310,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.network_check_rounded, size: 17),
-            label: const Text('测试连接'),
+            label: Text(l10n.s.libSrcTestConnBtn),
           ),
         if (_type == MediaSourceType.webdav &&
             widget.onTestWebDavConnection != null)
@@ -1265,15 +1324,15 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.network_check_rounded, size: 17),
-            label: const Text('测试连接'),
+            label: Text(l10n.s.libSrcTestConnBtn),
           ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+          child: Text(l10n.s.commonCancel),
         ),
         FilledButton(
           onPressed: _browsingShares ? null : _submit,
-          child: const Text('保存并扫描'),
+          child: Text(l10n.s.libSrcSaveAndScanBtn),
         ),
       ],
     );
@@ -1316,10 +1375,11 @@ class _SmbShareMultiSelectDialogState extends State<_SmbShareMultiSelectDialog> 
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final allSelected = _selected.length == widget.availableShares.length;
     return AlertDialog(
       title: Text(
-        '选择共享文件夹 (${widget.host})',
+        l10n.s.libSrcPickSmbSharesTitle(widget.host),
         style: const TextStyle(fontSize: 18),
       ),
       content: SizedBox(
@@ -1331,7 +1391,10 @@ class _SmbShareMultiSelectDialogState extends State<_SmbShareMultiSelectDialog> 
             Row(
               children: [
                 Text(
-                  '已选 ${_selected.length} / ${widget.availableShares.length}',
+                  l10n.s.libSrcSelectedSharesCount(
+                    '${_selected.length}',
+                    '${widget.availableShares.length}',
+                  ),
                   style: TextStyle(
                     fontSize: 12.5,
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -1352,7 +1415,9 @@ class _SmbShareMultiSelectDialogState extends State<_SmbShareMultiSelectDialog> 
                       }
                     });
                   },
-                  child: Text(allSelected ? '清空' : '全选'),
+                  child: Text(
+                    allSelected ? l10n.s.commonClear : l10n.selectAll,
+                  ),
                 ),
               ],
             ),
@@ -1397,7 +1462,7 @@ class _SmbShareMultiSelectDialogState extends State<_SmbShareMultiSelectDialog> 
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+          child: Text(l10n.s.commonCancel),
         ),
         FilledButton(
           onPressed: _selected.isEmpty
@@ -1408,7 +1473,7 @@ class _SmbShareMultiSelectDialogState extends State<_SmbShareMultiSelectDialog> 
                       .toList();
                   Navigator.of(context).pop(ordered);
                 },
-          child: Text('确定 (${_selected.length})'),
+          child: Text(l10n.s.libSrcConfirmCountBtn('${_selected.length}')),
         ),
       ],
     );

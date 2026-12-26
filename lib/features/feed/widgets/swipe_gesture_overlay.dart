@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/l10n/app_localizations.dart';
 import '../../../core/providers/app_providers.dart';
 
 /// Fullscreen TikTok-style gesture overlay supporting:
@@ -209,14 +210,26 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
     widget.onMultiTouchChanged?.call(active);
   }
 
-  void _showZoomToast(String text, {Duration? autoHideAfter}) {
+  bool _isLiveZoomToast = false;
+
+  void _showZoomToast(
+    String text, {
+    Duration? autoHideAfter,
+    bool isLiveZoom = false,
+  }) {
     _zoomToastTimer?.cancel();
     if (!mounted) return;
-    setState(() => _zoomToastText = text);
+    setState(() {
+      _zoomToastText = text;
+      _isLiveZoomToast = isLiveZoom;
+    });
     if (autoHideAfter != null) {
       _zoomToastTimer = Timer(autoHideAfter, () {
         if (mounted) {
-          setState(() => _zoomToastText = null);
+          setState(() {
+            _zoomToastText = null;
+            _isLiveZoomToast = false;
+          });
         }
       });
     }
@@ -238,7 +251,7 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
     });
     if (showToast) {
       _showZoomToast(
-        '恢复画面',
+        AppLocalizations.of(context).s.feedZoomRestoredToast,
         autoHideAfter: const Duration(milliseconds: 1600),
       );
     }
@@ -253,7 +266,10 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
     }
     if (details.pointerCount >= 2 && (pct != _lastZoomPct || _zoomToastText == null)) {
       _lastZoomPct = pct;
-      _showZoomToast('画面 $pct%');
+      _showZoomToast(
+        AppLocalizations.of(context).s.feedZoomPercentToast(pct.toString()),
+        isLiveZoom: true,
+      );
     }
   }
 
@@ -268,13 +284,14 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
         });
       }
     }
-    if (_zoomToastText != null && _zoomToastText!.startsWith('画面 ')) {
+    if (_zoomToastText != null && _isLiveZoomToast) {
       _zoomToastTimer?.cancel();
       _zoomToastTimer = Timer(const Duration(milliseconds: 350), () {
-        if (mounted &&
-            _zoomToastText != null &&
-            _zoomToastText!.startsWith('画面 ')) {
-          setState(() => _zoomToastText = null);
+        if (mounted && _zoomToastText != null && _isLiveZoomToast) {
+          setState(() {
+            _zoomToastText = null;
+            _isLiveZoomToast = false;
+          });
         }
       });
     }
@@ -618,13 +635,14 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
     }
 
     if (action == EdgeLongPressAction.fixed2xLock) {
+      final l10n = AppLocalizations.of(context);
       if (lockedZoneHit) {
         if (wasAlreadyLocked2x && widget.onUnlockSpeed != null) {
           widget.onUnlockSpeed!();
-          _showTransientSpeedToast('已恢复 1 倍速');
+          _showTransientSpeedToast(l10n.s.feedSpeedRestored1xToast);
         } else if (widget.onLockSpeed != null) {
           widget.onLockSpeed!(2.0);
-          _showTransientSpeedToast('已锁定 2 倍速');
+          _showTransientSpeedToast(l10n.s.feedSpeedLocked2xToast);
         }
       } else if (wasAlreadyLocked2x) {
         // Stay locked at 2x when released outside lock zone.
@@ -645,16 +663,17 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
 
     // Direct release-to-apply: releasing keeps the selected speed immediately.
     if (widget.onLockSpeed != null) {
+      final l10n = AppLocalizations.of(context);
       if ((selectedSpeed - 1.0).abs() < 0.01 && widget.onUnlockSpeed != null) {
         widget.onUnlockSpeed!();
         if ((prevSpeed - selectedSpeed).abs() >= 0.05) {
-          _showTransientSpeedToast('已恢复 1 倍速');
+          _showTransientSpeedToast(l10n.s.feedSpeedRestored1xToast);
         }
       } else {
         widget.onLockSpeed!(selectedSpeed);
         if ((prevSpeed - selectedSpeed).abs() >= 0.05 || !widget.isSpeedLocked) {
           _showTransientSpeedToast(
-            '已切换为 ${_formatEdgeSpeed(selectedSpeed)}',
+            l10n.s.feedSpeedSwitchedToast(_formatEdgeSpeed(selectedSpeed)),
           );
         }
       }
@@ -1091,18 +1110,18 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
                             width: 0.8,
                           ),
                         ),
-                        child: const Row(
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(
+                            const Icon(
                               Icons.refresh_rounded,
                               size: 15,
                               color: Colors.white,
                             ),
-                            SizedBox(width: 4),
+                            const SizedBox(width: 4),
                             Text(
-                              '还原',
-                              style: TextStyle(
+                              AppLocalizations.of(context).s.feedZoomResetButton,
+                              style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w500,
@@ -1263,7 +1282,13 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
                                     borderRadius: BorderRadius.circular(12),
                                   ),
                                   child: Text(
-                                    _isInDeleteZone ? '松手删除' : '滑入删除',
+                                    _isInDeleteZone
+                                        ? AppLocalizations.of(context)
+                                            .s
+                                            .feedDeleteReleaseConfirm
+                                        : AppLocalizations.of(context)
+                                            .s
+                                            .feedDeleteSlideInHint,
                                     style: TextStyle(
                                       color: _isInDeleteZone
                                           ? const Color(0xFFFFB4AB)
@@ -1377,9 +1402,15 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
                                                       (_initialHoldSpeed - 2.0)
                                                               .abs() <
                                                           0.05)
-                                                  ? '松手恢复 1 倍速'
-                                                  : '松手锁定 2 倍速')
-                                              : '下滑至此处锁定 2 倍速',
+                                                  ? AppLocalizations.of(context)
+                                                      .s
+                                                      .feedSpeedReleaseRestore1x
+                                                  : AppLocalizations.of(context)
+                                                      .s
+                                                      .feedSpeedReleaseLock2x)
+                                              : AppLocalizations.of(context)
+                                                  .s
+                                                  .feedSpeedSlideDownLock2x,
                                           style: TextStyle(
                                             color: _isInFixed2xLockZone
                                                 ? Colors.amberAccent
@@ -1396,7 +1427,11 @@ class _SwipeGestureOverlayState extends State<SwipeGestureOverlay>
                                         ),
                                         const SizedBox(width: 6),
                                         Text(
-                                          '上下滑选档 · 松手生效 $speedLabel',
+                                          AppLocalizations.of(context)
+                                              .s
+                                              .feedSpeedSlideSelectHint(
+                                                speedLabel,
+                                              ),
                                           style: const TextStyle(
                                             color: Colors.white,
                                             fontSize: 15,

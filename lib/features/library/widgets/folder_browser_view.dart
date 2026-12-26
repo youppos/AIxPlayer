@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/config/pro_features.dart';
+import '../../../core/l10n/app_localizations.dart';
 import '../../../core/models/media_item.dart';
 import '../../../core/models/source_config.dart';
 import '../../../core/sources/media_source.dart';
@@ -331,6 +332,7 @@ class FolderBreadcrumbBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final tokens = AppThemeTokens.of(context);
     final accent = Theme.of(context).colorScheme.primary;
     final segments = _normalizeFolderPath(currentPath)
@@ -353,7 +355,7 @@ class FolderBreadcrumbBar extends StatelessWidget {
       child: Row(
         children: [
           IconButton(
-            tooltip: '返回上一级',
+            tooltip: l10n.s.libFolderGoUp,
             visualDensity: VisualDensity.compact,
             onPressed: () => onNavigate(parentPath),
             icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 16),
@@ -459,11 +461,16 @@ class FolderListTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final tokens = AppThemeTokens.of(context);
     final accent = Theme.of(context).colorScheme.primary;
     final subInfo = folder.subfolderCount > 0
-        ? '${folder.videoCount} 个视频 · ${folder.subfolderCount} 个子文件夹 · $sizeText'
-        : '${folder.videoCount} 个视频 · $sizeText';
+        ? l10n.s.libFolderSubInfoWithSubs(
+            '${folder.videoCount}',
+            '${folder.subfolderCount}',
+            sizeText,
+          )
+        : l10n.s.libFolderSubInfo('${folder.videoCount}', sizeText);
 
     return InkWell(
       onTap: onOpen,
@@ -476,8 +483,8 @@ class FolderListTile extends StatelessWidget {
               children: [
                 const IosFolderIcon(size: 42),
                 if (isHiddenFromGallery)
-                  Positioned(
-                    right: -4,
+                  PositionedDirectional(
+                    end: -4,
                     bottom: -4,
                     child: Container(
                       key: ValueKey('folder_lock_badge_${folder.path}'),
@@ -538,7 +545,7 @@ class FolderListTile extends StatelessWidget {
                               ),
                               const SizedBox(width: 3),
                               Text(
-                                '仅本App可见',
+                                l10n.s.libFolderAppOnlyBadge,
                                 style: TextStyle(
                                   fontSize: 10.5,
                                   fontWeight: FontWeight.w600,
@@ -566,7 +573,7 @@ class FolderListTile extends StatelessWidget {
             ),
             PopupMenuButton<String>(
               key: ValueKey('folder_menu_${folder.path}'),
-              tooltip: '文件夹操作',
+              tooltip: l10n.s.libFolderActions,
               color: tokens.cardBackground,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
@@ -589,33 +596,33 @@ class FolderListTile extends StatelessWidget {
                 }
               },
               itemBuilder: (_) => [
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'open',
                   child: Row(
                     children: [
-                      Icon(Icons.folder_open_rounded, size: 18),
-                      SizedBox(width: 10),
-                      Text('打开文件夹'),
+                      const Icon(Icons.folder_open_rounded, size: 18),
+                      const SizedBox(width: 10),
+                      Text(l10n.s.libFolderOpen),
                     ],
                   ),
                 ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'play',
                   child: Row(
                     children: [
-                      Icon(Icons.play_circle_outline_rounded, size: 18),
-                      SizedBox(width: 10),
-                      Text('播放此文件夹全部视频'),
+                      const Icon(Icons.play_circle_outline_rounded, size: 18),
+                      const SizedBox(width: 10),
+                      Text(l10n.s.libFolderPlayAll),
                     ],
                   ),
                 ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'select',
                   child: Row(
                     children: [
-                      Icon(Icons.checklist_rounded, size: 18),
-                      SizedBox(width: 10),
-                      Text('批量选择'),
+                      const Icon(Icons.checklist_rounded, size: 18),
+                      const SizedBox(width: 10),
+                      Text(l10n.s.batchSelect),
                     ],
                   ),
                 ),
@@ -635,8 +642,8 @@ class FolderListTile extends StatelessWidget {
                         Flexible(
                           child: Text(
                             isHiddenFromGallery
-                                ? '取消隐藏（恢复相册可见）'
-                                : '锁定隐藏（仅本 App 可见）',
+                                ? l10n.s.libFolderUnhideMenu
+                                : l10n.s.libFolderHideMenu,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),

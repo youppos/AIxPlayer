@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import '../l10n/app_localizations.dart';
 import '../models/media_item.dart';
 import '../models/source_config.dart';
 
@@ -54,6 +55,55 @@ class NetworkSpeedTestResult {
     if (speed >= 2) return '良好（流畅 1080p）';
     return '偏慢（高码率可能卡顿）';
   }
+
+  String localizedQualityLabel(AppLocalizations l10n) {
+    final speed = throughputMBps;
+    if (speed == null || speed <= 0) return l10n.s.speedQualityLatencyOnly;
+    if (speed >= 20) return l10n.s.speedQualityUltra;
+    if (speed >= 8) return l10n.s.speedQualitySmooth;
+    if (speed >= 2) return l10n.s.speedQualityGood;
+    return l10n.s.speedQualitySlow;
+  }
+}
+
+/// Maps raw SMB / WebDAV / NFS / network exceptions into a localized,
+/// user-friendly message according to [l10n].
+String localizeNetworkSourceError(Object error, AppLocalizations l10n) {
+  final raw = error.toString();
+  final lower = raw.toLowerCase();
+  if (lower.contains('timeout') || lower.contains('timed out')) {
+    return l10n.s.errSourceTimeout;
+  }
+  if (lower.contains('401') ||
+      lower.contains('403') ||
+      lower.contains('logon_failure') ||
+      lower.contains('auth')) {
+    if (lower.contains('webdav') || lower.contains('propfind')) {
+      return l10n.s.errWebdavAuthFailed;
+    }
+    return l10n.s.errSmbAuthFailed;
+  }
+  if (lower.contains('404') || lower.contains('not found')) {
+    if (lower.contains('webdav') || lower.contains('propfind')) {
+      return l10n.s.errWebdavNotFound;
+    }
+    if (lower.contains('smb') || lower.contains('share')) {
+      return l10n.s.errSmbShareNotFound;
+    }
+  }
+  if (lower.contains('mount') && lower.contains('nfs')) {
+    return l10n.s.errNfsMountFailed;
+  }
+  if (lower.contains('nfs')) {
+    return l10n.s.errNfsConnectFailed(raw);
+  }
+  if (lower.contains('webdav')) {
+    return l10n.s.errWebdavConnectFailed(raw);
+  }
+  if (lower.contains('smb')) {
+    return l10n.s.errSmbConnectFailed(raw);
+  }
+  return l10n.s.errGenericFailed(raw);
 }
 
 /// Common NAS / OS system folders that contain recycle bins, thumbnail indices,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n/app_localizations.dart';
 import '../../core/providers/app_providers.dart';
 import 'library_page.dart';
 
@@ -27,6 +28,7 @@ class _ResourceHubPageState extends ConsumerState<ResourceHubPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return Column(
       children: [
         SafeArea(
@@ -42,16 +44,16 @@ class _ResourceHubPageState extends ConsumerState<ResourceHubPage> {
                     const EdgeInsets.symmetric(vertical: 10),
                   ),
                 ),
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: LibraryScope.local,
-                    icon: Icon(Icons.folder_outlined, size: 18),
-                    label: Text('本地库'),
+                    icon: const Icon(Icons.folder_outlined, size: 18),
+                    label: Text(l10n.tabLocalLibrary),
                   ),
                   ButtonSegment(
                     value: LibraryScope.network,
-                    icon: Icon(Icons.cloud_outlined, size: 18),
-                    label: Text('网络库'),
+                    icon: const Icon(Icons.cloud_outlined, size: 18),
+                    label: Text(l10n.tabNetworkLibrary),
                   ),
                 ],
                 selected: {_scope},

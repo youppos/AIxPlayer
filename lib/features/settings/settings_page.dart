@@ -121,14 +121,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('PIN 码保存失败，请检查系统安全存储权限')),
+        SnackBar(content: Text(AppLocalizations.of(context).s.setPinSaveFailedSnack)),
       );
       return;
     }
     ref.read(appPreferencesProvider.notifier).setAppLockEnabled(true);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已加密保存 PIN 码并开启应用锁')),
+      SnackBar(content: Text(AppLocalizations.of(context).s.setPinSavedSnack)),
     );
   }
 
@@ -144,9 +144,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         .setTmdbApiKey(_tmdbKeyCtrl.text.trim());
     await ref.read(credentialVaultProvider).saveLlmApiKey(config.apiKey);
 
+    if (!mounted) return;
     setState(() {
       _testingLlm = true;
-      _llmStatus = '正在测试接口连通性...';
+      _llmStatus = AppLocalizations.of(context).s.setLlmTestingStatus;
     });
     final (ok, msg) = await ref.read(localLlmClientProvider).testConnection(config);
     if (!mounted) return;
@@ -164,6 +165,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final result = await checkForAppUpdate(currentInfo: currentInfo);
 
     if (!mounted) return;
+    final l10n = AppLocalizations.of(context);
     setState(() => _checkingUpdate = false);
 
     ref
@@ -186,12 +188,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       case AppUpdateCheckStatus.upToDate:
         showQuickFeedbackSnackBar(
           ScaffoldMessenger.of(context),
-          message: '已是最新版本（${currentInfo.displayVersion}）',
+          message: l10n.s.setUpdateUpToDateSnack(currentInfo.displayVersion),
         );
       case AppUpdateCheckStatus.failed:
         await showAppUpdateFailedDialog(
           context: context,
-          message: result.errorMessage ?? '网络异常，请稍后重试',
+          message: result.errorMessage ?? l10n.s.setUpdateNetworkRetryFallback,
           onRetry: _handleManualUpdateCheck,
         );
     }
@@ -214,8 +216,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             final accent = Theme.of(context).colorScheme.primary;
             final q = query.trim().toLowerCase();
             final filtered = q.isEmpty
-                ? kTop100Languages
-                : kTop100Languages.where((lang) {
+                ? kAllSelectableLanguages
+                : kAllSelectableLanguages.where((lang) {
                     return lang.nativeName.toLowerCase().contains(q) ||
                         lang.englishName.toLowerCase().contains(q) ||
                         lang.chineseName.toLowerCase().contains(q) ||
@@ -267,77 +269,125 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ),
                   ),
                   Expanded(
-                    child: ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                      itemCount: filtered.length + (q.isEmpty ? 1 : 0),
-                      separatorBuilder: (_, _) => const Divider(indent: 16),
-                      itemBuilder: (context, index) {
-                        if (q.isEmpty && index == 0) {
-                          final selected = currentLocaleCode == 'system';
+                    child: Builder(
+                      builder: (context) {
+                        Widget buildLangTile(LanguageOption lang) {
+                          final selected = currentLocaleCode == lang.code;
                           return ListTile(
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
-                            leading: Icon(
-                              Icons.phone_iphone_rounded,
-                              color: selected ? accent : tokens.mutedText,
-                            ),
                             title: Text(
-                              l10n.followSystem,
+                              lang.nativeName,
                               style: const TextStyle(
-                                fontWeight: FontWeight.w600,
+                                fontWeight: FontWeight.w500,
                                 fontSize: 15,
                               ),
                             ),
                             subtitle: Text(
-                              l10n.followSystemSubtitle,
+                              l10n.isChinese
+                                  ? '${lang.chineseName} · ${lang.englishName}'
+                                  : lang.englishName,
                               style: TextStyle(
                                 fontSize: 12,
                                 color: tokens.mutedText,
                               ),
                             ),
                             trailing: selected
-                                ? Icon(Icons.check_circle_rounded, color: accent)
-                                : null,
+                                ? Icon(
+                                    Icons.check_circle_rounded,
+                                    color: accent,
+                                  )
+                                : Text(
+                                    lang.code,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: tokens.mutedText,
+                                    ),
+                                  ),
                             onTap: () {
-                              onSelect('system');
+                              onSelect(lang.code);
                               Navigator.of(sheetCtx).pop();
                             },
                           );
                         }
-                        final lang = filtered[q.isEmpty ? index - 1 : index];
-                        final selected = currentLocaleCode == lang.code;
-                        return ListTile(
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          title: Text(
-                            lang.nativeName,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w500,
-                              fontSize: 15,
+
+                        Widget buildGroupHeader(String title) {
+                          return Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 16, 12, 6),
+                            child: Text(
+                              title,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: tokens.mutedText,
+                              ),
                             ),
-                          ),
-                          subtitle: Text(
-                            '${lang.chineseName} · ${lang.englishName}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: tokens.mutedText,
-                            ),
-                          ),
-                          trailing: selected
-                              ? Icon(Icons.check_circle_rounded, color: accent)
-                              : Text(
-                                  lang.code,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: tokens.mutedText,
-                                  ),
+                          );
+                        }
+
+                        if (q.isNotEmpty) {
+                          return ListView.separated(
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                            itemCount: filtered.length,
+                            separatorBuilder: (_, _) =>
+                                const Divider(indent: 16),
+                            itemBuilder: (_, index) =>
+                                buildLangTile(filtered[index]),
+                          );
+                        }
+
+                        final followSelected = currentLocaleCode == 'system';
+                        return ListView(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                          children: [
+                            ListTile(
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              leading: Icon(
+                                Icons.phone_iphone_rounded,
+                                color:
+                                    followSelected ? accent : tokens.mutedText,
+                              ),
+                              title: Text(
+                                l10n.followSystem,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 15,
                                 ),
-                          onTap: () {
-                            onSelect(lang.code);
-                            Navigator.of(sheetCtx).pop();
-                          },
+                              ),
+                              subtitle: Text(
+                                l10n.followSystemSubtitle,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: tokens.mutedText,
+                                ),
+                              ),
+                              trailing: followSelected
+                                  ? Icon(
+                                      Icons.check_circle_rounded,
+                                      color: accent,
+                                    )
+                                  : null,
+                              onTap: () {
+                                onSelect('system');
+                                Navigator.of(sheetCtx).pop();
+                              },
+                            ),
+                            buildGroupHeader(l10n.s.setLangSectionTop20),
+                            for (var i = 0; i < kTop20Languages.length; i++) ...[
+                              if (i > 0) const Divider(indent: 16),
+                              buildLangTile(kTop20Languages[i]),
+                            ],
+                            buildGroupHeader(l10n.s.setLangSectionExtended),
+                            for (var i = 0;
+                                i < kExtendedLanguages.length;
+                                i++) ...[
+                              if (i > 0) const Divider(indent: 16),
+                              buildLangTile(kExtendedLanguages[i]),
+                            ],
+                          ],
                         );
                       },
                     ),
@@ -351,26 +401,30 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
-  String _gestureLabel(GesturePreset preset) {
-    return preset == GesturePreset.classicSwipe ? '经典刷片' : '抖音精选';
+  String _gestureLabel(AppLocalizations l10n, GesturePreset preset) {
+    return preset == GesturePreset.classicSwipe
+        ? l10n.s.setGestureShortClassic
+        : l10n.s.setGestureShortDouyin;
   }
 
-  String _startupTabLabel(int tabIndex) => switch (tabIndex) {
-        0 => '刷片',
-        1 => '资源库',
-        2 => '浏览器',
-        3 => '设置',
-        _ => '资源库',
+  String _startupTabLabel(AppLocalizations l10n, int tabIndex) =>
+      switch (tabIndex) {
+        0 => l10n.s.tabFeed,
+        1 => l10n.s.tabLibrary,
+        2 => l10n.s.tabBrowser,
+        3 => l10n.s.tabSettings,
+        _ => l10n.s.tabLibrary,
       };
 
   Future<void> _pickDefaultStartupTab(
     BuildContext context,
     AppPreferences prefs,
   ) async {
+    final l10n = AppLocalizations.of(context);
     final selected = await showDialog<int>(
       context: context,
       builder: (ctx) => SimpleDialog(
-        title: const Text('默认启动页面'),
+        title: Text(l10n.s.setStartupTabTitle),
         children: [
           for (final idx in const [0, 1, 2, 3])
             SimpleDialogOption(
@@ -384,7 +438,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     size: 20,
                   ),
                   const SizedBox(width: 12),
-                  Text(_startupTabLabel(idx)),
+                  Text(_startupTabLabel(l10n, idx)),
                 ],
               ),
             ),
@@ -396,8 +450,42 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
-  String _feedSourceSummary(AppPreferences prefs) {
-    return formatFeedSourceSummary(prefs, knownSources: _knownSources);
+  String _feedSourceSummary(AppLocalizations l10n, AppPreferences prefs) {
+    switch (prefs.feedSourceMode) {
+      case FeedSourceMode.all:
+        return l10n.s.setFeedSourceAllSummary;
+      case FeedSourceMode.localOnly:
+        return l10n.s.feedSourceLocalOnly;
+      case FeedSourceMode.networkOnly:
+        return l10n.s.feedSourceNetworkOnly;
+      case FeedSourceMode.customSources:
+        final ids = prefs.feedSelectedSourceIds;
+        if (ids.isEmpty) return l10n.s.setFeedSourceCustomEmpty;
+        final folderCount = prefs.feedSelectedFolderPrefixes.length;
+        if (folderCount > 0) {
+          return l10n.s.setFeedSourceCustomFolders(
+            '${ids.length}',
+            '$folderCount',
+          );
+        }
+        if (_knownSources.isEmpty) {
+          return l10n.s.setFeedSourceCustomCount('${ids.length}');
+        }
+        final names = _knownSources
+            .where((s) => ids.contains(s.id))
+            .map((s) => s.name)
+            .toList(growable: false);
+        if (names.isEmpty) {
+          return l10n.s.setFeedSourceCustomCount('${ids.length}');
+        }
+        final sep = l10n.isChinese ? '、' : ', ';
+        return names.length <= 2
+            ? l10n.s.setFeedSourceCustomNames(names.join(sep))
+            : l10n.s.setFeedSourceCustomNamesMore(
+                names.take(2).join(sep),
+                '${names.length}',
+              );
+    }
   }
 
   Future<void> _openFeedSourcePicker(BuildContext context) async {
@@ -419,6 +507,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       isScrollControlled: true,
       useSafeArea: true,
       builder: (sheetCtx) {
+        final l10n = AppLocalizations.of(sheetCtx);
         return SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(
             20,
@@ -443,10 +532,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               const SizedBox(height: 14),
               Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      '支持的协议与模型说明',
-                      style: TextStyle(
+                      l10n.s.setAiHelpTitle,
+                      style: const TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w700,
                       ),
@@ -460,16 +549,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ],
               ),
               const SizedBox(height: 8),
-              const Text(
-                '1. 接口协议',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              Text(
+                l10n.s.setAiHelpS1Title,
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 4),
               Text(
-                '使用标准 OpenAI 兼容 Chat Completions 协议：\n'
-                '• 测试连通性：GET <Base URL>/models\n'
-                '• 识片/搜片/推荐：POST <Base URL>/chat/completions\n'
-                '• 认证方式：Authorization: Bearer <API Key>（本地服务可留空）',
+                l10n.s.setAiHelpS1Body,
                 style: TextStyle(
                   fontSize: 13,
                   color: tokens.mutedText,
@@ -477,15 +563,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
               ),
               const SizedBox(height: 14),
-              const Text(
-                '2. 模型要求（重要）',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              Text(
+                l10n.s.setAiHelpS2Title,
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 4),
               Text(
-                'AI 识片通过 image_url（data:image/jpeg;base64,...）提交关键帧，'
-                '因此必须填写支持图片识别（Vision / 多模态）的模型；'
-                '纯文本模型仅可用于语义搜片与推荐，无法识别视频画面。',
+                l10n.s.setAiHelpS2Body,
                 style: TextStyle(
                   fontSize: 13,
                   color: tokens.mutedText,
@@ -493,19 +577,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
               ),
               const SizedBox(height: 14),
-              const Text(
-                '3. 常见 Base URL 示例',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              Text(
+                l10n.s.setAiHelpS3Title,
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 4),
               Text(
-                '• Ollama（本地/局域网）：http://192.168.1.100:11434/v1\n'
-                '  常用视觉模型：qwen2.5-vl:7b、gemma3\n'
-                '• LM Studio：http://192.168.1.100:1234/v1\n'
-                '• Google AI Studio（Gemini 兼容端点）：\n'
-                '  https://generativelanguage.googleapis.com/v1beta/openai\n'
-                '• 其他兼容服务（vLLM、OpenAI、OpenRouter、硅基流动、通义千问兼容模式等）：'
-                '填写以 /v1 结尾的 Base URL、对应 API Key 及视觉模型名称。',
+                l10n.s.setAiHelpS3Body,
                 style: TextStyle(
                   fontSize: 13,
                   color: tokens.mutedText,
@@ -513,14 +591,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
               ),
               const SizedBox(height: 14),
-              const Text(
-                '4. 隐私说明',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              Text(
+                l10n.s.setAiHelpS4Title,
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 4),
               Text(
-                '仅在你主动触发 AI 识片、搜片或推荐时，才会向你填写的接口发送抽帧画面或元数据；'
-                '使用局域网地址时数据不会上传公网。',
+                l10n.s.setAiHelpS4Body,
                 style: TextStyle(
                   fontSize: 13,
                   color: tokens.mutedText,
@@ -606,9 +683,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 unawaited(
                                   showProFeatureDialog(
                                     context,
-                                    featureName: '${l10n.themeName(preset)} 主题',
-                                    description:
-                                        '免费版内置「iOS 深色 / iOS 浅色 / 极光青」3 套基础主题；其余 7 套精选高颜值主题将在 Pro 版本中开放。',
+                                    featureName: l10n.s.setThemeLockedFeatureName(
+                                      l10n.themeName(preset),
+                                    ),
+                                    description: l10n.s.setThemeLockedProDesc,
                                   ),
                                 );
                                 return;
@@ -723,7 +801,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
 
           // 4. Advanced Features
-          const _SettingsSectionHeader('高级功能'),
+          _SettingsSectionHeader(l10n.s.setSectionAdvanced),
           _GroupedInsetCard(
             children: [
               InkWell(
@@ -747,16 +825,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              '默认启动页面',
-                              style: TextStyle(
+                            Text(
+                              l10n.s.setStartupTabTitle,
+                              style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '下次启动 App 时默认打开：${_startupTabLabel(prefs.defaultStartupTab)}',
+                              l10n.s.setStartupTabSub(
+                                _startupTabLabel(l10n, prefs.defaultStartupTab),
+                              ),
                               style: TextStyle(
                                 fontSize: 12,
                                 color: tokens.mutedText,
@@ -781,12 +861,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   size: 20,
                   color: tokens.mutedText,
                 ),
-                title: const Text(
-                  '进入刷片自动播放',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                title: Text(
+                  l10n.s.setAutoPlayEnterFeedTitle,
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
                 ),
                 subtitle: Text(
-                  '关闭后进入或切回刷片页时保持暂停，防止公共场合突然出声',
+                  l10n.s.setAutoPlayEnterFeedSub,
                   style: TextStyle(fontSize: 12, color: tokens.mutedText),
                 ),
                 value: prefs.autoPlayOnEnterFeed,
@@ -816,16 +896,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              '刷片内容来源',
-                              style: TextStyle(
+                            Text(
+                              l10n.s.setFeedSourceTitle,
+                              style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              _feedSourceSummary(prefs),
+                              _feedSourceSummary(l10n, prefs),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -872,16 +952,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              '手势设置',
-                              style: TextStyle(
+                            Text(
+                              l10n.s.setGestureTitle,
+                              style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '竖屏 ${_gestureLabel(prefs.portraitGesturePreset)} · 全屏 ${_gestureLabel(prefs.landscapeGesturePreset)}',
+                              l10n.s.setGestureEntrySub(
+                                _gestureLabel(l10n, prefs.portraitGesturePreset),
+                                _gestureLabel(l10n, prefs.landscapeGesturePreset),
+                              ),
                               style: TextStyle(
                                 fontSize: 12,
                                 color: tokens.mutedText,
@@ -930,16 +1013,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              '播放与显示设置',
-                              style: TextStyle(
+                            Text(
+                              l10n.s.setPlaybackTitle,
+                              style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '${prefs.immersivePlaybackHideStatusBar ? '沉浸全屏 · ' : ''}清屏 ${prefs.portraitAutoClearLabel} · ${prefs.autoResumeEnabled ? (prefs.autoResumeMinDurationMinutes > 0 ? '续播 ≥${prefs.autoResumeMinDurationMinutes} 分钟' : '续播 不限时长') : '已关闭续播'}',
+                              '${prefs.immersivePlaybackHideStatusBar ? l10n.s.setPlaybackImmersivePrefix : ''}'
+                              '${l10n.s.setPlaybackClearPrefix(prefs.effectivePortraitAutoClearDuration == null ? l10n.s.portraitAutoClearNever : l10n.s.commonSeconds('${prefs.effectivePortraitAutoClearDuration!.inSeconds}'))}'
+                              ' · ${prefs.autoResumeEnabled ? (prefs.autoResumeMinDurationMinutes > 0 ? l10n.s.setPlaybackResumeMinShort('${prefs.autoResumeMinDurationMinutes}') : l10n.s.setPlaybackResumeAnyShort) : l10n.s.setPlaybackResumeOffShort}',
                               style: TextStyle(
                                 fontSize: 12,
                                 color: tokens.mutedText,
@@ -989,16 +1074,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              '网络缓存设置',
-                              style: TextStyle(
+                            Text(
+                              l10n.s.setNetCacheTitle,
+                              style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '已占用 ${_formatCacheSize(_networkCacheBytes)} · ${prefs.networkCacheStrategy.title} · ${prefs.networkCacheRetention.label}',
+                              l10n.s.setNetCacheEntrySub(
+                                _formatCacheSize(_networkCacheBytes),
+                                prefs.networkCacheStrategy.localizedTitle(l10n),
+                                prefs.networkCacheRetention.localizedLabel(l10n),
+                              ),
                               style: TextStyle(
                                 fontSize: 12,
                                 color: tokens.mutedText,
@@ -1073,7 +1162,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            l10n.thumbnailCacheSubtitle(cacheMb),
+                            l10n.thumbnailCacheSubtitle(
+                              cacheMb,
+                              prefs.thumbnailCacheMaxSize.localizedLabel(l10n),
+                            ),
                             style: TextStyle(
                               fontSize: 12,
                               color: tokens.mutedText,
@@ -1105,7 +1197,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
 
           // 3.4 Network Sources & Extension Scripts (Dual Settings)
-          const _SettingsSectionHeader('网络源与扩展脚本'),
+          _SettingsSectionHeader(l10n.s.setSectionNetworkSources),
           _GroupedInsetCard(
             children: [
               InkWell(
@@ -1135,16 +1227,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              '网络订阅与 WebDAV 设置',
-                              style: TextStyle(
+                            Text(
+                              l10n.s.setNetFeedTitle,
+                              style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'M3U/JSON 默认请求头与每 ${prefs.networkFeedSettings.autoRefreshHours} 小时刷新',
+                              l10n.s.setNetFeedEntrySub(
+                                '${prefs.networkFeedSettings.autoRefreshHours}',
+                              ),
                               style: TextStyle(
                                 fontSize: 12,
                                 color: tokens.mutedText,
@@ -1165,22 +1259,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
 
           // 3.5 Viewing Stats & Preferences Report
-          _SettingsSectionHeader('观影统计与偏好'),
+          _SettingsSectionHeader(l10n.s.setSectionStats),
           _GroupedInsetCard(
             children: [
               ListTile(
                 leading: const Icon(Icons.analytics_outlined),
                 title: Row(
                   children: [
-                    const Flexible(child: Text('观影偏好与时长报告')),
+                    Flexible(child: Text(l10n.s.setStatsEntryTitle)),
                     if (!ref.watch(proEntitlementProvider).canUseViewingStats) ...[
                       const SizedBox(width: 6),
-                      const ProBadge(),
+                      ProBadge(label: l10n.s.proBadge),
                     ],
                   ],
                 ),
                 subtitle: Text(
-                  '查看累计观影时长、完播率、最爱分类与高频标签排行',
+                  l10n.s.setStatsEntrySub,
                   style: TextStyle(fontSize: 12, color: tokens.mutedText),
                 ),
                 trailing: const Icon(Icons.chevron_right_rounded),
@@ -1189,9 +1283,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     unawaited(
                       showProFeatureDialog(
                         context,
-                        featureName: '观影偏好与时长统计报告',
-                        description:
-                            '累计观影时长、偏好排行与片库数据分析报告将在 Pro 版本中开放。',
+                        featureName: l10n.s.setStatsProFeatureName,
+                        description: l10n.s.setStatsProDesc,
                       ),
                     );
                     return;
@@ -1224,12 +1317,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         size: 19,
                         color: tokens.mutedText,
                       ),
-                      title: const Text(
-                        '支持的协议与模型说明',
-                        style: TextStyle(fontSize: 13.5),
+                      title: Text(
+                        l10n.s.setAiHelpTitle,
+                        style: const TextStyle(fontSize: 13.5),
                       ),
                       subtitle: Text(
-                        '查看 OpenAI 兼容协议、视觉模型要求与常用 Base URL 示例',
+                        l10n.s.setAiHelpEntrySub,
                         style: TextStyle(fontSize: 11.5, color: tokens.mutedText),
                       ),
                       trailing: Icon(
@@ -1259,8 +1352,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     const SizedBox(height: 10),
                     TextField(
                       controller: _modelCtrl,
-                      decoration: const InputDecoration(
-                        labelText: '模型名称',
+                      decoration: InputDecoration(
+                        labelText: l10n.s.setAiModelLabel,
                         hintText: 'qwen2.5-vl:7b',
                       ),
                     ),
@@ -1268,22 +1361,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     TextField(
                       controller: _apiKeyCtrl,
                       obscureText: true,
-                      decoration: const InputDecoration(
-                        labelText: 'API Key（可选）',
+                      decoration: InputDecoration(
+                        labelText: l10n.s.setAiApiKeyLabel,
                       ),
                     ),
                     const SizedBox(height: 10),
                     TextField(
                       controller: _tmdbKeyCtrl,
                       obscureText: true,
-                      decoration: const InputDecoration(
-                        labelText: 'TMDB API Key（可选 · 优先刮削影视海报与标签）',
-                        hintText: '留空则优先读取本地 .nfo，未命中时走 AI 识片',
+                      decoration: InputDecoration(
+                        labelText: l10n.s.setAiTmdbKeyLabel,
+                        hintText: l10n.s.setAiTmdbKeyHint,
                       ),
                     ),
                     const SizedBox(height: 14),
                     Text(
-                      'AI 分类与打标策略',
+                      l10n.s.setAiStrategyTitle,
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -1297,7 +1390,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       children: [
                         for (final mode in AiClassificationMode.values)
                           ChoiceChip(
-                            label: Text(mode.label),
+                            label: Text(mode.localizedLabel(l10n)),
                             selected: prefs.aiClassificationMode == mode,
                             onSelected: (_) {
                               ref
@@ -1309,7 +1402,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      prefs.aiClassificationMode.description,
+                      prefs.aiClassificationMode.localizedDescription(l10n),
                       style: TextStyle(
                         fontSize: 12,
                         color: tokens.mutedText,
@@ -1320,9 +1413,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.category_outlined),
-                      title: const Text('分类与标签管理'),
+                      title: Text(l10n.s.setAiCategoryMgrTitle),
                       subtitle: Text(
-                        '${prefs.effectiveTagTaxonomy.categories.length} 个分类 · ${prefs.effectiveTagTaxonomy.allowedAiCategories().values.fold<int>(0, (sum, list) => sum + list.length)} 个 AI 可用标签（支持批量创建）',
+                        l10n.s.setAiCategoryMgrSub(
+                          '${prefs.effectiveTagTaxonomy.categories.length}',
+                          '${prefs.effectiveTagTaxonomy.allowedAiCategories().values.fold<int>(0, (sum, list) => sum + list.length)}',
+                        ),
                         style: TextStyle(fontSize: 12, color: tokens.mutedText),
                       ),
                       trailing: const Icon(Icons.chevron_right_rounded),
@@ -1367,7 +1463,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
 
           // 5. Community & Pro Contact
-          const _SettingsSectionHeader('交流群与 Pro 授权'),
+          _SettingsSectionHeader(l10n.s.setSectionCommunityPro),
           _GroupedInsetCard(
             children: [
               ListTile(
@@ -1382,13 +1478,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
                 title: Text(
                   prefs.verifiedProLicense != null
-                      ? 'AIxPlayer Pro · 已激活'
-                      : '激活 AIxPlayer Pro',
+                      ? l10n.s.setProActivatedTileTitle
+                      : l10n.s.setProActivateTileTitle,
                 ),
                 subtitle: Text(
                   prefs.verifiedProLicense != null
-                      ? '${prefs.verifiedProLicense!.tierDisplayName}（编号 ${prefs.verifiedProLicense!.id}）'
-                      : '输入离线激活码（AIX-...），解锁全部高级功能',
+                      ? l10n.s.setProActivatedTileSub(
+                          prefs.verifiedProLicense!.localizedTierDisplayName(l10n),
+                          prefs.verifiedProLicense!.id,
+                        )
+                      : l10n.s.setProActivateTileSub,
                   style: TextStyle(fontSize: 12, color: tokens.mutedText),
                 ),
                 trailing: const Icon(Icons.chevron_right_rounded),
@@ -1398,9 +1497,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ListTile(
                 key: const Key('settings_copy_qq_group'),
                 leading: const Icon(Icons.forum_outlined),
-                title: const Text('AIxPlayer 官方 QQ 群'),
+                title: Text(l10n.s.setQqGroupTitle),
                 subtitle: Text(
-                  '群号：$kCommunityQqGroup（反馈、交流、获取 Pro 激活码）',
+                  l10n.s.setQqGroupSub(kCommunityQqGroup),
                   style: TextStyle(fontSize: 12, color: tokens.mutedText),
                 ),
                 trailing: const Icon(Icons.copy_rounded, size: 18),
@@ -1410,7 +1509,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   );
                   showQuickFeedbackSnackBar(
                     ScaffoldMessenger.of(context),
-                    message: '已复制 QQ 群号：$kCommunityQqGroup',
+                    message: l10n.s.proCopiedQqGroup(kCommunityQqGroup),
                   );
                 },
               ),
@@ -1421,16 +1520,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   final info = versionAsync.asData?.value;
                   final subtitleText = info != null
                       ? info.summarySubtitle
-                      : (versionAsync.isLoading ? '正在读取版本信息…' : '未知版本');
+                      : (versionAsync.isLoading
+                          ? l10n.s.setVersionLoading
+                          : l10n.s.updateUnknownVersion);
                   final licenseLabel = prefs.verifiedProLicense != null
-                      ? 'Pro（${prefs.verifiedProLicense!.tierDisplayName}）'
+                      ? l10n.s.setLicenseProLabel(
+                          prefs.verifiedProLicense!.localizedTierDisplayName(l10n),
+                        )
                       : (ref.watch(proEntitlementProvider).isPro
-                          ? 'Pro（开发调试）'
-                          : '免费版');
+                          ? l10n.s.setLicenseProDebug
+                          : l10n.s.setLicenseFree);
                   return ListTile(
                     key: const Key('settings_app_version_tile'),
                     leading: const Icon(Icons.info_outline_rounded),
-                    title: const Text('软件版本'),
+                    title: Text(l10n.s.setAppVersionTitle),
                     subtitle: Text(
                       subtitleText,
                       style: TextStyle(fontSize: 12, color: tokens.mutedText),
@@ -1443,12 +1546,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               ClipboardData(
                                 text: info.formatDiagnosticText(
                                   licenseLabel: licenseLabel,
+                                  l10n: l10n,
                                 ),
                               ),
                             );
                             showQuickFeedbackSnackBar(
                               ScaffoldMessenger.of(context),
-                              message: '已复制版本与环境信息',
+                              message: l10n.s.setVersionCopiedSnack,
                             );
                           },
                   );
@@ -1458,9 +1562,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ListTile(
                 key: const Key('settings_check_update_tile'),
                 leading: const Icon(Icons.system_update_rounded),
-                title: const Text('检查更新'),
+                title: Text(l10n.s.setCheckUpdateTitle),
                 subtitle: Text(
-                  _checkingUpdate ? '正在检查最新版本…' : '自动后台检查失败静默，仅手动检查提示',
+                  _checkingUpdate
+                      ? l10n.s.setCheckUpdateChecking
+                      : l10n.s.setCheckUpdateIdle,
                   style: TextStyle(fontSize: 12, color: tokens.mutedText),
                 ),
                 trailing: _checkingUpdate
@@ -1611,7 +1717,7 @@ class _ThemePreviewTile extends StatelessWidget {
                       borderRadius: BorderRadius.circular(6),
                     ),
                     padding: const EdgeInsets.symmetric(horizontal: 5),
-                    alignment: Alignment.centerLeft,
+                    alignment: AlignmentDirectional.centerStart,
                     child: Container(
                       width: 34,
                       height: 4,
@@ -1781,7 +1887,9 @@ class _PinSetupDialogState extends State<_PinSetupDialog> {
   void _submit() {
     final pin = _ctrl.text.trim();
     if (pin.length < 4) {
-      setState(() => _errorText = '请输入至少 4 位数字 PIN');
+      setState(
+        () => _errorText = AppLocalizations.of(context).s.setPinDialogMinErr,
+      );
       return;
     }
     Navigator.of(context).pop(pin);
@@ -1789,8 +1897,9 @@ class _PinSetupDialogState extends State<_PinSetupDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return AlertDialog(
-      title: const Text('设置应用隐私 PIN 码'),
+      title: Text(l10n.s.setPinDialogTitle),
       content: TextField(
         controller: _ctrl,
         autofocus: true,
@@ -1799,18 +1908,18 @@ class _PinSetupDialogState extends State<_PinSetupDialog> {
         maxLength: 6,
         onSubmitted: (_) => _submit(),
         decoration: InputDecoration(
-          labelText: '输入 4～6 位数字 PIN',
+          labelText: l10n.s.setPinDialogLabel,
           errorText: _errorText,
         ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+          child: Text(l10n.s.commonCancel),
         ),
         FilledButton(
           onPressed: _submit,
-          child: const Text('保存'),
+          child: Text(l10n.s.commonSave),
         ),
       ],
     );

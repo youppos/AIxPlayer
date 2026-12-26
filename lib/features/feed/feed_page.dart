@@ -54,21 +54,22 @@ Future<void> showAiNotConfiguredDialog(
   WidgetRef ref, {
   bool popCurrentRouteFirst = false,
 }) async {
+  final l10n = AppLocalizations.of(context);
   final shouldJump = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => AlertDialog(
       key: const Key('ai_not_configured_dialog'),
-      title: const Text('尚未配置 AI'),
-      content: const Text('尚未配置 AI，请先前往设置配置'),
+      title: Text(l10n.s.feedAiNotConfiguredTitle),
+      content: Text(l10n.s.feedAiNotConfiguredContent),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: const Text('取消'),
+          child: Text(l10n.s.commonCancel),
         ),
         FilledButton(
           key: const Key('ai_go_to_settings_button'),
           onPressed: () => Navigator.of(dialogContext).pop(true),
-          child: const Text('去配置'),
+          child: Text(l10n.s.feedAiGoToSettingsBtn),
         ),
       ],
     ),
@@ -183,21 +184,21 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     if (_hasShownIntroThisSession || !mounted) return;
     if (ref.read(appPreferencesProvider).feedIntroDismissed) return;
     _hasShownIntroThisSession = true;
+    final l10n = AppLocalizations.of(context);
     unawaited(
       showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.touch_app_outlined),
-              SizedBox(width: 8),
-              Expanded(child: Text('刷片小提示')),
+              const Icon(Icons.touch_app_outlined),
+              const SizedBox(width: 8),
+              Expanded(child: Text(l10n.s.feedIntroTitle)),
             ],
           ),
-          content: const Text(
-            '· 长按屏幕可随时设置「刷片内容来源」（支持精确到本地或 NAS 文件夹）、倍速、视频详情、亮度与 200% 音量增益。\n'
-            '· 按住加速并下滑至底部锁区可锁定/解锁倍速。',
-            style: TextStyle(fontSize: 13.5, height: 1.5),
+          content: Text(
+            l10n.s.feedIntroContent,
+            style: const TextStyle(fontSize: 13.5, height: 1.5),
           ),
           actions: [
             TextButton(
@@ -208,12 +209,12 @@ class _FeedPageState extends ConsumerState<FeedPage> {
                     .setFeedIntroDismissed(true);
                 Navigator.of(ctx).pop();
               },
-              child: const Text('不再提示'),
+              child: Text(l10n.s.feedIntroDontShowAgain),
             ),
             FilledButton(
               key: const Key('feed_intro_confirm'),
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('确认'),
+              child: Text(l10n.s.feedIntroConfirm),
             ),
           ],
         ),
@@ -528,13 +529,14 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     MediaItem item, {
     required bool currentlyCached,
   }) async {
+    final l10n = AppLocalizations.of(context);
     if (currentlyCached) {
       await ref.read(networkVideoCacheProvider).removeCachedItem(item.id);
       if (!mounted) return;
-      _showFeedback('已删除本地缓存');
+      _showFeedback(l10n.s.feedLocalCacheDeleted);
       return;
     }
-    _showFeedback('已开始后台缓存到本地');
+    _showFeedback(l10n.s.feedLocalCacheStarted);
     unawaited(_triggerBackgroundNetworkCache(item, forceManual: true));
   }
 
@@ -543,15 +545,16 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     required bool alreadyDownloaded,
     required bool currentlyCached,
   }) async {
+    final l10n = AppLocalizations.of(context);
     if (alreadyDownloaded) {
-      _showFeedback('该视频已永久下载到本地');
+      _showFeedback(l10n.s.feedAlreadyDownloadedPermanent);
       return;
     }
     final destination = await resolveIosDestination(context, ref);
     if (destination == null || !mounted) return;
     final cache = ref.read(networkVideoCacheProvider);
     if (currentlyCached) {
-      _showFeedback('正在将本地缓存转存为永久下载…');
+      _showFeedback(l10n.s.feedPromotingCacheToDownload);
       final res = await cache.promoteCacheToDownload(
         item.id,
         title: item.title,
@@ -561,13 +564,19 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       if (!mounted) return;
       _showFeedback(
         res != null
-            ? '已转存到 ${formatDownloadDestinationLabel(res.uri)}'
-            : '转存失败，请重试',
+            ? l10n.s.feedPromotedToDestination(
+                formatDownloadDestinationLabel(res.uri),
+              )
+            : l10n.s.feedPromoteFailedRetry,
       );
       return;
     }
 
-    _showFeedback('已开始永久下载到 ${formatPendingDownloadTargetLabel(destination)}');
+    _showFeedback(
+      l10n.s.feedPermanentDownloadStarted(
+        formatPendingDownloadTargetLabel(destination),
+      ),
+    );
     unawaited(
       cache.enqueueNetworkItemDownload(
         item: item,
@@ -720,7 +729,9 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     if (prefs.autoResumeShowToast && mounted) {
       _resumeTipTimer?.cancel();
       setState(() {
-        _resumeTipText = '已为您定位至 ${_formatResumeTimestamp(targetMs)}';
+        _resumeTipText = AppLocalizations.of(context).s.feedResumedAtPosition(
+          _formatResumeTimestamp(targetMs),
+        );
       });
       _resumeTipTimer = Timer(const Duration(milliseconds: 2500), () {
         if (mounted) {
@@ -995,12 +1006,12 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       onSelectMode: (mode) {
         if (mode == FeedPlaybackMode.smartRecommend &&
             !ref.read(proEntitlementProvider).canUseAiSuite) {
+          final l10n = AppLocalizations.of(context);
           unawaited(
             showProFeatureDialog(
               context,
-              featureName: 'AI 智能推荐流',
-              description:
-                  'AI 智能推荐流将在 Pro 版本中开放。当前顺序、列表循环、单片循环与无重复随机播放均免费可用。',
+              featureName: l10n.s.feedProSmartRecommendTitle,
+              description: l10n.s.feedProSmartRecommendDesc,
             ),
           );
           return;
@@ -1021,7 +1032,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
         final opened = await openSystemCastSettings();
         if (!mounted || opened) return;
         _showFeedback(
-          '请在系统设置中打开“无线投屏 / 屏幕镜像”进行投屏',
+          AppLocalizations.of(context).s.feedCastSystemHint,
           duration: kDefaultFeedbackDuration,
         );
       },
@@ -1037,8 +1048,10 @@ class _FeedPageState extends ConsumerState<FeedPage> {
           ? () => ref.read(feedControllerProvider.notifier).toggleFavorite(item)
           : null,
       currentTags: item.tags,
-      currentFeedSourceLabel:
-          formatFeedSourceSummary(ref.read(appPreferencesProvider)),
+      currentFeedSourceLabel: formatFeedSourceSummary(
+        ref.read(appPreferencesProvider),
+        l10n: AppLocalizations.of(context),
+      ),
       onSelectFeedSourceTap: () => showFeedSourcePickerSheet(
         context: context,
         ref: ref,
@@ -1084,12 +1097,12 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     MediaItem item,
     VideoPlayerHandle? handle,
   ) async {
+    final l10n = AppLocalizations.of(context);
     if (!ref.read(proEntitlementProvider).canUseAiSuite) {
       await showProFeatureDialog(
         context,
-        featureName: 'AI 识片与自动打标',
-        description:
-            '多模态 AI 关键帧识片与自动打标将在 Pro 版本中开放。手动标签与本地 .nfo 解析均保持免费使用。',
+        featureName: l10n.s.feedProAiEnrichTitle,
+        description: l10n.s.feedProAiEnrichDesc,
       );
       return;
     }
@@ -1098,7 +1111,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       await showAiNotConfiguredDialog(context, ref);
       return;
     }
-    _showFeedback('正在识别并生成标签…');
+    _showFeedback(l10n.s.feedAiEnriching);
     try {
       final frame = await handle?.screenshot();
       final outcome = await ref.read(hybridMetadataServiceProvider).enrichItem(
@@ -1112,13 +1125,16 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       await ref.read(feedControllerProvider.notifier).reloadFromRepository();
       if (!mounted) return;
       _showFeedback(
-        '${outcome.sourceLabel}完成：已生成 ${outcome.tags.length} 个标签',
+        l10n.s.feedAiEnrichSuccess(
+          outcome.sourceLabel,
+          outcome.tags.length.toString(),
+        ),
         duration: kDefaultFeedbackDuration,
       );
     } catch (e) {
       if (!mounted) return;
       _showFeedback(
-        '识片/刮削失败：$e',
+        l10n.s.feedAiEnrichFailed(e.toString()),
         duration: kDefaultFeedbackDuration,
       );
     }
@@ -1177,6 +1193,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
   }
 
   Future<void> _handleDeleteItem(MediaItem item) async {
+    final l10n = AppLocalizations.of(context);
     final prefs = ref.read(appPreferencesProvider);
     final repo = ref.read(mediaStatsRepositoryProvider);
     final registry = ref.read(mediaSourceRegistryProvider);
@@ -1189,17 +1206,17 @@ class _FeedPageState extends ConsumerState<FeedPage> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('确认彻底物理删除？'),
-          content: Text('将永久删除“${item.title}”，SMB 远程删除不会进入回收站，操作不可恢复。'),
+          title: Text(l10n.s.feedDeletePermanentTitle),
+          content: Text(l10n.s.feedDeletePermanentContent(item.title)),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('取消'),
+              child: Text(l10n.s.commonCancel),
             ),
             FilledButton(
               style: FilledButton.styleFrom(backgroundColor: Colors.red),
               onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('彻底删除'),
+              child: Text(l10n.s.feedDeletePermanentConfirmBtn),
             ),
           ],
         ),
@@ -1217,19 +1234,19 @@ class _FeedPageState extends ConsumerState<FeedPage> {
               _forceAutoPlayNextSync = prefs.autoPlayNext;
               await feed.deleteItemRecords([item.id]);
               ref.read(localLibraryRevisionProvider.notifier).bump();
-              _showFeedback('文件已不存在，已清理残留记录：${item.title}');
+              _showFeedback(l10n.s.feedDeleteMissingCleaned(item.title));
               return;
             }
-            _showFeedback('删除失败：文件不存在或没有权限');
+            _showFeedback(l10n.s.feedDeleteMissingOrNoPerm);
             return;
           }
         }
         _forceAutoPlayNextSync = prefs.autoPlayNext;
         await feed.deleteItemRecords([item.id]);
         ref.read(localLibraryRevisionProvider.notifier).bump();
-        _showFeedback('已彻底删除：${item.title}');
+        _showFeedback(l10n.s.feedDeletePermanentDone(item.title));
       } catch (e) {
-        _showFeedback('删除失败：$e');
+        _showFeedback(l10n.s.feedDeleteFailed(e.toString()));
       }
       return;
     }
@@ -1242,10 +1259,10 @@ class _FeedPageState extends ConsumerState<FeedPage> {
         trashedUri = await source.moveToTrash(item);
       }
     } on MediaTrashCancelledException {
-      _showFeedback('已取消清理，视频未被移动');
+      _showFeedback(l10n.s.feedTrashCanceled);
       return;
     } catch (e) {
-      _showFeedback('清理失败：$e');
+      _showFeedback(l10n.s.feedTrashFailed(e.toString()));
       return;
     }
     await repo.setTrashed(
@@ -1257,9 +1274,9 @@ class _FeedPageState extends ConsumerState<FeedPage> {
     feed.onItemTrashed(item);
 
     _showFeedback(
-      '已移入待清理箱：${item.title}',
+      l10n.s.feedMovedToTrash(item.title),
       action: SnackBarAction(
-        label: '撤销',
+        label: l10n.undoAction,
         onPressed: () async {
           try {
             var restoredUri = item.uri;
@@ -1281,7 +1298,7 @@ class _FeedPageState extends ConsumerState<FeedPage> {
           } on MediaTrashCancelledException {
             // User dismissed the system dialog; keep it in the trash bin.
           } catch (e) {
-            _showFeedback('撤销失败：$e');
+            _showFeedback(l10n.s.feedUndoTrashFailed(e.toString()));
           }
         },
       ),
@@ -1840,7 +1857,8 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
     if (!willFavorite && !widget.isLandscape) {
       _favoriteFeedbackTimer?.cancel();
       setState(() {
-        _favoriteFeedbackText = '已取消收藏';
+        _favoriteFeedbackText =
+            AppLocalizations.of(context).s.feedUnfavoritedToast;
         _favoriteFeedbackIsFav = false;
         _favoriteFeedbackVisible = true;
       });
@@ -1975,9 +1993,10 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
       widget.item.sizeBytes,
       durationMs,
     );
+    final l10n = AppLocalizations.of(context);
     final msg = recommended != null
-        ? '网络较慢 · 建议约 $recommended，可长按缓存'
-        : '网络较慢 · 建议切换稳定网络或长按缓存';
+        ? l10n.s.feedNetworkSlowWithSpeed(recommended)
+        : l10n.s.feedNetworkSlowGeneric;
     _topStallHintHideTimer?.cancel();
     setState(() {
       _topStallHintText = msg;
@@ -2329,9 +2348,9 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                     size: 28,
                   ),
                   const SizedBox(height: 8),
-                  const Text(
-                    '视频加载失败',
-                    style: TextStyle(
+                  Text(
+                    AppLocalizations.of(context).s.feedVideoLoadFailed,
+                    style: const TextStyle(
                       color: Colors.white,
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
@@ -2369,9 +2388,9 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                         widget.onRetry!();
                       },
                       icon: const Icon(Icons.refresh_rounded, size: 16),
-                      label: const Text(
-                        '重新加载',
-                        style: TextStyle(fontSize: 12.5),
+                      label: Text(
+                        AppLocalizations.of(context).s.feedReloadVideo,
+                        style: const TextStyle(fontSize: 12.5),
                       ),
                     ),
                   ],
@@ -2539,7 +2558,9 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                 ),
                 child: IconButton(
                   key: const Key('feed_screen_lock_button'),
-                  tooltip: widget.isScreenLocked ? '解锁屏幕' : '锁定屏幕',
+                  tooltip: widget.isScreenLocked
+                      ? AppLocalizations.of(context).s.feedUnlockScreenTooltip
+                      : AppLocalizations.of(context).s.feedLockScreenTooltip,
                   onPressed: widget.isScreenLocked
                       ? _unlockScreen
                       : widget.onToggleScreenLock,
@@ -2697,7 +2718,7 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                             },
                             child: Text(
                               (widget.playbackRate - 1.0).abs() < 0.01
-                                  ? '倍速'
+                                  ? AppLocalizations.of(context).s.feedSpeedLabel
                                   : '${widget.playbackRate}x',
                               style: const TextStyle(
                                 color: Colors.white,
@@ -2778,7 +2799,11 @@ class _FeedItemSlideState extends State<FeedItemSlide> {
                               const SizedBox(width: 4),
                               Flexible(
                                 child: Text(
-                                  'AI 推荐 · ${widget.aiRecommendReason!}',
+                                  AppLocalizations.of(context)
+                                      .s
+                                      .feedAiRecommendBadge(
+                                        widget.aiRecommendReason!,
+                                      ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -3044,9 +3069,9 @@ class _AudioOnlyStage extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 20),
-          const Text(
-            '听视频模式 · 后台持续播放',
-            style: TextStyle(
+          Text(
+            AppLocalizations.of(context).audioOnlyHeader,
+            style: const TextStyle(
               color: Color(0xFF00E5D4),
               fontSize: 13,
               fontWeight: FontWeight.w600,
@@ -3096,7 +3121,7 @@ class _AudioOnlyStage extends StatelessWidget {
             ),
             onPressed: onExitAudioOnly,
             icon: const Icon(Icons.ondemand_video_rounded, size: 18),
-            label: const Text('切回画面'),
+            label: Text(AppLocalizations.of(context).switchToVideo),
           ),
         ],
       ),

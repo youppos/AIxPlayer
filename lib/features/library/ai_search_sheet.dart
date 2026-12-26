@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/ai/ai_video_search_service.dart';
+import '../../core/l10n/app_localizations.dart';
 import '../../core/models/media_item.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_themes.dart';
@@ -35,12 +36,12 @@ class _AiSearchSheetState extends ConsumerState<AiSearchSheet> {
   int _indexTotal = 0;
   AiVideoSearchResult? _result;
 
-  static const _exampleQueries = [
-    '最近看过的收藏视频',
-    '超过10分钟的科幻或动作片',
-    'NAS里适合下饭的搞笑视频',
-    '画质高且带海边或旅行标签的视频',
-  ];
+  List<String> _exampleQueries(AppLocalizations l10n) => [
+        l10n.s.libAiSearchEx1,
+        l10n.s.libAiSearchEx2,
+        l10n.s.libAiSearchEx3,
+        l10n.s.libAiSearchEx4,
+      ];
 
   @override
   void initState() {
@@ -82,7 +83,7 @@ class _AiSearchSheetState extends ConsumerState<AiSearchSheet> {
       setState(() => _searching = false);
       showQuickFeedbackSnackBar(
         ScaffoldMessenger.of(context),
-        message: 'AI 搜片失败：$e',
+        message: AppLocalizations.of(context).s.libAiSearchFailed('$e'),
       );
     }
   }
@@ -101,7 +102,7 @@ class _AiSearchSheetState extends ConsumerState<AiSearchSheet> {
       if (!mounted) return;
       showQuickFeedbackSnackBar(
         ScaffoldMessenger.of(context),
-        message: '当前范围视频均已建立索引',
+        message: AppLocalizations.of(context).s.libAiSearchAllIndexed,
       );
       return;
     }
@@ -134,7 +135,8 @@ class _AiSearchSheetState extends ConsumerState<AiSearchSheet> {
       if (!mounted) return;
       showQuickFeedbackSnackBar(
         ScaffoldMessenger.of(context),
-        message: '已完成 $_indexDone 部视频索引补全',
+        message:
+            AppLocalizations.of(context).s.libAiSearchBackfillDone('$_indexDone'),
       );
       if (_queryCtrl.text.trim().isNotEmpty) {
         await _runSearch();
@@ -143,7 +145,9 @@ class _AiSearchSheetState extends ConsumerState<AiSearchSheet> {
       if (mounted) {
         showQuickFeedbackSnackBar(
           ScaffoldMessenger.of(context),
-          message: '补全中断：$e',
+          message: AppLocalizations.of(context)
+              .s
+              .libAiSearchBackfillInterrupted('$e'),
         );
       }
     } finally {
@@ -161,6 +165,7 @@ class _AiSearchSheetState extends ConsumerState<AiSearchSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final tokens = AppThemeTokens.of(context);
     final accent = Theme.of(context).colorScheme.primary;
     final surfaceColor = Theme.of(context).colorScheme.surface;
@@ -193,10 +198,10 @@ class _AiSearchSheetState extends ConsumerState<AiSearchSheet> {
                 children: [
                   Icon(Icons.auto_awesome, size: 20, color: accent),
                   const SizedBox(width: 8),
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'AI 语义搜片',
-                      style: TextStyle(
+                      l10n.s.libAiSearchTitle,
+                      style: const TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w700,
                       ),
@@ -212,7 +217,9 @@ class _AiSearchSheetState extends ConsumerState<AiSearchSheet> {
                         widget.onPlayQueue(queue, 0);
                       },
                       icon: const Icon(Icons.playlist_play_rounded, size: 18),
-                      label: Text('连播 (${result.hits.length})'),
+                      label: Text(
+                        l10n.s.libAiSearchPlayAll('${result.hits.length}'),
+                      ),
                     ),
                   IconButton(
                     onPressed: () => Navigator.of(context).pop(),
@@ -232,7 +239,7 @@ class _AiSearchSheetState extends ConsumerState<AiSearchSheet> {
                       textInputAction: TextInputAction.search,
                       onSubmitted: (_) => _runSearch(),
                       decoration: InputDecoration(
-                        hintText: '用自然语言描述你想找的视频…',
+                        hintText: l10n.s.libAiSearchHint,
                         prefixIcon: const Icon(Icons.auto_awesome, size: 18),
                         filled: true,
                         fillColor: surfaceColor,
@@ -260,7 +267,7 @@ class _AiSearchSheetState extends ConsumerState<AiSearchSheet> {
                               color: Colors.white,
                             ),
                           )
-                        : const Text('搜片'),
+                        : Text(l10n.s.libAiSearchSubmit),
                   ),
                 ],
               ),
@@ -273,20 +280,20 @@ class _AiSearchSheetState extends ConsumerState<AiSearchSheet> {
               child: Row(
                 children: [
                   ChoiceChip(
-                    label: const Text('全部片库'),
+                    label: Text(l10n.s.libAiSearchScopeAll),
                     selected: _scope == null,
                     onSelected: (_) => setState(() => _scope = null),
                   ),
                   const SizedBox(width: 8),
                   ChoiceChip(
-                    label: const Text('仅本地库'),
+                    label: Text(l10n.s.libAiSearchScopeLocal),
                     selected: _scope == MediaSourceType.local,
                     onSelected: (_) =>
                         setState(() => _scope = MediaSourceType.local),
                   ),
                   const SizedBox(width: 8),
                   ChoiceChip(
-                    label: const Text('仅网络库 (NAS)'),
+                    label: Text(l10n.s.libAiSearchScopeNetwork),
                     selected: _scope == MediaSourceType.smb,
                     onSelected: (_) =>
                         setState(() => _scope = MediaSourceType.smb),
@@ -302,7 +309,7 @@ class _AiSearchSheetState extends ConsumerState<AiSearchSheet> {
                 children: [
                   if (result == null) ...[
                     Text(
-                      '试试这样搜：',
+                      l10n.s.libAiSearchTryLabel,
                       style: TextStyle(fontSize: 12.5, color: tokens.mutedText),
                     ),
                     const SizedBox(height: 8),
@@ -310,7 +317,7 @@ class _AiSearchSheetState extends ConsumerState<AiSearchSheet> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        for (final ex in _exampleQueries)
+                        for (final ex in _exampleQueries(l10n))
                           ActionChip(
                             label: Text(ex, style: const TextStyle(fontSize: 12)),
                             onPressed: () => _runSearch(ex),
@@ -339,8 +346,12 @@ class _AiSearchSheetState extends ConsumerState<AiSearchSheet> {
                           Expanded(
                             child: Text(
                               result.usedLlm
-                                  ? 'AI 语义解析 · 命中 ${result.hits.length} 部'
-                                  : '本地离线意图解析 · 命中 ${result.hits.length} 部',
+                                  ? l10n.s.libAiSearchIntentLlm(
+                                      '${result.hits.length}',
+                                    )
+                                  : l10n.s.libAiSearchIntentOffline(
+                                      '${result.hits.length}',
+                                    ),
                               style: const TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
@@ -366,15 +377,20 @@ class _AiSearchSheetState extends ConsumerState<AiSearchSheet> {
                             Expanded(
                               child: Text(
                                 _indexing
-                                    ? '正在静默补全索引 ($_indexDone/$_indexTotal)…'
-                                    : '还有 ${result.unindexedCount} 部视频无简介/标签索引',
+                                    ? l10n.s.libAiSearchBackfilling(
+                                        '$_indexDone',
+                                        '$_indexTotal',
+                                      )
+                                    : l10n.s.libAiSearchUnindexedHint(
+                                        '${result.unindexedCount}',
+                                      ),
                                 style: const TextStyle(fontSize: 12),
                               ),
                             ),
                             TextButton(
                               onPressed:
                                   _indexing ? null : _backfillUnindexedBatch,
-                              child: const Text('补全前10部'),
+                              child: Text(l10n.s.libAiSearchBackfillBtn),
                             ),
                           ],
                         ),
@@ -386,7 +402,7 @@ class _AiSearchSheetState extends ConsumerState<AiSearchSheet> {
                         padding: const EdgeInsets.symmetric(vertical: 36),
                         child: Center(
                           child: Text(
-                            '未找到匹配视频，可以换个描述或先补全索引',
+                            l10n.s.libAiSearchEmpty,
                             style: TextStyle(color: tokens.mutedText),
                           ),
                         ),
@@ -429,6 +445,7 @@ class _AiSearchResultTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final tokens = AppThemeTokens.of(context);
     final accent = Theme.of(context).colorScheme.primary;
     final item = hit.item;
@@ -499,7 +516,7 @@ class _AiSearchResultTile extends StatelessWidget {
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            isLocal ? '本地' : 'NAS',
+                            isLocal ? l10n.s.libBadgeLocal : 'NAS',
                             style: TextStyle(
                               fontSize: 10.5,
                               color: tokens.mutedText,

@@ -14,6 +14,7 @@ import '../cache/network_video_cache.dart';
 import '../config/pro_features.dart';
 import '../config/pro_license.dart';
 import '../database/database_factory.dart';
+import '../l10n/app_localizations.dart';
 import '../metadata/hybrid_metadata_service.dart';
 import '../metadata/tmdb_scraper_client.dart';
 import '../models/media_item.dart';
@@ -79,6 +80,14 @@ extension PortraitAutoClearDelayX on PortraitAutoClearDelay {
         PortraitAutoClearDelay.sec10 => '10 秒',
         PortraitAutoClearDelay.never => '永不隐藏',
       };
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+        PortraitAutoClearDelay.sec1 => l10n.s.portraitAutoClear1s,
+        PortraitAutoClearDelay.sec3 => l10n.s.portraitAutoClear3s,
+        PortraitAutoClearDelay.sec5 => l10n.s.portraitAutoClear5s,
+        PortraitAutoClearDelay.sec10 => l10n.s.portraitAutoClear10s,
+        PortraitAutoClearDelay.never => l10n.s.portraitAutoClearNever,
+      };
 }
 
 /// Decides whether playback should automatically seek to [lastPositionMs]
@@ -123,6 +132,16 @@ extension FavoriteIconStyleX on FavoriteIconStyle {
         FavoriteIconStyle.custom => '自定义图标',
         FavoriteIconStyle.hidden => '隐藏图标',
       };
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+        FavoriteIconStyle.heart => l10n.s.favIconHeart,
+        FavoriteIconStyle.star => l10n.s.favIconStar,
+        FavoriteIconStyle.bookmark => l10n.s.favIconBookmark,
+        FavoriteIconStyle.diamond => l10n.s.favIconDiamond,
+        FavoriteIconStyle.sparkle => l10n.s.favIconSparkle,
+        FavoriteIconStyle.custom => l10n.s.favIconCustom,
+        FavoriteIconStyle.hidden => l10n.s.favIconHidden,
+      };
 }
 
 /// Visual style of the vertical speed control bar shown while long-pressing
@@ -144,6 +163,16 @@ extension EdgeSpeedBarStyleX on EdgeSpeedBarStyle {
   String get description => switch (this) {
         EdgeSpeedBarStyle.tiered => '清晰显示 2x / 1.5x / 1.25x / 1x / 0.75x 五档，盲操最直观',
         EdgeSpeedBarStyle.capsule => '半透明窄胶囊填充条，更少遮挡画面，调完 1 秒自动消失',
+      };
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+        EdgeSpeedBarStyle.tiered => l10n.s.edgeSpeedTiered,
+        EdgeSpeedBarStyle.capsule => l10n.s.edgeSpeedCapsule,
+      };
+
+  String localizedDescription(AppLocalizations l10n) => switch (this) {
+        EdgeSpeedBarStyle.tiered => l10n.s.edgeSpeedTieredDesc,
+        EdgeSpeedBarStyle.capsule => l10n.s.edgeSpeedCapsuleDesc,
       };
 }
 
@@ -185,6 +214,27 @@ extension EdgeLongPressActionX on EdgeLongPressAction {
         EdgeLongPressAction.menu => '不区分边缘，统一打开播放选项菜单',
         EdgeLongPressAction.deleteSlide => '长按在拇指旁浮现删除气泡，轻滑进入松手删除；滑开或原地松手取消',
       };
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+        EdgeLongPressAction.variableSpeed => l10n.s.edgeActionVariableSpeed,
+        EdgeLongPressAction.fixed2xLock => l10n.s.edgeActionFixed2xLock,
+        EdgeLongPressAction.menu => l10n.s.edgeActionMenu,
+        EdgeLongPressAction.deleteSlide => l10n.s.edgeActionDeleteSlide,
+      };
+
+  String localizedShortLabel(AppLocalizations l10n) => switch (this) {
+        EdgeLongPressAction.variableSpeed => l10n.s.edgeActionVariableSpeed,
+        EdgeLongPressAction.fixed2xLock => l10n.s.edgeActionFixed2xLockShort,
+        EdgeLongPressAction.menu => l10n.s.edgeActionMenuShort,
+        EdgeLongPressAction.deleteSlide => l10n.s.edgeActionDeleteSlideShort,
+      };
+
+  String localizedDescription(AppLocalizations l10n) => switch (this) {
+        EdgeLongPressAction.variableSpeed => l10n.s.edgeActionVariableSpeedDesc,
+        EdgeLongPressAction.fixed2xLock => l10n.s.edgeActionFixed2xLockDesc,
+        EdgeLongPressAction.menu => l10n.s.edgeActionMenuDesc,
+        EdgeLongPressAction.deleteSlide => l10n.s.edgeActionDeleteSlideDesc,
+      };
 }
 
 /// Video scaling / aspect-ratio fill mode.
@@ -211,6 +261,12 @@ extension VideoFitModeX on VideoFitMode {
         VideoFitMode.cover => '铺满全屏',
         VideoFitMode.fill => '拉伸铺满',
       };
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+        VideoFitMode.contain => l10n.s.videoFitContain,
+        VideoFitMode.cover => l10n.s.videoFitCover,
+        VideoFitMode.fill => l10n.s.videoFitFill,
+      };
 }
 
 /// Browse layout modes supported by Local and Network libraries.
@@ -227,6 +283,13 @@ extension LibraryBrowseModeX on LibraryBrowseMode {
         LibraryBrowseMode.grid2 => '双列海报网格',
         LibraryBrowseMode.grid3 => '三列紧凑网格',
         LibraryBrowseMode.list => '详细列表',
+      };
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+        LibraryBrowseMode.folder => l10n.s.libBrowseFolder,
+        LibraryBrowseMode.grid2 => l10n.s.libBrowseGrid2,
+        LibraryBrowseMode.grid3 => l10n.s.libBrowseGrid3,
+        LibraryBrowseMode.list => l10n.s.libBrowseList,
       };
 }
 
@@ -251,6 +314,20 @@ extension FeedSourceModeX on FeedSourceMode {
         FeedSourceMode.localOnly => '仅刷取本机与本地目录中的视频',
         FeedSourceMode.networkOnly => '仅刷取 SMB / WebDAV / 网络订阅源中的视频',
         FeedSourceMode.customSources => '仅刷取已勾选的具体数据源',
+      };
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+        FeedSourceMode.all => l10n.s.feedSourceAll,
+        FeedSourceMode.localOnly => l10n.s.feedSourceLocalOnly,
+        FeedSourceMode.networkOnly => l10n.s.feedSourceNetworkOnly,
+        FeedSourceMode.customSources => l10n.s.feedSourceCustom,
+      };
+
+  String localizedDescription(AppLocalizations l10n) => switch (this) {
+        FeedSourceMode.all => l10n.s.feedSourceAllDesc,
+        FeedSourceMode.localOnly => l10n.s.feedSourceLocalOnlyDesc,
+        FeedSourceMode.networkOnly => l10n.s.feedSourceNetworkOnlyDesc,
+        FeedSourceMode.customSources => l10n.s.feedSourceCustomDesc,
       };
 }
 
@@ -555,6 +632,20 @@ enum IosDownloadSaveLocation {
 
   final String label;
   final String subtitle;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+        IosDownloadSaveLocation.ask => l10n.s.iosDestAsk,
+        IosDownloadSaveLocation.photos => l10n.s.iosDestPhotos,
+        IosDownloadSaveLocation.files => l10n.s.iosDestFiles,
+        IosDownloadSaveLocation.privateMedia => l10n.s.iosDestPrivate,
+      };
+
+  String localizedSubtitle(AppLocalizations l10n) => switch (this) {
+        IosDownloadSaveLocation.ask => l10n.s.iosDestAskDesc,
+        IosDownloadSaveLocation.photos => l10n.s.iosDestPhotosDesc,
+        IosDownloadSaveLocation.files => l10n.s.iosDestFilesDesc,
+        IosDownloadSaveLocation.privateMedia => l10n.s.iosDestPrivateDesc,
+      };
 }
 
 /// Policy controlling automatic thumbnail extraction for network videos.
@@ -577,6 +668,18 @@ extension NetworkThumbnailPolicyX on NetworkThumbnailPolicy {
           '浏览时不后台拉流，已缓存/已下载或播放满 3 秒自动保存封面，省流量且不卡播放',
         NetworkThumbnailPolicy.disabled => '不自动抽取或保存网络视频封面，仅显示海报占位图',
       };
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+        NetworkThumbnailPolicy.always => l10n.s.netThumbAlways,
+        NetworkThumbnailPolicy.cachedOnly => l10n.s.netThumbCachedOnly,
+        NetworkThumbnailPolicy.disabled => l10n.s.netThumbDisabled,
+      };
+
+  String localizedDescription(AppLocalizations l10n) => switch (this) {
+        NetworkThumbnailPolicy.always => l10n.s.netThumbAlwaysDesc,
+        NetworkThumbnailPolicy.cachedOnly => l10n.s.netThumbCachedOnlyDesc,
+        NetworkThumbnailPolicy.disabled => l10n.s.netThumbDisabledDesc,
+      };
 }
 
 /// Disk LRU cap for cached video thumbnails under `thumbnails/`.
@@ -590,6 +693,13 @@ enum ThumbnailCacheMaxSize {
 
   final int maxBytes;
   final String label;
+
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+        ThumbnailCacheMaxSize.mb500 => '500 MB',
+        ThumbnailCacheMaxSize.gb1 => l10n.s.thumbCacheCap1GbDefault,
+        ThumbnailCacheMaxSize.gb2 => '2 GB',
+        ThumbnailCacheMaxSize.gb5 => '5 GB',
+      };
 }
 
 /// Application preferences state managed by [AppPreferencesNotifier].
@@ -1993,7 +2103,11 @@ final videoEngineProvider = Provider<VideoEngine>((ref) {
 });
 
 final localLlmClientProvider = Provider<LocalLlmClient>((ref) {
-  return LocalLlmClient();
+  return LocalLlmClient(
+    localeCodeProvider: () => ref.read(appPreferencesProvider).localeCode,
+    outputLanguageProvider: () =>
+        llmOutputLanguageName(ref.read(appPreferencesProvider).localeCode),
+  );
 });
 
 final aiVideoSearchServiceProvider = Provider<AiVideoSearchService>((ref) {

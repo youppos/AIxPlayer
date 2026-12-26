@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n/app_localizations.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_themes.dart';
 import 'favorite_icon_settings_page.dart';
@@ -69,13 +70,14 @@ class _PlaybackDisplaySettingsPageState
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final prefs = ref.watch(appPreferencesProvider);
     final notifier = ref.read(appPreferencesProvider.notifier);
     final tokens = AppThemeTokens.of(context);
     final isNeverHide = prefs.effectivePortraitAutoClearDuration == null;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('播放与显示设置')),
+      appBar: AppBar(title: Text(l10n.s.setPlaybackTitle)),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
           16,
@@ -85,7 +87,7 @@ class _PlaybackDisplaySettingsPageState
         ),
         children: [
           _SectionLabel(
-            label: '沉浸式全屏观看',
+            label: l10n.s.setPlaybackImmersiveSection,
             color: tokens.mutedText,
           ),
           _SettingsCard(
@@ -93,12 +95,12 @@ class _PlaybackDisplaySettingsPageState
             children: [
               SwitchListTile(
                 key: const Key('playback_immersive_hide_status_bar_switch'),
-                title: const Text(
-                  '沉浸式全屏观看（隐藏状态栏）',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                title: Text(
+                  l10n.s.setPlaybackImmersiveTitle,
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
                 ),
                 subtitle: Text(
-                  '刷片、资源库与浏览器播放视频时自动隐藏顶部状态栏（时间、电量等），从顶部边缘下滑可临时查看',
+                  l10n.s.setPlaybackImmersiveSub,
                   style: TextStyle(fontSize: 12, color: tokens.mutedText),
                 ),
                 value: prefs.immersivePlaybackHideStatusBar,
@@ -108,7 +110,7 @@ class _PlaybackDisplaySettingsPageState
           ),
           const SizedBox(height: 22),
           _SectionLabel(
-            label: '竖屏自动清屏（经典刷片模式）',
+            label: l10n.s.setPlaybackAutoClearSection,
             color: tokens.mutedText,
           ),
           _SettingsCard(
@@ -117,7 +119,7 @@ class _PlaybackDisplaySettingsPageState
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
                 child: Text(
-                  '经典模式下播放视频无操作达到设定时长后自动隐藏浮层与底部栏，轻点屏幕可唤醒。',
+                  l10n.s.setPlaybackAutoClearDesc,
                   style: TextStyle(fontSize: 13, color: tokens.mutedText),
                 ),
               ),
@@ -129,7 +131,7 @@ class _PlaybackDisplaySettingsPageState
                   children: [
                     ChoiceChip(
                       key: const Key('playback_auto_clear_custom'),
-                      label: const Text('定时自动隐藏'),
+                      label: Text(l10n.s.setPlaybackAutoClearCustomChip),
                       selected: !isNeverHide,
                       onSelected: (_) {
                         final parsed = int.tryParse(_clearSecondsCtrl.text.trim());
@@ -143,7 +145,7 @@ class _PlaybackDisplaySettingsPageState
                     ),
                     ChoiceChip(
                       key: const Key('playback_auto_clear_never'),
-                      label: const Text('永不隐藏'),
+                      label: Text(l10n.s.portraitAutoClearNever),
                       selected: isNeverHide,
                       onSelected: (_) =>
                           notifier.setPortraitAutoClearSeconds(0),
@@ -162,12 +164,12 @@ class _PlaybackDisplaySettingsPageState
                       FilteringTextInputFormatter.digitsOnly,
                       LengthLimitingTextInputFormatter(3),
                     ],
-                    decoration: const InputDecoration(
-                      labelText: '自动清屏延时',
-                      hintText: '例如：3',
-                      suffixText: '秒',
-                      helperText: '范围 1 ~ 600 秒（默认 3 秒）',
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: l10n.s.setPlaybackAutoClearDelayLabel,
+                      hintText: l10n.s.setPlaybackAutoClearDelayHint,
+                      suffixText: l10n.s.setPlaybackSecondsSuffix,
+                      helperText: l10n.s.setPlaybackAutoClearDelayHelper,
+                      border: const OutlineInputBorder(),
                       isDense: true,
                     ),
                     onChanged: _applyClearSeconds,
@@ -176,12 +178,12 @@ class _PlaybackDisplaySettingsPageState
               Divider(height: 1, indent: 16, color: tokens.hairlineSeparator),
               SwitchListTile(
                 key: const Key('playback_auto_hide_bottom_bar_switch'),
-                title: const Text(
-                  '刷片时隐藏底部导航栏',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                title: Text(
+                  l10n.s.setPlaybackHideBottomBarTitle,
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
                 ),
                 subtitle: Text(
-                  '进入刷片页即隐藏底部 4 个 Tab，切视频不闪动',
+                  l10n.s.setPlaybackHideBottomBarSub,
                   style: TextStyle(fontSize: 12, color: tokens.mutedText),
                 ),
                 value: prefs.autoHideFeedBottomBar,
@@ -194,7 +196,7 @@ class _PlaybackDisplaySettingsPageState
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '底栏唤起方式',
+                        l10n.s.setPlaybackBottomBarWakeLabel,
                         style: TextStyle(fontSize: 12.5, color: tokens.mutedText),
                       ),
                       const SizedBox(height: 8),
@@ -204,7 +206,7 @@ class _PlaybackDisplaySettingsPageState
                         children: [
                           ChoiceChip(
                             key: const Key('bottom_bar_wake_back_only'),
-                            label: const Text('仅返回键唤起'),
+                            label: Text(l10n.s.setPlaybackWakeBackOnly),
                             selected: prefs.feedBottomBarWakeMode ==
                                 FeedBottomBarWakeMode.backOnly,
                             onSelected: (_) => notifier.setFeedBottomBarWakeMode(
@@ -213,7 +215,7 @@ class _PlaybackDisplaySettingsPageState
                           ),
                           ChoiceChip(
                             key: const Key('bottom_bar_wake_tap_or_back'),
-                            label: const Text('轻点屏幕 / 返回键'),
+                            label: Text(l10n.s.setPlaybackWakeTapOrBack),
                             selected: prefs.feedBottomBarWakeMode ==
                                 FeedBottomBarWakeMode.tapOrBack,
                             onSelected: (_) => notifier.setFeedBottomBarWakeMode(
@@ -226,8 +228,8 @@ class _PlaybackDisplaySettingsPageState
                       Text(
                         prefs.feedBottomBarWakeMode ==
                                 FeedBottomBarWakeMode.backOnly
-                            ? '轻点暂停/播放不弹出底栏，仅按返回键时显示底部 4 个 Tab。'
-                            : '轻点暂停/唤出控件或按返回键时显示底部 4 个 Tab。',
+                            ? l10n.s.setPlaybackWakeBackOnlyDesc
+                            : l10n.s.setPlaybackWakeTapOrBackDesc,
                         style: TextStyle(fontSize: 12, color: tokens.mutedText),
                       ),
                     ],
@@ -237,7 +239,7 @@ class _PlaybackDisplaySettingsPageState
           ),
           const SizedBox(height: 22),
           _SectionLabel(
-            label: '自动续播（记住上次进度）',
+            label: l10n.s.setPlaybackAutoResumeSection,
             color: tokens.mutedText,
           ),
           _SettingsCard(
@@ -245,12 +247,12 @@ class _PlaybackDisplaySettingsPageState
             children: [
               SwitchListTile(
                 key: const Key('playback_auto_resume_switch'),
-                title: const Text(
-                  '开启自动续播',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                title: Text(
+                  l10n.s.setPlaybackAutoResumeTitle,
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
                 ),
                 subtitle: Text(
-                  '再次打开视频时自动跳到上次播放进度',
+                  l10n.s.setPlaybackAutoResumeSub,
                   style: TextStyle(fontSize: 12, color: tokens.mutedText),
                 ),
                 value: prefs.autoResumeEnabled,
@@ -268,12 +270,12 @@ class _PlaybackDisplaySettingsPageState
                       FilteringTextInputFormatter.digitsOnly,
                       LengthLimitingTextInputFormatter(3),
                     ],
-                    decoration: const InputDecoration(
-                      labelText: '触发续播的最小时长',
-                      hintText: '例如：3',
-                      suffixText: '分钟',
-                      helperText: '填 0 表示不限时长（默认 ≥ 3 分钟，避免短视频误跳）',
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: l10n.s.setPlaybackResumeMinLabel,
+                      hintText: l10n.s.setPlaybackAutoClearDelayHint,
+                      suffixText: l10n.s.setPlaybackMinutesSuffix,
+                      helperText: l10n.s.setPlaybackResumeMinHelper,
+                      border: const OutlineInputBorder(),
                       isDense: true,
                     ),
                     onChanged: _applyResumeMinMinutes,
@@ -282,12 +284,12 @@ class _PlaybackDisplaySettingsPageState
                 Divider(height: 1, indent: 16, color: tokens.hairlineSeparator),
                 SwitchListTile(
                   key: const Key('playback_auto_resume_toast_switch'),
-                  title: const Text(
-                    '续播时右侧轻提示',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                  title: Text(
+                    l10n.s.setPlaybackResumeToastTitle,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
                   ),
                   subtitle: Text(
-                    '跳转后在右下角显示简短的「已为您定位至 XX:XX」提示',
+                    l10n.s.setPlaybackResumeToastSub,
                     style: TextStyle(fontSize: 12, color: tokens.mutedText),
                   ),
                   value: prefs.autoResumeShowToast,
@@ -296,7 +298,7 @@ class _PlaybackDisplaySettingsPageState
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
                   child: Text(
-                    '安全规则：仅在上次已播 ≥ 10 秒，且剩余 ≥ 15 秒（进度 < 95%）时触发续播。',
+                    l10n.s.setPlaybackResumeSafeRule,
                     style: TextStyle(fontSize: 12, color: tokens.mutedText),
                   ),
                 ),
@@ -305,7 +307,7 @@ class _PlaybackDisplaySettingsPageState
           ),
           const SizedBox(height: 22),
           _SectionLabel(
-            label: '画面信息提示',
+            label: l10n.s.setPlaybackInfoSection,
             color: tokens.mutedText,
           ),
           _SettingsCard(
@@ -313,12 +315,12 @@ class _PlaybackDisplaySettingsPageState
             children: [
               SwitchListTile(
                 key: const Key('playback_resolution_badge_switch'),
-                title: const Text(
-                  '开播分辨率提示',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                title: Text(
+                  l10n.s.setPlaybackResBadgeTitle,
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
                 ),
                 subtitle: Text(
-                  '视频开播或切换时，在顶部显示分辨率（如 1920 x 1080），3 秒后自动消失',
+                  l10n.s.setPlaybackResBadgeSub,
                   style: TextStyle(fontSize: 12, color: tokens.mutedText),
                 ),
                 value: prefs.showVideoResolutionBadge,
@@ -327,12 +329,12 @@ class _PlaybackDisplaySettingsPageState
               Divider(height: 1, indent: 16, color: tokens.hairlineSeparator),
               SwitchListTile(
                 key: const Key('playback_zoom_reset_button_switch'),
-                title: const Text(
-                  '显示缩放还原按钮',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                title: Text(
+                  l10n.s.setPlaybackZoomResetTitle,
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
                 ),
                 subtitle: Text(
-                  '双指放大画面后显示「还原」按钮；关闭后仍可通过双指轻点还原',
+                  l10n.s.setPlaybackZoomResetSub,
                   style: TextStyle(fontSize: 12, color: tokens.mutedText),
                 ),
                 value: prefs.showZoomResetButton,
@@ -342,7 +344,7 @@ class _PlaybackDisplaySettingsPageState
           ),
           const SizedBox(height: 22),
           _SectionLabel(
-            label: '画面与图标',
+            label: l10n.s.setPlaybackVisualSection,
             color: tokens.mutedText,
           ),
           _SettingsCard(
@@ -375,16 +377,19 @@ class _PlaybackDisplaySettingsPageState
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              '画面比例与铺满',
-                              style: TextStyle(
+                            Text(
+                              l10n.s.setVideoFitTitle,
+                              style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '竖屏 ${prefs.portraitVideoFit.label} · 全屏 ${prefs.landscapeVideoFit.label}',
+                              l10n.s.setPlaybackVideoFitSub(
+                                prefs.portraitVideoFit.localizedLabel(l10n),
+                                prefs.landscapeVideoFit.localizedLabel(l10n),
+                              ),
                               style: TextStyle(
                                 fontSize: 12,
                                 color: tokens.mutedText,
@@ -431,16 +436,16 @@ class _PlaybackDisplaySettingsPageState
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              '收藏图标样式',
-                              style: TextStyle(
+                            Text(
+                              l10n.s.setFavIconTitle,
+                              style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              prefs.favoriteIconStyle.label,
+                              prefs.favoriteIconStyle.localizedLabel(l10n),
                               style: TextStyle(
                                 fontSize: 12,
                                 color: tokens.mutedText,

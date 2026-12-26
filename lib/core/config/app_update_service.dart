@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
+import '../l10n/app_localizations.dart';
 import 'app_version_service.dart';
 
 /// Official GitHub repository metadata used for update checks.
@@ -294,7 +296,10 @@ Future<AppUpdateCheckResult> checkForAppUpdate({
   Duration timeout = kUpdateCheckTimeout,
   String currentReleaseTag = kBuiltReleaseTag,
   String targetPlatform = 'android',
+  AppLocalizations? l10n,
 }) async {
+  final effectiveL10n = l10n ?? AppLocalizations(const Locale('zh', 'CN'));
+  final s = effectiveL10n.s;
   final ownedClient = client == null;
   final httpClient = client ?? http.Client();
   try {
@@ -309,11 +314,11 @@ Future<AppUpdateCheckResult> checkForAppUpdate({
         .timeout(timeout);
 
     if (response.statusCode == 403 || response.statusCode == 429) {
-      return const AppUpdateCheckResult.failed('访问 GitHub 过于频繁，请稍后重试');
+      return AppUpdateCheckResult.failed(s.updateErrRateLimited);
     }
     if (response.statusCode != 200) {
       return AppUpdateCheckResult.failed(
-        '检查失败（HTTP ${response.statusCode}）',
+        s.updateErrHttp('${response.statusCode}'),
       );
     }
 
@@ -325,7 +330,7 @@ Future<AppUpdateCheckResult> checkForAppUpdate({
 
     final tagName = (latest['tag_name'] ?? '').toString().trim();
     if (tagName.isEmpty) {
-      return const AppUpdateCheckResult.failed('未读取到远端版本号');
+      return AppUpdateCheckResult.failed(s.updateErrNoVersion);
     }
 
     if (currentInfo.version.trim().isEmpty &&
@@ -377,12 +382,12 @@ Future<AppUpdateCheckResult> checkForAppUpdate({
       ),
     );
   } on TimeoutException {
-    return const AppUpdateCheckResult.failed('连接超时，当前网络可能无法访问 GitHub');
+    return AppUpdateCheckResult.failed(s.updateErrTimeout);
   } on FormatException {
-    return const AppUpdateCheckResult.failed('版本信息解析失败');
+    return AppUpdateCheckResult.failed(s.updateErrParse);
   } catch (err) {
     debugPrint('[AppUpdate] check failed: $err');
-    return const AppUpdateCheckResult.failed('网络异常，当前可能无法访问 GitHub');
+    return AppUpdateCheckResult.failed(s.updateErrNetwork);
   } finally {
     if (ownedClient) httpClient.close();
   }
