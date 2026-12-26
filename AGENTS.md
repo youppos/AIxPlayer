@@ -6,7 +6,7 @@
 
 ## 1. 项目概览 (Project Overview)
 
-- **项目名称 / 品牌**：**AIxPlayer**（Dart 包名 `aix_player`，Android `applicationId` / iOS `Bundle Identifier` 为 `dev.aixplayer.app`，当前版本 `0.2.21+25`）—— 跨平台 Flutter 本地与局域网 NAS（SMB / WebDAV / 订阅）短视频刷片播放器（支持 Android、iOS/iPadOS、Desktop 及 Web 预览）。
+- **项目名称 / 品牌**：**AIxPlayer**（Dart 包名 `aix_player`，Android `applicationId` / iOS `Bundle Identifier` 为 `dev.aixplayer.app`，当前版本 `0.2.22+26`）—— 跨平台 Flutter 本地与局域网 NAS（SMB / WebDAV / 订阅）短视频刷片播放器（支持 Android、iOS/iPadOS、Desktop 及 Web 预览）。
 - **本地路径**：仓库根目录（`<repo_root>`）
 - **GitHub 远端**：`https://github.com/youppos/AIxPlayer.git`（主分支 `main`，自动发版 Tag `v*`）
 - **真机调试设备**：Android 真机（如 Android 16 / SDK 36，运行 `adb devices` 获取 `<device_id>`）
@@ -101,9 +101,9 @@ Set-Location <repo_root>
   ```powershell
   flutter test --no-pub --concurrency=1
   ```
-- **构建 Android Debug APK**：
+- **构建 Android Debug APK**（加 `--target-platform android-arm64` 仅编译主流真机 ABI 以提速）：
   ```powershell
-  flutter build apk --debug --no-pub
+  flutter build apk --debug --no-pub --target-platform android-arm64
   ```
   （如本地存在已忽略的 `.env.local`，可附加 `--dart-define-from-file=.env.local` 预充测试环境 AI 配置）
 - **真机覆盖安装**：
@@ -128,7 +128,7 @@ Set-Location <repo_root>
 ### 3.4 正式签名与 GitHub Actions 自动发版 (`v*` Tag → Release)
 - **正式签名配置**：`android/app/build.gradle.kts` 通过读取 `android/key.properties`（指向 `android/keystore/aixplayer-release.jks`，均已 `.gitignore` 隔离）加载 `release` 签名；若外部 Fork 环境不存在 `key.properties` 则自动回退 `debug` 签名以保证可编译性。
 - **云端 Secrets**：GitHub 仓库已配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_STORE_PASSWORD`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEY_ALIAS`。
-- **发版触发流程**：`.github/workflows/build-apk.yml` 监听 `v*` 标签推送及 `workflow_dispatch` 手动触发，依次执行 `flutter pub get` → AGP 9 插件 ProGuard 兼容修补 → `build_runner` → `flutter analyze` → `flutter test --no-pub --concurrency=1` → `flutter build apk --release --split-per-abi --no-pub`，提取 `arm64-v8a` APK（命名为 `AIxPlayer-<tag>-arm64-v8a.apk`）并附带 SHA-256 自动发布到 GitHub Releases。
+- **发版触发流程**：`.github/workflows/build-apk.yml` 监听 `v*` 与 `android-v-*` 标签推送及 `workflow_dispatch` 手动触发，依次执行 `flutter pub get`（含 `~/.pub-cache` 缓存）→ AGP 9 插件 ProGuard 兼容修补 → 按需 `build_runner`（提交含 `[codegen]` 或手动勾选时）→ `flutter analyze` → 按需 `flutter test --no-pub --concurrency=4`（提交含 `[full-test]` 或手动勾选时）→ `flutter build apk --release --split-per-abi --target-platform android-arm64 --no-pub`（保留 `2000 + N` `versionCode` 偏移兼容覆盖升级），提取 `arm64-v8a` APK 并附带 SHA-256 自动发布到 GitHub Releases 与蒲公英。
 - **标准发新版本操作**：更新 `pubspec.yaml` 版本号并提交推送 `main` 后，执行 `git tag vX.Y.Z; git push origin vX.Y.Z` 即可全自动发版。
 
 ---
