@@ -643,6 +643,9 @@ class SmbMediaSource
           }
         }
 
+        final modifiedAt = entry.lastModified > 0
+            ? DateTime.fromMillisecondsSinceEpoch(entry.lastModified)
+            : null;
         final item = MediaItem(
           id: computeMediaId(id, rel),
           sourceId: id,
@@ -653,9 +656,8 @@ class SmbMediaSource
           sizeBytes: entry.size,
           aiSummary: summary,
           tags: tags,
-          updatedAt: entry.lastModified > 0
-              ? DateTime.fromMillisecondsSinceEpoch(entry.lastModified)
-              : null,
+          fileModifiedAt: modifiedAt,
+          updatedAt: modifiedAt,
         );
         results.add(item);
         pendingBatch.add(item);

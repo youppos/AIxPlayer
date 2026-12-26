@@ -1151,7 +1151,8 @@ class MainActivity : FlutterFragmentActivity() {
             MediaStore.Video.Media.DATA,
             MediaStore.Video.Media.SIZE,
             MediaStore.Video.Media.DURATION,
-            MediaStore.Video.Media.DATE_MODIFIED
+            MediaStore.Video.Media.DATE_MODIFIED,
+            MediaStore.Video.Media.DATE_ADDED
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             projection.add(MediaStore.Video.Media.RELATIVE_PATH)
@@ -1173,6 +1174,7 @@ class MainActivity : FlutterFragmentActivity() {
             val sizeIdx = cursor.getColumnIndex(MediaStore.Video.Media.SIZE)
             val durIdx = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
             val modIdx = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
+            val addedIdx = cursor.getColumnIndex(MediaStore.Video.Media.DATE_ADDED)
             val relIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 cursor.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH)
             } else {
@@ -1201,6 +1203,8 @@ class MainActivity : FlutterFragmentActivity() {
                 val sizeBytes = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
                 val durationMs = if (durIdx >= 0) cursor.getLong(durIdx) else 0L
                 val modifiedSec = if (modIdx >= 0) cursor.getLong(modIdx) else 0L
+                val addedSec = if (addedIdx >= 0) cursor.getLong(addedIdx) else 0L
+                val effectiveSec = if (modifiedSec > 0L) modifiedSec else addedSec
                 val contentUri = "${MediaStore.Video.Media.EXTERNAL_CONTENT_URI}/$id"
                 val playableUri = if (filePath.isNotEmpty()) filePath else contentUri
 
@@ -1221,7 +1225,7 @@ class MainActivity : FlutterFragmentActivity() {
                         "relativePath" to relativePath.replace('\\', '/'),
                         "sizeBytes" to sizeBytes,
                         "durationMs" to durationMs,
-                        "updatedAtMs" to (modifiedSec * 1000L)
+                        "updatedAtMs" to (effectiveSec * 1000L)
                     )
                 )
             }

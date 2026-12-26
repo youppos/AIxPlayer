@@ -348,7 +348,14 @@ class FeedController extends Notifier<FeedState> {
             (item.uri != existing.uri ||
                 item.relativePath != existing.relativePath ||
                 (item.sizeBytes > 0 && item.sizeBytes != existing.sizeBytes) ||
-                (item.durationMs > 0 && existing.durationMs == 0))) {
+                (item.durationMs > 0 && existing.durationMs == 0) ||
+                (item.fileModifiedAt != null &&
+                    (existing.fileModifiedAt == null ||
+                        item.fileModifiedAt!
+                                .difference(existing.fileModifiedAt!)
+                                .inSeconds
+                                .abs() >=
+                            2)))) {
           updatedCount++;
           toUpsert.add(item);
         }

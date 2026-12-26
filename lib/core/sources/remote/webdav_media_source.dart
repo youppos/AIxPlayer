@@ -328,7 +328,8 @@ class WebDavMediaSource
           uri: entry.uri.toString(),
           sizeBytes: entry.sizeBytes,
           headersJson: jsonEncode(_authHeaders),
-          updatedAt: DateTime.now(),
+          fileModifiedAt: entry.lastModified,
+          updatedAt: entry.lastModified ?? DateTime.now(),
         );
         results.add(item);
         pendingBatch.add(item);
@@ -544,11 +545,13 @@ class WebDavEntry {
     required this.uri,
     required this.isDirectory,
     required this.sizeBytes,
+    this.lastModified,
   });
 
   final Uri uri;
   final bool isDirectory;
   final int sizeBytes;
+  final DateTime? lastModified;
 }
 
 const String _propfindBody = '''<?xml version="1.0" encoding="utf-8" ?>
@@ -556,6 +559,8 @@ const String _propfindBody = '''<?xml version="1.0" encoding="utf-8" ?>
   <D:prop>
     <D:resourcetype/>
     <D:getcontentlength/>
+    <D:getlastmodified/>
+    <D:creationdate/>
   </D:prop>
 </D:propfind>''';
 
@@ -592,6 +597,63 @@ String decodeXmlEntities(String input) {
   });
 }
 
+/// Parses WebDAV `<D:getlastmodified>` (RFC 1123 / IMF-fixdate) or
+/// `<D:creationdate>` (ISO-8601) date strings without relying on `dart:io`.
+DateTime? parseWebDavDate(String? raw) {
+  if (raw == null) return null;
+  final trimmed = decodeXmlEntities(raw).trim();
+  if (trimmed.isEmpty) return null;
+
+  final iso = DateTime.tryParse(trimmed);
+  if (iso != null) return iso;
+
+  final rfc1123 = RegExp(
+    r'^(?:[A-Za-z]{3},\s*)?(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})\s+'
+    r'(\d{2}):(\d{2}):(\d{2})(?:\s+(GMT|UTC|[+-]\d{4}))?$',
+    caseSensitive: false,
+  ).firstMatch(trimmed);
+  if (rfc1123 == null) return null;
+
+  const months = <String, int>{
+    'jan': 1,
+    'feb': 2,
+    'mar': 3,
+    'apr': 4,
+    'may': 5,
+    'jun': 6,
+    'jul': 7,
+    'aug': 8,
+    'sep': 9,
+    'oct': 10,
+    'nov': 11,
+    'dec': 12,
+  };
+  final day = int.tryParse(rfc1123.group(1)!);
+  final month = months[rfc1123.group(2)!.toLowerCase()];
+  final year = int.tryParse(rfc1123.group(3)!);
+  final hour = int.tryParse(rfc1123.group(4)!);
+  final minute = int.tryParse(rfc1123.group(5)!);
+  final second = int.tryParse(rfc1123.group(6)!);
+  if (day == null ||
+      month == null ||
+      year == null ||
+      hour == null ||
+      minute == null ||
+      second == null) {
+    return null;
+  }
+
+  var dt = DateTime.utc(year, month, day, hour, minute, second);
+  final tz = rfc1123.group(7);
+  if (tz != null && (tz.startsWith('+') || tz.startsWith('-')) && tz.length == 5) {
+    final sign = tz.startsWith('+') ? 1 : -1;
+    final offHours = int.tryParse(tz.substring(1, 3)) ?? 0;
+    final offMins = int.tryParse(tz.substring(3, 5)) ?? 0;
+    dt = dt.subtract(Duration(minutes: sign * (offHours * 60 + offMins)));
+  }
+  return dt;
+}
+
 /// Parses standard WebDAV `<D:multistatus>` XML responses without external XML deps.
 List<WebDavEntry> parseWebDavPropfindXml(
   String xml, {
@@ -613,6 +675,14 @@ List<WebDavEntry> parseWebDavPropfindXml(
     r'<(?:\w+:)?getcontentlength\b[^>]*>(\d+)<\/(?:\w+:)?getcontentlength>',
     caseSensitive: false,
   );
+  final lastModifiedRegex = RegExp(
+    r'<(?:\w+:)?getlastmodified\b[^>]*>([\s\S]*?)<\/(?:\w+:)?getlastmodified>',
+    caseSensitive: false,
+  );
+  final creationDateRegex = RegExp(
+    r'<(?:\w+:)?creationdate\b[^>]*>([\s\S]*?)<\/(?:\w+:)?creationdate>',
+    caseSensitive: false,
+  );
 
   final entries = <WebDavEntry>[];
   for (final match in responseRegex.allMatches(xml)) {
@@ -625,8 +695,15 @@ List<WebDavEntry> parseWebDavPropfindXml(
     final isDir = collectionRegex.hasMatch(block) || decodedHref.endsWith('/');
     final sizeMatch = sizeRegex.firstMatch(block);
     final sizeBytes = int.tryParse(sizeMatch?.group(1) ?? '') ?? 0;
+    final lastModified = parseWebDavDate(lastModifiedRegex.firstMatch(block)?.group(1)) ??
+        parseWebDavDate(creationDateRegex.firstMatch(block)?.group(1));
     entries.add(
-      WebDavEntry(uri: resolved, isDirectory: isDir, sizeBytes: sizeBytes),
+      WebDavEntry(
+        uri: resolved,
+        isDirectory: isDir,
+        sizeBytes: sizeBytes,
+        lastModified: lastModified,
+      ),
     );
   }
   return entries;

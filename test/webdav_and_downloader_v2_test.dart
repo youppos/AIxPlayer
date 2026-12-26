@@ -80,6 +80,50 @@ void main() {
       expect(source.maxItems, 50000);
     });
 
+    test('parseWebDavDate & parseWebDavPropfindXml extract getlastmodified and creationdate', () {
+      expect(
+        parseWebDavDate('Mon, 23 Dec 2024 14:30:00 GMT'),
+        DateTime.utc(2024, 12, 23, 14, 30, 0),
+      );
+      expect(
+        parseWebDavDate('2025-05-01T08:15:30Z'),
+        DateTime.utc(2025, 5, 1, 8, 15, 30),
+      );
+      expect(
+        parseWebDavDate('Tue, 02 Jun 2026 10:00:00 +0800'),
+        DateTime.utc(2026, 6, 2, 2, 0, 0),
+      );
+
+      const xml = '''<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response>
+    <D:href>/dav/clip_a.mp4</D:href>
+    <D:propstat>
+      <D:prop>
+        <D:getcontentlength>1024</D:getcontentlength>
+        <D:getlastmodified>Mon, 23 Dec 2024 14:30:00 GMT</D:getlastmodified>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/dav/clip_b.mp4</D:href>
+    <D:propstat>
+      <D:prop>
+        <D:getcontentlength>2048</D:getcontentlength>
+        <D:creationdate>2026-04-10T09:20:00Z</D:creationdate>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+</D:multistatus>''';
+      final entries = parseWebDavPropfindXml(
+        xml,
+        baseUri: Uri.parse('https://dav.test/dav/'),
+      );
+      expect(entries, hasLength(2));
+      expect(entries[0].lastModified, DateTime.utc(2024, 12, 23, 14, 30, 0));
+      expect(entries[1].lastModified, DateTime.utc(2026, 4, 10, 9, 20, 0));
+    });
+
     test('scans 6-level nested directories, skips forbidden subdirs, and prevents cycles', () async {
       final responses = <String, String>{
         '/dav/': _propfindXml('/dav/', [

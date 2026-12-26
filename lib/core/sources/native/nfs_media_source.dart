@@ -390,6 +390,9 @@ class NfsMediaSource
           }
         }
 
+        final modifiedAt = attr.mtimeMillis > 0
+            ? DateTime.fromMillisecondsSinceEpoch(attr.mtimeMillis)
+            : null;
         final item = MediaItem(
           id: computeMediaId(id, rel),
           sourceId: id,
@@ -400,9 +403,8 @@ class NfsMediaSource
           sizeBytes: attr.size,
           aiSummary: summary,
           tags: tags,
-          updatedAt: attr.mtimeMillis > 0
-              ? DateTime.fromMillisecondsSinceEpoch(attr.mtimeMillis)
-              : null,
+          fileModifiedAt: modifiedAt,
+          updatedAt: modifiedAt,
         );
         results.add(item);
         pendingBatch.add(item);

@@ -20,13 +20,13 @@ class AppVersionInfo {
   final String osVersion;
   final String buildMode;
 
-  /// Human-friendly version string such as `v0.2.10 (14)`.
+  /// Human-friendly version string such as `v0.2.10 (Build 14)`.
   String get displayVersion {
     final trimmedVersion = version.trim();
     final trimmedBuild = buildNumber.trim();
     if (trimmedVersion.isEmpty) return '未知版本';
     final prefix = trimmedVersion.startsWith('v') ? trimmedVersion : 'v$trimmedVersion';
-    return trimmedBuild.isEmpty ? prefix : '$prefix ($trimmedBuild)';
+    return trimmedBuild.isEmpty ? prefix : '$prefix (Build $trimmedBuild)';
   }
 
   /// Concise single-line subtitle displayed in Settings.

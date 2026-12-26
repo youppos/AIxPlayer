@@ -202,6 +202,7 @@ class LocalFolderSource implements MediaSource {
               aiSummary: summary,
               tags: tags,
               thumbnailPath: posterPath,
+              fileModifiedAt: stat.modified,
               updatedAt: stat.modified,
             ),
           );

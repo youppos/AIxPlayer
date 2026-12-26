@@ -31,7 +31,10 @@ class InMemoryMediaStatsRepository implements MediaStatsRepository {
     for (final item in items) {
       final existing = _items[item.id];
       if (existing == null) {
-        _items[item.id] = item.copyWith(updatedAt: item.updatedAt ?? now);
+        _items[item.id] = item.copyWith(
+          fileModifiedAt: item.fileModifiedAt ?? item.updatedAt ?? now,
+          updatedAt: item.updatedAt ?? now,
+        );
       } else {
         _items[item.id] = existing.copyWith(
           title: item.title,
@@ -53,6 +56,7 @@ class InMemoryMediaStatsRepository implements MediaStatsRepository {
                   item.thumbnailPath!.isNotEmpty)
               ? item.thumbnailPath
               : existing.thumbnailPath,
+          fileModifiedAt: item.fileModifiedAt ?? existing.fileModifiedAt,
           updatedAt: now,
         );
       }
@@ -265,13 +269,23 @@ class InMemoryMediaStatsRepository implements MediaStatsRepository {
   int _compareItems(MediaItem a, MediaItem b, LibrarySort sort) {
     switch (sort) {
       case LibrarySort.newestAdded:
-        final aTime = a.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-        final bTime = b.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-        return bTime.compareTo(aTime);
+        final aTime = a.fileModifiedAt ??
+            a.updatedAt ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        final bTime = b.fileModifiedAt ??
+            b.updatedAt ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        final cmp = bTime.compareTo(aTime);
+        return cmp != 0 ? cmp : b.id.compareTo(a.id);
       case LibrarySort.oldestAdded:
-        final aTime = a.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-        final bTime = b.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-        return aTime.compareTo(bTime);
+        final aTime = a.fileModifiedAt ??
+            a.updatedAt ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        final bTime = b.fileModifiedAt ??
+            b.updatedAt ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        final cmp = aTime.compareTo(bTime);
+        return cmp != 0 ? cmp : a.id.compareTo(b.id);
       case LibrarySort.nameAsc:
         return a.title.toLowerCase().compareTo(b.title.toLowerCase());
       case LibrarySort.nameDesc:

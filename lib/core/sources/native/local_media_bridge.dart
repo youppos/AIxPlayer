@@ -72,6 +72,9 @@ class LocalMediaBridge {
         final sizeBytes = (entry['sizeBytes'] as num?)?.toInt() ?? 0;
         final durationMs = (entry['durationMs'] as num?)?.toInt() ?? 0;
         final updatedAtMs = (entry['updatedAtMs'] as num?)?.toInt() ?? 0;
+        final modifiedAt = updatedAtMs > 0
+            ? DateTime.fromMillisecondsSinceEpoch(updatedAtMs)
+            : null;
         return MediaItem(
           id: computeMediaId(sourceId, entry['identityPath']?.toString() ?? (rel.isNotEmpty ? rel : uri)),
           sourceId: sourceId,
@@ -81,9 +84,8 @@ class LocalMediaBridge {
           uri: uri,
           sizeBytes: sizeBytes,
           durationMs: durationMs,
-          updatedAt: updatedAtMs > 0
-              ? DateTime.fromMillisecondsSinceEpoch(updatedAtMs)
-              : null,
+          fileModifiedAt: modifiedAt,
+          updatedAt: modifiedAt,
         );
       }).toList(growable: false);
     } on MissingPluginException {
@@ -363,6 +365,9 @@ class LocalMediaBridge {
       final sizeBytes = (entry['sizeBytes'] as num?)?.toInt() ?? 0;
       final durationMs = (entry['durationMs'] as num?)?.toInt() ?? 0;
       final updatedAtMs = (entry['updatedAtMs'] as num?)?.toInt() ?? 0;
+      final modifiedAt = updatedAtMs > 0
+          ? DateTime.fromMillisecondsSinceEpoch(updatedAtMs)
+          : null;
       return MediaItem(
         id: computeMediaId(sourceId, rel.isNotEmpty ? rel : uri),
         sourceId: sourceId,
@@ -372,9 +377,8 @@ class LocalMediaBridge {
         uri: uri,
         sizeBytes: sizeBytes,
         durationMs: durationMs,
-        updatedAt: updatedAtMs > 0
-            ? DateTime.fromMillisecondsSinceEpoch(updatedAtMs)
-            : null,
+        fileModifiedAt: modifiedAt,
+        updatedAt: modifiedAt,
       );
     }).toList(growable: false);
   }
@@ -414,6 +418,7 @@ class LocalMediaBridge {
                   title: p.basenameWithoutExtension(base),
                   uri: entity.path,
                   sizeBytes: stat.size,
+                  fileModifiedAt: stat.modified,
                   updatedAt: stat.modified,
                 ),
               );

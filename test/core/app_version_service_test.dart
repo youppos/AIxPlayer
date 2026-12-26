@@ -24,12 +24,12 @@ void main() {
     });
 
     final info = await loadAppVersionInfo(channel: channel);
-    expect(info.displayVersion, 'v0.2.10 (14)');
+    expect(info.displayVersion, 'v0.2.10 (Build 14)');
     expect(info.osVersion, 'Android 16');
-    expect(info.summarySubtitle, contains('v0.2.10 (14)'));
+    expect(info.summarySubtitle, contains('v0.2.10 (Build 14)'));
 
     final snippet = info.formatDiagnosticText(licenseLabel: '免费版');
-    expect(snippet, contains('AIxPlayer v0.2.10 (14)'));
+    expect(snippet, contains('AIxPlayer v0.2.10 (Build 14)'));
     expect(snippet, contains('平台：Android 16'));
     expect(snippet, contains('构建：'));
     expect(snippet, contains('授权：免费版'));

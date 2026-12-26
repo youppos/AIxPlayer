@@ -37,6 +37,7 @@ class MediaSources extends Table {
 @TableIndex(name: 'idx_media_items_favorite', columns: {#isFavorite})
 @TableIndex(name: 'idx_media_items_disliked', columns: {#isDisliked})
 @TableIndex(name: 'idx_media_items_trashed', columns: {#isTrashed})
+@TableIndex(name: 'idx_media_items_file_modified_at', columns: {#fileModifiedAt})
 @DataClassName('MediaItemData')
 class MediaItems extends Table {
   TextColumn get id => text()();
@@ -60,6 +61,7 @@ class MediaItems extends Table {
   TextColumn get thumbnailPath => text().nullable()();
   TextColumn get posterUrl => text().nullable()();
   TextColumn get headersJson => text().withDefault(const Constant('{}'))();
+  DateTimeColumn get fileModifiedAt => dateTime().nullable()();
   DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
 
   @override
@@ -71,7 +73,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -84,6 +86,13 @@ class AppDatabase extends _$AppDatabase {
             await m.addColumn(mediaSources, mediaSources.extraConfigJson);
             await m.addColumn(mediaItems, mediaItems.posterUrl);
             await m.addColumn(mediaItems, mediaItems.headersJson);
+          }
+          if (from < 4) {
+            await m.addColumn(mediaItems, mediaItems.fileModifiedAt);
+            await customStatement(
+              'UPDATE media_items SET file_modified_at = updated_at '
+              'WHERE file_modified_at IS NULL',
+            );
           }
         },
       );
@@ -179,6 +188,9 @@ class DriftMediaStatsRepository implements MediaStatsRepository {
                   thumbnailPath: Value(item.thumbnailPath),
                   posterUrl: Value(item.posterUrl),
                   headersJson: Value(item.headersJson),
+                  fileModifiedAt: Value(
+                    item.fileModifiedAt ?? item.updatedAt ?? now,
+                  ),
                   updatedAt: Value(item.updatedAt ?? now),
                 ),
               );
@@ -228,6 +240,9 @@ class DriftMediaStatsRepository implements MediaStatsRepository {
                 item.headersJson.isNotEmpty && item.headersJson != '{}'
                     ? item.headersJson
                     : existing.headersJson,
+              ),
+              fileModifiedAt: Value(
+                item.fileModifiedAt ?? existing.fileModifiedAt,
               ),
               updatedAt: Value(now),
             ),
@@ -495,9 +510,19 @@ class DriftMediaStatsRepository implements MediaStatsRepository {
   ) {
     switch (sort) {
       case LibrarySort.newestAdded:
-        return [(t) => OrderingTerm.desc(t.updatedAt)];
+        return [
+          (t) => OrderingTerm.desc(
+                coalesce<DateTime>([t.fileModifiedAt, t.updatedAt]),
+              ),
+          (t) => OrderingTerm.desc(t.id),
+        ];
       case LibrarySort.oldestAdded:
-        return [(t) => OrderingTerm.asc(t.updatedAt)];
+        return [
+          (t) => OrderingTerm.asc(
+                coalesce<DateTime>([t.fileModifiedAt, t.updatedAt]),
+              ),
+          (t) => OrderingTerm.asc(t.id),
+        ];
       case LibrarySort.nameAsc:
         return [(t) => OrderingTerm.asc(t.title)];
       case LibrarySort.nameDesc:
@@ -581,6 +606,7 @@ class DriftMediaStatsRepository implements MediaStatsRepository {
       thumbnailPath: row.thumbnailPath,
       posterUrl: row.posterUrl,
       headersJson: row.headersJson,
+      fileModifiedAt: row.fileModifiedAt,
       updatedAt: row.updatedAt,
     );
   }
