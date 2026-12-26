@@ -171,9 +171,9 @@ jobs:
           params = data["params"]
 
           print("2/3 Uploading APK to PGYER storage...")
-          upload_cmd = ["curl", "-sS", "--fail-with-body", "-w", "\n%{http_code}", endpoint]
+          upload_cmd = ["curl", "-sS", "-w", "\n%{http_code}", endpoint]
           for k, v in params.items():
-              upload_cmd.extend(["--form", f"{k}={v}"])
+              upload_cmd.extend(["--form-string", f"{k}={v}"])
           upload_cmd.extend(["--form", f"file=@{apk_file}"])
           up_res = subprocess.run(upload_cmd, capture_output=True, text=True, check=True)
           lines = up_res.stdout.strip().splitlines()
