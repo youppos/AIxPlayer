@@ -1,22 +1,28 @@
+> [!IMPORTANT]
+> **Rebranding Notice (Formerly: AIxPlayer)**
+> This project was formerly known as **AIxPlayer**. Because another unrelated app on Google Play already uses a similar name, we have officially renamed it to **FastPlayer** to avoid confusion and brand dilution.
+> - The GitHub repository has moved to `https://github.com/youppos/FastPlayer` (old links automatically redirect via 301; all Stars, Issues, and Releases are preserved).
+> - Existing sideload APK users can **upgrade in place** — your local library, tags, bookmarks, and activated Pro license remain completely intact.
+
 <div align="center">
 
-# AIxPlayer
+# FastPlayer
 
 <h3>Turn the videos on your drives and NAS into your own private short-video feed</h3>
 
 <p>
-  <a href="https://github.com/youppos/AIxPlayer/stargazers">
-    <img src="https://img.shields.io/badge/⭐_Enjoying_it%3F_Star_this_repo_to_support_development-f59e0b?style=for-the-badge" alt="Star AIxPlayer" />
+  <a href="https://github.com/youppos/FastPlayer/stargazers">
+    <img src="https://img.shields.io/badge/⭐_Enjoying_it%3F_Star_this_repo_to_support_development-f59e0b?style=for-the-badge" alt="Star FastPlayer" />
   </a>
 </p>
 
 <p>
-  <a href="https://github.com/youppos/AIxPlayer/stargazers"><img src="https://img.shields.io/github/stars/youppos/AIxPlayer?style=flat-square&color=0ea5e9" alt="GitHub Stars" /></a>&nbsp;<a href="https://github.com/youppos/AIxPlayer/releases/latest"><img src="https://img.shields.io/github/downloads/youppos/AIxPlayer/total?style=flat-square&color=10b981" alt="GitHub Downloads" /></a>&nbsp;<a href="https://github.com/youppos/AIxPlayer/releases/latest"><img src="https://img.shields.io/github/v/release/youppos/AIxPlayer?style=flat-square&color=6366f1" alt="Release" /></a>&nbsp;<a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-64748b?style=flat-square" alt="License: GPL v3" /></a>
+  <a href="https://github.com/youppos/FastPlayer/stargazers"><img src="https://img.shields.io/github/stars/youppos/FastPlayer?style=flat-square&color=0ea5e9" alt="GitHub Stars" /></a>&nbsp;<a href="https://github.com/youppos/FastPlayer/releases/latest"><img src="https://img.shields.io/github/downloads/youppos/FastPlayer/total?style=flat-square&color=10b981" alt="GitHub Downloads" /></a>&nbsp;<a href="https://github.com/youppos/FastPlayer/releases/latest"><img src="https://img.shields.io/github/v/release/youppos/FastPlayer?style=flat-square&color=6366f1" alt="Release" /></a>&nbsp;<a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-64748b?style=flat-square" alt="License: GPL v3" /></a>
 </p>
 
 <p>English · <a href="README.md">简体中文</a></p>
 
-<p><strong>AIxPlayer</strong> is a free, open-source, ad-free, offline-first <strong>TikTok-style local video player</strong> for Android, iOS, and desktop. No media server setup required — browse your device gallery, custom local folders, LAN <strong>SMB / WebDAV</strong> NAS shares, and M3U feeds with instant <strong>vertical swipe playback</strong>, privacy lock, built-in sniffing downloads, duplicate cleanup, and local AI tagging &amp; semantic search.</p>
+<p><strong>FastPlayer</strong> is a free, open-source, ad-free, offline-first <strong>TikTok-style local video player</strong> for Android, iOS, and desktop. No media server setup required — browse your device gallery, custom local folders, LAN <strong>SMB / WebDAV</strong> NAS shares, and M3U feeds with instant <strong>vertical swipe playback</strong>, privacy lock, built-in sniffing downloads, duplicate cleanup, and local AI tagging &amp; semantic search.</p>
 
 <br />
 
@@ -63,15 +69,15 @@
 
 <p align="center">
   <sub>Swipe Feed · Playback & Cast · Long-Press Menu · 5-Level Edge Speed</sub><br />
-  <img src="docs/media/showcase_feed.png" width="100%" alt="AIxPlayer Feed & Playback Controls" />
+  <img src="docs/media/showcase_feed.png" width="100%" alt="FastPlayer Feed & Playback Controls" />
 </p>
 <p align="center">
   <sub>Local Library & Hidden Folders · Network Library · Video Detection · Sniffed Sheet</sub><br />
-  <img src="docs/media/showcase_library_browser.png" width="100%" alt="AIxPlayer Library & Sniffing Browser" />
+  <img src="docs/media/showcase_library_browser.png" width="100%" alt="FastPlayer Library & Sniffing Browser" />
 </p>
 <p align="center">
   <sub>Downloads & Cache Tasks · Themes & Privacy · Playback & Cache Settings · Stats & Local AI</sub><br />
-  <img src="docs/media/showcase_settings.png" width="100%" alt="AIxPlayer Downloads & Settings" />
+  <img src="docs/media/showcase_settings.png" width="100%" alt="FastPlayer Downloads & Settings" />
 </p>
 
 <br />
@@ -81,10 +87,10 @@
 <table>
   <tr>
     <td width="168" align="center">
-      <img src="docs/media/qq_group_qr.jpg" width="150" alt="AIxPlayer official QQ group QR code" />
+      <img src="docs/media/qq_group_qr.jpg" width="150" alt="FastPlayer official QQ group QR code" />
     </td>
     <td>
-      <h3>AIxPlayer Official QQ Group</h3>
+      <h3>FastPlayer Official QQ Group</h3>
       <p>Group ID: <code>1080525648</code></p>
       <p>Join to report bugs, share NAS / WebDAV setups, or suggest new features.</p>
     </td>
@@ -167,8 +173,8 @@
 
 ## Download & Releases
 
-- Android: [Latest version](https://github.com/youppos/AIxPlayer/releases/latest) (`AIxPlayer-v*-arm64-v8a.apk`, Android 7.0+, signed for in-place upgrade)
-- iOS (Beta · Unsigned): [Latest version](https://github.com/youppos/AIxPlayer/releases/latest) (`AIxPlayer-v*-ios-unsigned.ipa`, `arm64`, iOS 15.0+, verified on iPhone 14 Pro Max · iOS 26.3.1)
+- Android: [Latest version](https://github.com/youppos/FastPlayer/releases/latest) (`FastPlayer-v*-arm64-v8a.apk`, Android 7.0+, signed for in-place upgrade)
+- iOS (Beta · Unsigned): [Latest version](https://github.com/youppos/FastPlayer/releases/latest) (`FastPlayer-v*-ios-unsigned.ipa`, `arm64`, iOS 15.0+, verified on iPhone 14 Pro Max · iOS 26.3.1)
   - Signing duration: Free Apple ID sideloading (Sideloadly / AltStore / SideStore) lasts 7 days; re-signing keeps all in-app data and videos intact. SideStore supports on-device Wi-Fi renewal after initial pairing. Devices on iOS 15.0–16.6.1 / 16.7 RC / 17.0 can install permanently with TrollStore.
   - First launch: Trust the certificate in Settings → General → VPN & Device Management. On iOS 16+, enable Settings → Privacy & Security → Developer Mode and reboot once.
 - China mirror: Join the QQ group (`1080525648`) above for the latest APK in group files.
@@ -189,11 +195,11 @@ flutter run -d chrome
 
 ## Contributing
 
-Bug reports, feedback, translation fixes, and feature ideas are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and open an [Issue](https://github.com/youppos/AIxPlayer/issues).
+Bug reports, feedback, translation fixes, and feature ideas are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and open an [Issue](https://github.com/youppos/FastPlayer/issues).
 
 ## License
 
 This project is dual-licensed under GPLv3 and a Commercial License:
 
 - Open source (personal / free use): licensed under [GNU GPL v3.0](LICENSE). You may freely use, study, modify, and distribute this project, provided that derivative works or distributed apps are also open-sourced under GPL-3.0.
-- Commercial license: for closed-source commercial integration or dedicated support, contact `youppos` via [GitHub Issues](https://github.com/youppos/AIxPlayer/issues).
+- Commercial license: for closed-source commercial integration or dedicated support, contact `youppos` via [GitHub Issues](https://github.com/youppos/FastPlayer/issues).
