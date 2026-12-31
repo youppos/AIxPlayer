@@ -1,22 +1,28 @@
+> [!IMPORTANT]
+> **品牌更名说明（原名：AIxPlayer）**
+> 本项目原名 **AIxPlayer**，因 Google Play 商店已存在同名应用，为避免品牌混淆与搜索流量分流，现正式更名为 **FastPlayer**。
+> - GitHub 仓库地址已更新为 `https://github.com/youppos/FastPlayer`（旧链接会自动 301 重定向，Star、Issues 与历史 Releases 全部保留）。
+> - 已安装旧版直装 APK 的用户后续可**直接覆盖升级**，本地媒体库、标签、书签与已激活的 Pro 授权完全保留，不会丢失任何数据。
+
 <div align="center">
 
-# AIxPlayer
+# FastPlayer
 
 <h3>把硬盘与 NAS 里的视频，变成你的私人短视频流</h3>
 
 <p>
-  <a href="https://github.com/youppos/AIxPlayer/stargazers">
-    <img src="https://img.shields.io/badge/⭐_觉得好用？点右上角_Star_支持持续迭代-f59e0b?style=for-the-badge" alt="Star AIxPlayer" />
+  <a href="https://github.com/youppos/FastPlayer/stargazers">
+    <img src="https://img.shields.io/badge/⭐_觉得好用？点右上角_Star_支持持续迭代-f59e0b?style=for-the-badge" alt="Star FastPlayer" />
   </a>
 </p>
 
 <p>
-  <a href="https://github.com/youppos/AIxPlayer/stargazers"><img src="https://img.shields.io/github/stars/youppos/AIxPlayer?style=flat-square&color=0ea5e9" alt="GitHub Stars" /></a>&nbsp;<a href="https://github.com/youppos/AIxPlayer/releases/latest"><img src="https://img.shields.io/github/downloads/youppos/AIxPlayer/total?style=flat-square&color=10b981" alt="GitHub Downloads" /></a>&nbsp;<a href="https://github.com/youppos/AIxPlayer/releases/latest"><img src="https://img.shields.io/github/v/release/youppos/AIxPlayer?style=flat-square&color=6366f1" alt="Release" /></a>&nbsp;<a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-64748b?style=flat-square" alt="License: GPL v3" /></a>
+  <a href="https://github.com/youppos/FastPlayer/stargazers"><img src="https://img.shields.io/github/stars/youppos/FastPlayer?style=flat-square&color=0ea5e9" alt="GitHub Stars" /></a>&nbsp;<a href="https://github.com/youppos/FastPlayer/releases/latest"><img src="https://img.shields.io/github/downloads/youppos/FastPlayer/total?style=flat-square&color=10b981" alt="GitHub Downloads" /></a>&nbsp;<a href="https://github.com/youppos/FastPlayer/releases/latest"><img src="https://img.shields.io/github/v/release/youppos/FastPlayer?style=flat-square&color=6366f1" alt="Release" /></a>&nbsp;<a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-64748b?style=flat-square" alt="License: GPL v3" /></a>
 </p>
 
 <p><a href="README_EN.md">English</a> · 简体中文</p>
 
-<p><strong>AIxPlayer</strong> 是一款免费、开源、无广告、离线优先的<strong>本地短视频播放器（私人版抖音 / NAS 短视频播放器）</strong>。无需搭建额外媒体服务器，即可通过<strong>上下滑动切换视频</strong>的方式流畅浏览手机相册、自定义本地文件夹、局域网 <strong>SMB / WebDAV</strong> NAS 及 M3U 订阅源，内置隐私保护、视频嗅探下载、重复视频查重与本地 AI 识片搜片功能。</p>
+<p><strong>FastPlayer</strong> 是一款免费、开源、无广告、离线优先的<strong>本地短视频播放器（私人版抖音 / NAS 短视频播放器）</strong>。无需搭建额外媒体服务器，即可通过<strong>上下滑动切换视频</strong>的方式流畅浏览手机相册、自定义本地文件夹、局域网 <strong>SMB / WebDAV</strong> NAS 及 M3U 订阅源，内置隐私保护、视频嗅探下载、重复视频查重与本地 AI 识片搜片功能。</p>
 
 <br />
 
@@ -63,15 +69,15 @@
 
 <p align="center">
   <sub>沉浸刷片 · 播放顺序与投屏 · 长按功能菜单 · 侧边 5 档倍速</sub><br />
-  <img src="docs/media/showcase_feed.png" width="100%" alt="AIxPlayer 刷片与播控演示" />
+  <img src="docs/media/showcase_feed.png" width="100%" alt="FastPlayer 刷片与播控演示" />
 </p>
 <p align="center">
   <sub>本地库与隐藏文件夹 · 网络库 · 浏览器发现视频 · 嗅探弹窗</sub><br />
-  <img src="docs/media/showcase_library_browser.png" width="100%" alt="AIxPlayer 资源库与嗅探浏览器演示" />
+  <img src="docs/media/showcase_library_browser.png" width="100%" alt="FastPlayer 资源库与嗅探浏览器演示" />
 </p>
 <p align="center">
   <sub>下载与缓存任务 · 主题与隐私保护 · 播放与缓存设置 · 统计报告与 AI 配置</sub><br />
-  <img src="docs/media/showcase_settings.png" width="100%" alt="AIxPlayer 下载管理与设置演示" />
+  <img src="docs/media/showcase_settings.png" width="100%" alt="FastPlayer 下载管理与设置演示" />
 </p>
 
 <br />
@@ -81,10 +87,10 @@
 <table>
   <tr>
     <td width="168" align="center">
-      <img src="docs/media/qq_group_qr.jpg" width="150" alt="AIxPlayer 官方 QQ 交流群二维码" />
+      <img src="docs/media/qq_group_qr.jpg" width="150" alt="FastPlayer 官方 QQ 交流群二维码" />
     </td>
     <td>
-      <h3>AIxPlayer 官方 QQ 群</h3>
+      <h3>FastPlayer 官方 QQ 群</h3>
       <p>群号：<code>1080525648</code></p>
       <p>欢迎进群反馈问题、交流 NAS / WebDAV 玩法或提出新功能建议。</p>
     </td>
@@ -96,7 +102,7 @@
 ## 核心特性全景
 
 <p align="center">
-  <img src="docs/media/feature_mindmap.svg" alt="AIxPlayer 功能全景思维导图" width="100%" />
+  <img src="docs/media/feature_mindmap.svg" alt="FastPlayer 功能全景思维导图" width="100%" />
 </p>
 
 ### 功能速览
@@ -187,8 +193,8 @@
 
 ## 下载安装与自动发版
 
-- Android：[最新版本下载](https://github.com/youppos/AIxPlayer/releases/latest)（`AIxPlayer-v*-arm64-v8a.apk`，Android 7.0+，正式签名可直接覆盖升级）
-- iOS（Beta · 未签名）：[最新版本下载](https://github.com/youppos/AIxPlayer/releases/latest)（`AIxPlayer-v*-ios-unsigned.ipa`，`arm64`，iOS 15.0+，已在 iPhone 14 Pro Max · iOS 26.3.1 真机实测）
+- Android：[最新版本下载](https://github.com/youppos/FastPlayer/releases/latest)（`FastPlayer-v*-arm64-v8a.apk`，Android 7.0+，正式签名可直接覆盖升级）
+- iOS（Beta · 未签名）：[最新版本下载](https://github.com/youppos/FastPlayer/releases/latest)（`FastPlayer-v*-ios-unsigned.ipa`，`arm64`，iOS 15.0+，已在 iPhone 14 Pro Max · iOS 26.3.1 真机实测）
   - 自签有效期：免费 Apple ID 自签（Sideloadly / AltStore / SideStore）有效期为 7 天，到期后重新续签即可继续使用，App 内数据与视频不会丢失；SideStore 在首次配对后支持手机端 Wi-Fi 免电脑续签；iOS 15.0 ～ 16.6.1 / 16.7 RC / 17.0 可使用 TrollStore 永久免签。
   - 首次打开：请在「设置 → 通用 → VPN 与设备管理」信任证书；iOS 16+ 需在「设置 → 隐私与安全性 → 开发者模式」开启后重启一次手机。
 - 国内直连：如需网盘分流，请加入上方 QQ 群（`1080525648`）获取群文件最新版。
@@ -202,8 +208,8 @@
     <th width="50%" align="center">下载量趋势（按天）</th>
   </tr>
   <tr>
-    <td><img src="https://raw.githubusercontent.com/youppos/AIxPlayer/stats/stars_trend.svg" alt="Star 每日趋势" width="100%" /></td>
-    <td><img src="https://raw.githubusercontent.com/youppos/AIxPlayer/stats/downloads_trend.svg" alt="下载量每日趋势" width="100%" /></td>
+    <td><img src="https://raw.githubusercontent.com/youppos/FastPlayer/stats/stars_trend.svg" alt="Star 每日趋势" width="100%" /></td>
+    <td><img src="https://raw.githubusercontent.com/youppos/FastPlayer/stats/downloads_trend.svg" alt="下载量每日趋势" width="100%" /></td>
   </tr>
 </table>
 
@@ -222,11 +228,11 @@ flutter run -d chrome
 
 ## 参与反馈
 
-欢迎提交 Bug 报告、体验反馈、多语言校对或新功能建议，请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 并在 [Issues](https://github.com/youppos/AIxPlayer/issues) 留言。
+欢迎提交 Bug 报告、体验反馈、多语言校对或新功能建议，请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 并在 [Issues](https://github.com/youppos/FastPlayer/issues) 留言。
 
 ## 开源协议与商业授权 / License
 
 本项目采用 GPLv3 + 商业双授权（Dual Licensing）模式：
 
 - 开源协议（个人免费使用）：基于 [GNU General Public License v3.0 (GPL-3.0)](LICENSE) 开源。你可以免费使用、学习、修改和分发本项目，但任何衍生作品或打包分发的应用须同样以 GPL-3.0 开源并公开完整源代码。
-- 商业授权（Commercial License）：如企业或个人希望集成到闭源商业应用或需要专属商业支持与定制，请通过本仓库 [Issues](https://github.com/youppos/AIxPlayer/issues) 联系作者（`youppos`）。
+- 商业授权（Commercial License）：如企业或个人希望集成到闭源商业应用或需要专属商业支持与定制，请通过本仓库 [Issues](https://github.com/youppos/FastPlayer/issues) 联系作者（`youppos`）。
