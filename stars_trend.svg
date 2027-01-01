@@ -24,12 +24,12 @@
 
   <!-- Header -->
   <text x="26" y="38" class="font-base title">Stars 每日趋势</text>
-  <text x="26" y="58" class="font-base subtitle">2026-12-18 ~ 2027-01-01 · 最近 14 天</text>
+  <text x="26" y="58" class="font-base subtitle">2026-12-18 ~ 2027-01-02 · 最近 15 天</text>
 
   <!-- Summary Pill -->
   <rect x="410" y="22" width="164" height="36" rx="10" fill="#131C33" stroke="#F59E0B" stroke-opacity="0.55" stroke-width="1.2"/>
   <circle cx="428" cy="40" r="4.5" fill="#F59E0B"/>
-  <text x="440" y="44.5" class="font-base pill-text">63 (+0 今日)</text>
+  <text x="440" y="44.5" class="font-base pill-text">64 (+1 今日)</text>
 
   <!-- Y Axis Title -->
   <text x="48" y="84" text-anchor="end" class="font-base axis-title">次数</text>
@@ -38,25 +38,26 @@
   <line x1="58" y1="288.0" x2="572" y2="288.0" stroke="#334155" stroke-width="1.2"/><text x="48" y="292.0" text-anchor="end" class="font-base axis-y">0</text><line x1="58" y1="240.0" x2="572" y2="240.0" stroke="#1E293B" stroke-width="1" stroke-dasharray="4 4"/><text x="48" y="244.0" text-anchor="end" class="font-base axis-y">20</text><line x1="58" y1="192.0" x2="572" y2="192.0" stroke="#1E293B" stroke-width="1" stroke-dasharray="4 4"/><text x="48" y="196.0" text-anchor="end" class="font-base axis-y">40</text><line x1="58" y1="144.0" x2="572" y2="144.0" stroke="#1E293B" stroke-width="1" stroke-dasharray="4 4"/><text x="48" y="148.0" text-anchor="end" class="font-base axis-y">60</text><line x1="58" y1="96.0" x2="572" y2="96.0" stroke="#1E293B" stroke-width="1" stroke-dasharray="4 4"/><text x="48" y="100.0" text-anchor="end" class="font-base axis-y">80</text>
 
   <!-- Data -->
-  <path d="M 58.0 288.0 L 58.0 252.0 L 97.5 240.0 L 137.1 235.2 L 176.6 196.8 L 216.2 182.4 L 255.7 172.8 L 295.2 168.0 L 334.8 165.6 L 374.3 165.6 L 413.8 165.6 L 453.4 158.4 L 492.9 146.4 L 532.5 136.8 L 572.0 136.8 L 572.0 288.0 Z" fill="url(#areaGrad)"/>
-  <polyline fill="none" stroke="#F59E0B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" points="58.0,252.0 97.5,240.0 137.1,235.2 176.6,196.8 216.2,182.4 255.7,172.8 295.2,168.0 334.8,165.6 374.3,165.6 413.8,165.6 453.4,158.4 492.9,146.4 532.5,136.8 572.0,136.8"/>
+  <path d="M 58.0 288.0 L 58.0 252.0 L 94.7 240.0 L 131.4 235.2 L 168.1 196.8 L 204.9 182.4 L 241.6 172.8 L 278.3 168.0 L 315.0 165.6 L 351.7 165.6 L 388.4 165.6 L 425.1 158.4 L 461.9 146.4 L 498.6 136.8 L 535.3 136.8 L 572.0 134.4 L 572.0 288.0 Z" fill="url(#areaGrad)"/>
+  <polyline fill="none" stroke="#F59E0B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" points="58.0,252.0 94.7,240.0 131.4,235.2 168.1,196.8 204.9,182.4 241.6,172.8 278.3,168.0 315.0,165.6 351.7,165.6 388.4,165.6 425.1,158.4 461.9,146.4 498.6,136.8 535.3,136.8 572.0,134.4"/>
   <circle cx="58.0" cy="252.0" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
-  <circle cx="97.5" cy="240.0" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
-  <circle cx="137.1" cy="235.2" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
-  <circle cx="176.6" cy="196.8" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
-  <circle cx="216.2" cy="182.4" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
-  <circle cx="255.7" cy="172.8" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
-  <circle cx="295.2" cy="168.0" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
-  <circle cx="334.8" cy="165.6" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
-  <circle cx="374.3" cy="165.6" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
-  <circle cx="413.8" cy="165.6" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
-  <circle cx="453.4" cy="158.4" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
-  <circle cx="492.9" cy="146.4" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
-  <circle cx="532.5" cy="136.8" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
-  <circle cx="572.0" cy="136.8" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
-  <text x="572.0" y="126.8" text-anchor="middle" class="font-base val-tag">63</text>
+  <circle cx="94.7" cy="240.0" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
+  <circle cx="131.4" cy="235.2" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
+  <circle cx="168.1" cy="196.8" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
+  <circle cx="204.9" cy="182.4" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
+  <circle cx="241.6" cy="172.8" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
+  <circle cx="278.3" cy="168.0" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
+  <circle cx="315.0" cy="165.6" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
+  <circle cx="351.7" cy="165.6" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
+  <circle cx="388.4" cy="165.6" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
+  <circle cx="425.1" cy="158.4" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
+  <circle cx="461.9" cy="146.4" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
+  <circle cx="498.6" cy="136.8" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
+  <circle cx="535.3" cy="136.8" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
+  <circle cx="572.0" cy="134.4" r="4" fill="#0F172A" stroke="#F59E0B" stroke-width="2.2"/>
+  <text x="572.0" y="124.4" text-anchor="middle" class="font-base val-tag">64</text>
 
   <!-- X Axis Dates -->
-  <text x="58.0" y="310" text-anchor="middle" class="font-base axis-x">12-18</text><text x="137.1" y="310" text-anchor="middle" class="font-base axis-x">12-21</text><text x="216.2" y="310" text-anchor="middle" class="font-base axis-x">12-23</text><text x="295.2" y="310" text-anchor="middle" class="font-base axis-x">12-25</text><text x="374.3" y="310" text-anchor="middle" class="font-base axis-x">12-27</text><text x="453.4" y="310" text-anchor="middle" class="font-base axis-x">12-29</text><text x="532.5" y="310" text-anchor="middle" class="font-base axis-x">12-31</text><text x="572.0" y="310" text-anchor="middle" class="font-base axis-x">01-01</text>
+  <text x="58.0" y="310" text-anchor="middle" class="font-base axis-x">12-18</text><text x="131.4" y="310" text-anchor="middle" class="font-base axis-x">12-21</text><text x="204.9" y="310" text-anchor="middle" class="font-base axis-x">12-23</text><text x="278.3" y="310" text-anchor="middle" class="font-base axis-x">12-25</text><text x="351.7" y="310" text-anchor="middle" class="font-base axis-x">12-27</text><text x="425.1" y="310" text-anchor="middle" class="font-base axis-x">12-29</text><text x="498.6" y="310" text-anchor="middle" class="font-base axis-x">12-31</text><text x="572.0" y="310" text-anchor="middle" class="font-base axis-x">01-02</text>
   <text x="572" y="328" text-anchor="end" class="font-base subtitle">日期 (UTC+8)</text>
 </svg>
